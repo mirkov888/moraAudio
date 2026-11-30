@@ -24,6 +24,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -55,6 +57,61 @@ public class MainActivity extends Activity {
         "Dialog jelas dan ruang suara lebih luas.",
         "Efek ringan, hemat baterai."};
     private static final String[] TAB_NAMES = {"Beranda", "Suara", "Tuning", "Sistem"};
+
+    // AutoEQ starter corrections (Harman-ish), 10-band at 31/62/125/250/500/1k/2k/4k/8k/16k Hz.
+    // name, preamp dB, then 10 band values. Same dataset as the module WebUI.
+    private static final String[][] AUTOEQ = {
+        {"Moondrop Aria", "-3", "1.5 1 0.5 0 0 0.5 1 1.5 2 2.5"},
+        {"Moondrop Chu II", "-4", "-2 -2.5 -2 -1 0 0.5 1 1 0.5 1"},
+        {"Moondrop May", "-3", "-1 -1 -0.5 0 0 0 0.5 1 1 1.5"},
+        {"Truthear Hexa", "-3", "2 1.5 0.5 0 0 0 0.5 0.5 1 1.5"},
+        {"Truthear Zero (Red)", "-4", "-3 -3.5 -2.5 -1 0 0.5 1 1.5 1.5 2"},
+        {"Truthear Nova", "-3", "-1 -1 -0.5 0 0 0 0.5 1 1.5 2"},
+        {"7Hz Salnotes Zero", "-4", "1 0.5 0 0 -0.5 -1 -1.5 -2 -1 0"},
+        {"7Hz Timeless", "-3", "1.5 1 0 0 0 0 0.5 1 1 1"},
+        {"Tangzu Wan'er", "-3", "-0.5 -0.5 0 0 0 0.5 1 1.5 2 2"},
+        {"Tangzu Nezha", "-3", "-1 -1 -0.5 0 0 0 0.5 0.5 1 1.5"},
+        {"KZ ZSN Pro X", "-5", "-3 -3 -2 -1 0 -0.5 -2 -3 -2 -1"},
+        {"KZ EDX Pro", "-5", "-2 -2 -1 0 0 -0.5 -1.5 -2.5 -2 -1"},
+        {"CCA CRA", "-4", "0 -0.5 -0.5 0 0 -0.5 -1.5 -2.5 -2 -0.5"},
+        {"CCA Trio", "-3", "-1 -1 -0.5 0 0 0 0.5 0.5 0.5 1"},
+        {"Simgot EW200", "-4", "0.5 0 0 0 -0.5 -1 -1.5 -2 -1.5 -0.5"},
+        {"Kiwi Ears Cadenza", "-3", "-1 -1 -0.5 0 0 0 0.5 1 1 1.5"},
+        {"Final E500", "-3", "1 0.5 0 0 0 0.5 1 1 0.5 1"},
+        {"Sony MDR-EX15", "-4", "-2 -2 -1 0 0 0.5 1 1.5 2 2"},
+        {"Sony WH-1000XM4", "-5", "-3 -3.5 -3 -2 -0.5 0.5 1.5 2 2.5 3"},
+        {"Sony WH-1000XM5", "-4", "-2 -2.5 -2 -1 0 0.5 1 1.5 2 2.5"},
+        {"Sennheiser HD600", "-4", "4 3 1.5 0.5 0 -0.5 -1.5 -0.5 1 2"},
+        {"Sennheiser HD650", "-4", "3.5 2.5 1 0 0 0 -0.5 0.5 1.5 2"},
+        {"Beyerdynamic DT770 Pro", "-5", "-1 -1.5 -1 0 0.5 1 0.5 -1 -3 -2"},
+        {"Audio-Technica ATH-M50x", "-4", "-1 -1.5 -1 0 0 0 0.5 -0.5 -1.5 -1"},
+        {"AirPods Pro 2", "-3", "-0.5 -0.5 0 0 0 0 0.5 0.5 1 1.5"},
+        {"Samsung Galaxy Buds2 Pro", "-3", "-1 -1 -0.5 0 0 0 0.5 0.5 1 1.5"},
+        {"Sony WF-1000XM5", "-4", "-2 -2 -1.5 -0.5 0 0.5 1 1.5 2 2"},
+        {"Soundcore Liberty 4 NC", "-4", "-2.5 -2.5 -1.5 -0.5 0 0.5 1 1.5 1.5 2"}
+    };
+    private static final String[] ROUTES = {"speaker", "wired", "bt", "usb"};
+    private static final String[] ROUTE_TITLES = {"Speaker internal", "Jack 3,5 mm", "Bluetooth", "USB DAC"};
+    private Spinner autoeqSpinner, btCodecSpinner, btQualitySpinner, usbSpinner;
+    private final Spinner[] routeSpinners = new Spinner[4];
+    private TextView autoeqActive, convListView, outNowView, btNowView;
+    private Switch abSwitch, outOnSwitch;
+
+    private static String interp20(String ten) {
+        String[] p = ten.trim().split("\\s+");
+        double[] v = new double[10];
+        for (int i = 0; i < 10 && i < p.length; i++) { try { v[i] = Double.parseDouble(p[i]); } catch (Exception e) { v[i] = 0; } }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 20; i++) {
+            double pos = i * 9.0 / 19.0;
+            int a = (int) Math.floor(pos), b = Math.min(9, a + 1);
+            double f = pos - a;
+            double val = Math.round((v[a] * (1 - f) + v[b] * f) * 10.0) / 10.0;
+            if (i > 0) sb.append(' ');
+            sb.append(val == Math.floor(val) ? String.valueOf((int) val) : String.valueOf(val));
+        }
+        return sb.toString();
+    }
 
     /** A control bound to a field of the status JSON and a module config key. */
     private static final class Ctl {
@@ -260,6 +317,44 @@ public class MainActivity extends Activity {
         d.addView(slider(new Ctl("cfg_bb_target", "BB_TARGET", "Target loudness", 0, 50, " mB"), 1000));
         c.addView(d);
         c.addView(label("Perubahan langsung terdengar. Jika tidak ada efek, restart sekali setelah memasang module.", 12, MUTED, false));
+
+        c.addView(section("AutoEQ (koreksi headphone)"));
+        LinearLayout aq = card();
+        String[] names = new String[AUTOEQ.length];
+        for (int i = 0; i < AUTOEQ.length; i++) names[i] = AUTOEQ[i][0];
+        autoeqSpinner = spinner(names);
+        aq.addView(autoeqSpinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        autoeqActive = label("", 12, MUTED, false);
+        autoeqActive.setPadding(0, dp(8), 0, 0);
+        aq.addView(autoeqActive);
+        TextView aqApply = button("Terapkan ke RySound", true);
+        LinearLayout.LayoutParams aqLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        aqLp.setMargins(0, dp(10), 0, 0);
+        aqApply.setOnClickListener(v -> applyAutoEQ());
+        aq.addView(aqApply, aqLp);
+        TextView aqOff = button("Matikan AutoEQ", false);
+        LinearLayout.LayoutParams aqLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        aqLp2.setMargins(0, dp(8), 0, 0);
+        aqOff.setOnClickListener(v -> autoEQOff());
+        aq.addView(aqOff, aqLp2);
+        aq.addView(label("Nilai awal target Harman-ish; sesuaikan dengan telinga. Menulis EQ 20-band RySound langsung.", 12, MUTED, false));
+        c.addView(aq);
+
+        c.addView(section("A/B Compare"));
+        LinearLayout ab = card();
+        LinearLayout abr = new LinearLayout(this);
+        abr.setOrientation(LinearLayout.HORIZONTAL);
+        abr.setGravity(Gravity.CENTER_VERTICAL);
+        abr.setPadding(0, dp(8), 0, dp(8));
+        abr.addView(label("Bypass (suara mentah)", 15, TEXT, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        abSwitch = new Switch(this);
+        abSwitch.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, 0xFF8794A3}));
+        abSwitch.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0xFF1E6E66, 0xFF2A3440}));
+        abSwitch.setOnCheckedChangeListener((v, on) -> { if (!binding) setAB(on); });
+        abr.addView(abSwitch);
+        ab.addView(abr);
+        ab.addView(label("Matikan sementara RySound & BassBoost. ViPER tetap seperti di aplikasinya.", 12, MUTED, false));
+        c.addView(ab);
         return c;
     }
 
@@ -278,6 +373,107 @@ public class MainActivity extends Activity {
         e.addView(toggle(new Ctl("cfg_vollistener_off", "VOLLISTENER_OFF", "Matikan volume listener", 0, 1, "")));
         e.addView(toggle(new Ctl("cfg_rysound", "RYSOUND", "Daftarkan efek RySound", 0, 1, "")));
         c.addView(e);
+        c.addView(section("Profil Yayang"));
+        LinearLayout yy = card();
+        yy.addView(toggle(new Ctl("cfg_yayang_sony", "YAYANG_SONY", "Sony+ (ClearAudio, DSEE, LDAC)", 0, 1, "")));
+        yy.addView(toggle(new Ctl("cfg_yayang_v2", "YAYANG_V2", "Speaker V2", 0, 1, "")));
+        yy.addView(slider(new Ctl("cfg_yayang_spk_gain", "YAYANG_SPK_GAIN", "Gain speaker (kernel)", 0, 1, ""), 10));
+        yy.addView(slider(new Ctl("cfg_yayang_hp_gain", "YAYANG_HP_GAIN", "Gain headphone (kernel)", 0, 1, ""), 10));
+        c.addView(yy);
+
+        c.addView(section("Effect Hub & USB"));
+        LinearLayout fx = card();
+        fx.addView(toggle(new Ctl("cfg_fxhub", "FXHUB", "Effect Hub", 0, 1, "")));
+        fx.addView(toggle(new Ctl("cfg_fxpath", "FXPATH", "Jalur efek (matikan offload)", 0, 1, "")));
+        fx.addView(label("Periode USB DAC (µs, 0 = otomatis)", 12, MUTED, false));
+        usbSpinner = spinner(new String[]{"Otomatis", "1000", "2000", "2250", "3000", "5000", "10000"});
+        usbSpinner.setTag("usb_period");
+        usbSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                if (binding) return;
+                String val = pos == 0 ? "auto" : usbSpinner.getSelectedItem().toString();
+                sendConfig("USB_PERIOD", val);
+            }
+            public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
+        fx.addView(usbSpinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        c.addView(fx);
+
+        c.addView(section("Profil per output"));
+        LinearLayout op = card();
+        LinearLayout opr = new LinearLayout(this);
+        opr.setOrientation(LinearLayout.HORIZONTAL);
+        opr.setGravity(Gravity.CENTER_VERTICAL);
+        opr.setPadding(0, dp(8), 0, dp(8));
+        opr.addView(label("Ganti mode per output", 15, TEXT, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        outOnSwitch = new Switch(this);
+        outOnSwitch.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, 0xFF8794A3}));
+        outOnSwitch.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0xFF1E6E66, 0xFF2A3440}));
+        outOnSwitch.setOnCheckedChangeListener((v, on) -> { if (!binding) setOutputProfilesEnabled(on); });
+        opr.addView(outOnSwitch);
+        op.addView(opr);
+        outNowView = label("Output aktif: -", 12, MUTED, false);
+        op.addView(outNowView);
+        String[] modeOpts = {"Tidak diubah", "Musik Hi-Res", "Film", "Hemat Daya"};
+        for (int i = 0; i < 4; i++) {
+            final int ri = i;
+            LinearLayout rr = new LinearLayout(this);
+            rr.setOrientation(LinearLayout.HORIZONTAL);
+            rr.setGravity(Gravity.CENTER_VERTICAL);
+            rr.setPadding(0, dp(6), 0, dp(6));
+            rr.addView(label(ROUTE_TITLES[i], 14, TEXT, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Spinner sp = spinner(modeOpts);
+            sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                    if (binding) return;
+                    String mode = pos == 0 ? "off" : MODES[pos - 1];
+                    setOutputProfile(ROUTES[ri], mode);
+                }
+                public void onNothingSelected(android.widget.AdapterView<?> p) { }
+            });
+            routeSpinners[i] = sp;
+            rr.addView(sp, new LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT));
+            op.addView(rr);
+        }
+        op.addView(label("Berpindah tanpa restart audio (jeda 20 detik).", 12, MUTED, false));
+        c.addView(op);
+
+        c.addView(section("Codec Bluetooth"));
+        LinearLayout bt = card();
+        btNowView = label("Codec saat ini: -", 12, MUTED, false);
+        bt.addView(btNowView);
+        btCodecSpinner = spinner(new String[]{"Otomatis", "LDAC", "aptX HD", "aptX", "AAC", "SBC"});
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btLp.setMargins(0, dp(8), 0, 0);
+        bt.addView(btCodecSpinner, btLp);
+        btQualitySpinner = spinner(new String[]{"Kualitas: otomatis", "LDAC 990 kbps", "LDAC 660 kbps", "LDAC 330 kbps"});
+        bt.addView(btQualitySpinner, btLp);
+        TextView btApply = button("Terapkan codec", true);
+        LinearLayout.LayoutParams btLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        btLp2.setMargins(0, dp(10), 0, 0);
+        btApply.setOnClickListener(v -> applyBTCodec());
+        bt.addView(btApply, btLp2);
+        bt.addView(label("Sambungkan ulang Bluetooth untuk menerapkan. Sebagian ROM hanya menghormati Opsi Pengembang.", 12, MUTED, false));
+        c.addView(bt);
+
+        c.addView(section("Convolver (IRS)"));
+        LinearLayout cv = card();
+        convListView = label("Memuat daftar IRS...", 13, MUTED, false);
+        convListView.setTypeface(Typeface.MONOSPACE);
+        cv.addView(convListView);
+        TextView convRefresh = button("Muat ulang daftar IRS", false);
+        LinearLayout.LayoutParams cvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        cvLp.setMargins(0, dp(10), 0, 0);
+        convRefresh.setOnClickListener(v -> loadConvolver());
+        cv.addView(convRefresh, cvLp);
+        TextView convOff = button("Matikan convolver", false);
+        LinearLayout.LayoutParams cvLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        cvLp2.setMargins(0, dp(8), 0, 0);
+        convOff.setOnClickListener(v -> convolverOff());
+        cv.addView(convOff, cvLp2);
+        cv.addView(label("Impor & pilih file .irs lewat WebUI modul; di sini daftar dan statusnya. File disalin ke folder Kernel ViPER.", 12, MUTED, false));
+        c.addView(cv);
+
         c.addView(label("Sebagian opsi aktif penuh setelah restart audio atau reboot.", 12, MUTED, false));
         TextView apply = button("Terapkan sekarang", true);
         apply.setOnClickListener(x -> applyNow());
@@ -301,6 +497,7 @@ public class MainActivity extends Activity {
         c.addView(action("Pantau suhu dan baterai", "Baca monitor bawaan modul", v -> showModuleMonitor()));
         c.addView(section("Cadangan pengaturan"));
         c.addView(action("Ekspor cadangan", "Simpan konfigurasi ke Download/mora_backup.tar.gz", v -> exportModuleBackup()));
+        c.addView(action("Impor cadangan", "Pulihkan dari Download/mora_backup.tar.gz", v -> importModuleBackup()));
         c.addView(section("Log"));
         logView = label("Ketuk Lihat log untuk membaca log module.", 12, MUTED, false);
         logView.setTypeface(Typeface.MONOSPACE);
@@ -390,6 +587,19 @@ public class MainActivity extends Activity {
         b.setBackground(g);
         b.setClickable(true);
         return b;
+    }
+
+    private Spinner spinner(String[] items) {
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(ad);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(CARD2);
+        g.setCornerRadius(dp(12));
+        s.setBackground(g);
+        s.setPadding(dp(10), dp(8), dp(10), dp(8));
+        return s;
     }
 
     private View action(String title, String sub, View.OnClickListener l) {
@@ -484,8 +694,9 @@ public class MainActivity extends Activity {
             String err = null;
             if (r.ok()) {
                 try {
-                    int a = r.out.indexOf('{');
-                    j = new JSONObject(r.out.substring(Math.max(a, 0)));
+                    String line = null;
+                    for (String l : r.out.split("\n")) if (l.trim().startsWith("{")) line = l.trim();
+                    j = new JSONObject(line == null ? r.out : line);
                 } catch (Exception e) {
                     err = "Status tidak terbaca";
                 }
@@ -707,7 +918,16 @@ public class MainActivity extends Activity {
                 ((SeekBar) v).setProgress(Math.max(0, j.optInt(c.field) / c.step));
             }
         }
+        if (usbSpinner != null) {
+            String[] periods = {"auto", "1000", "2000", "2250", "3000", "5000", "10000"};
+            String cur = j.optString("cfg_usb_period", "auto");
+            int pos = 0;
+            for (int i = 0; i < periods.length; i++) if (periods[i].equals(cur)) pos = i;
+            usbSpinner.setSelection(pos);
+        }
         binding = false;
+        refreshRouteAndBT();
+        loadConvolver();
     }
 
     // ------------------------------------------------------------------ actions
@@ -824,6 +1044,163 @@ public class MainActivity extends Activity {
             .setPositiveButton("Ekspor", (dialog, which) ->
                 showOptionalModuleOutput("backup_ctl.sh", "export", "ekspor cadangan"))
             .show();
+    }
+
+    private void importModuleBackup() {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Impor cadangan?")
+            .setMessage("Konfigurasi akan dipulihkan dari /sdcard/Download/mora_backup.tar.gz. Pengaturan saat ini akan tertimpa.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Impor", (dialog, which) ->
+                showOptionalModuleOutput("backup_ctl.sh", "import", "impor cadangan"))
+            .show();
+    }
+
+    // ---- v3.7.0 module features (same ctl scripts as the WebUI) ----
+    private void applyAutoEQ() {
+        if (autoeqSpinner == null) return;
+        int idx = autoeqSpinner.getSelectedItemPosition();
+        if (idx < 0 || idx >= AUTOEQ.length) return;
+        String name = AUTOEQ[idx][0];
+        String preamp = AUTOEQ[idx][1];
+        String vals = interp20(AUTOEQ[idx][2]);
+        String safe = name.replaceAll("[^A-Za-z0-9_.-]", "_");
+        toast("Menerapkan AutoEQ " + name + "...");
+        io.execute(() -> {
+            Root.Result r = Root.module("autoeq_ctl.sh", "apply " + preamp + " " + vals + " " + safe);
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> {
+                toast(ok ? "AutoEQ " + name + " aktif" : "Gagal menerapkan AutoEQ");
+                if (ok && autoeqActive != null) autoeqActive.setText("Aktif: " + name);
+            });
+        });
+    }
+
+    private void autoEQOff() {
+        io.execute(() -> {
+            Root.Result r = Root.module("autoeq_ctl.sh", "off");
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> {
+                toast(ok ? "AutoEQ dimatikan, EQ dipulihkan" : "Gagal mematikan AutoEQ");
+                if (ok && autoeqActive != null) autoeqActive.setText("");
+            });
+        });
+    }
+
+    private void setAB(boolean on) {
+        io.execute(() -> {
+            Root.Result r = Root.module("ab_ctl.sh", on ? "on" : "off");
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> toast(ok ? (on ? "Bypass aktif (suara mentah)" : "Bypass dimatikan") : "Gagal mengubah A/B"));
+        });
+    }
+
+    private void setOutputProfilesEnabled(boolean on) {
+        io.execute(() -> {
+            Root.Result r = Root.module("route_ctl.sh", "enable " + (on ? "1" : "0"));
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> toast(ok ? (on ? "Profil per output aktif" : "Profil per output mati") : "Gagal mengubah profil per output"));
+        });
+    }
+
+    private void setOutputProfile(String route, String mode) {
+        io.execute(() -> {
+            Root.Result r = Root.module("route_ctl.sh", "set " + route + " " + mode);
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> toast(ok ? "Profil " + route + " disimpan" : "Gagal menyimpan profil"));
+        });
+    }
+
+    private void applyBTCodec() {
+        if (btCodecSpinner == null) return;
+        String[] codecs = {"auto", "ldac", "aptx_hd", "aptx", "aac", "sbc"};
+        String[] quals = {"auto", "990", "660", "330"};
+        String codec = codecs[Math.max(0, btCodecSpinner.getSelectedItemPosition())];
+        String qual = quals[Math.max(0, btQualitySpinner.getSelectedItemPosition())];
+        io.execute(() -> {
+            Root.Result r = Root.module("btcodec_ctl.sh", "set " + codec + " " + qual);
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> toast(ok ? "Preferensi codec disimpan. Sambungkan ulang Bluetooth." : "Gagal menyimpan codec"));
+        });
+    }
+
+    private void loadConvolver() {
+        if (convListView == null) return;
+        convListView.setText("Memuat daftar IRS...");
+        io.execute(() -> {
+            Root.Result r = Root.module("convolver_ctl.sh", "list");
+            String text;
+            try {
+                String line = null;
+                for (String l : r.out.split("\n")) if (l.trim().startsWith("{")) line = l.trim();
+                JSONObject j = new JSONObject(line == null ? r.out : line);
+                StringBuilder sb = new StringBuilder();
+                org.json.JSONArray arr = j.optJSONArray("files");
+                String active = j.optString("active", "");
+                if (arr == null || arr.length() == 0) sb.append("Belum ada file IRS. Impor lewat WebUI modul.");
+                else {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String f = arr.optString(i);
+                        sb.append(f.equals(active) ? "● " : "○ ").append(f).append("\n");
+                    }
+                }
+                text = sb.toString().trim();
+            } catch (Exception e) {
+                text = r.ok() ? r.out : "Daftar IRS belum tersedia (modul v3.7+).";
+            }
+            final String ft = text;
+            ui.post(() -> { if (convListView != null) convListView.setText(ft); });
+        });
+    }
+
+    private void convolverOff() {
+        io.execute(() -> {
+            Root.Result r = Root.module("convolver_ctl.sh", "off");
+            final boolean ok = r.ok() && r.out.toLowerCase(java.util.Locale.ROOT).contains("success");
+            ui.post(() -> { toast(ok ? "Convolver dimatikan" : "Gagal mematikan convolver"); loadConvolver(); });
+        });
+    }
+
+    private void refreshRouteAndBT() {
+        io.execute(() -> {
+            Root.Result rr = Root.module("route_ctl.sh", "get");
+            String routeTxt = null;
+            Boolean routeOn = null;
+            String[] routeModes = new String[4];
+            try {
+                String line = null;
+                for (String l : rr.out.split("\n")) if (l.trim().startsWith("{")) line = l.trim();
+                JSONObject j = new JSONObject(line == null ? rr.out : line);
+                routeTxt = "Output aktif: " + j.optString("current", "-");
+                routeOn = j.optInt("enabled") == 1;
+                for (int i = 0; i < 4; i++) routeModes[i] = j.optString(ROUTES[i], "off");
+            } catch (Exception ignored) { }
+            Root.Result bb = Root.module("btcodec_ctl.sh", "get");
+            String btTxt = null;
+            try {
+                String line = null;
+                for (String l : bb.out.split("\n")) if (l.trim().startsWith("{")) line = l.trim();
+                JSONObject j = new JSONObject(line == null ? bb.out : line);
+                btTxt = "Codec saat ini: " + j.optString("codec", "-") + " · " + j.optString("quality", "-");
+            } catch (Exception ignored) { }
+            final String frt = routeTxt, fbt = btTxt;
+            final Boolean fro = routeOn;
+            final String[] frm = routeModes;
+            ui.post(() -> {
+                binding = true;
+                if (outNowView != null && frt != null) outNowView.setText(frt);
+                if (outOnSwitch != null && fro != null) outOnSwitch.setChecked(fro);
+                for (int i = 0; i < 4; i++) {
+                    if (routeSpinners[i] != null && frm[i] != null) {
+                        int pos = 0;
+                        for (int m = 0; m < 3; m++) if (MODES[m].equals(frm[i])) pos = m + 1;
+                        routeSpinners[i].setSelection(pos);
+                    }
+                }
+                if (btNowView != null && fbt != null) btNowView.setText(fbt);
+                binding = false;
+            });
+        });
     }
 
     private void toast(String s) {

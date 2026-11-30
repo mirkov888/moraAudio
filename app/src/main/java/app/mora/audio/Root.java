@@ -23,20 +23,37 @@ final class Root {
         boolean ok() { return code == 0; }
     }
 
+    private static final long TIMEOUT_MS = 20000;
+
     /** Executes an app-owned command through the standard su -c interface. */
     static Result run(String command) {
         Process p = null;
         try {
             p = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
-            StringBuilder sb = new StringBuilder();
-            BufferedReader r = new BufferedReader(
-                new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (sb.length() < 65536) sb.append(line).append('\n');
+            final Process proc = p;
+            final StringBuilder sb = new StringBuilder();
+            Thread reader = new Thread(() -> {
+                try {
+                    BufferedReader r = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        synchronized (sb) {
+                            if (sb.length() < 65536) sb.append(line).append('\n');
+                        }
+                    }
+                } catch (Exception ignored) { }
+            });
+            reader.setDaemon(true);
+            reader.start();
+            boolean done = p.waitFor(TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (!done) {
+                p.destroyForcibly();
+                reader.join(500);
+                synchronized (sb) { return new Result(124, sb.toString().trim()); }
             }
-            int code = p.waitFor();
-            return new Result(code, sb.toString().trim());
+            reader.join(1000);
+            synchronized (sb) { return new Result(p.exitValue(), sb.toString().trim()); }
         } catch (Exception e) {
             return new Result(127, "su unavailable: " + e.getMessage());
         } finally {
