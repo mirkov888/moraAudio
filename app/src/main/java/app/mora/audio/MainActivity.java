@@ -409,7 +409,7 @@ public class MainActivity extends Activity {
         outOnSwitch = new Switch(this);
         outOnSwitch.setThumbTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, 0xFF8794A3}));
         outOnSwitch.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{0xFF1E6E66, 0xFF2A3440}));
-        outOnSwitch.setOnCheckedChangeListener((v, on) -> { if (!binding) setOutputProfilesEnabled(on); });
+        outOnSwitch.setOnCheckedChangeListener((btn, on) -> { if (!binding) setOutputProfilesEnabled(on); });
         opr.addView(outOnSwitch);
         op.addView(opr);
         outNowView = label("Output aktif: -", 12, MUTED, false);
@@ -451,7 +451,7 @@ public class MainActivity extends Activity {
         TextView btApply = button("Terapkan codec", true);
         LinearLayout.LayoutParams btLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
         btLp2.setMargins(0, dp(10), 0, 0);
-        btApply.setOnClickListener(v -> applyBTCodec());
+        btApply.setOnClickListener(x -> applyBTCodec());
         bt.addView(btApply, btLp2);
         bt.addView(label("Sambungkan ulang Bluetooth untuk menerapkan. Sebagian ROM hanya menghormati Opsi Pengembang.", 12, MUTED, false));
         c.addView(bt);
@@ -464,12 +464,12 @@ public class MainActivity extends Activity {
         TextView convRefresh = button("Muat ulang daftar IRS", false);
         LinearLayout.LayoutParams cvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         cvLp.setMargins(0, dp(10), 0, 0);
-        convRefresh.setOnClickListener(v -> loadConvolver());
+        convRefresh.setOnClickListener(x -> loadConvolver());
         cv.addView(convRefresh, cvLp);
         TextView convOff = button("Matikan convolver", false);
         LinearLayout.LayoutParams cvLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         cvLp2.setMargins(0, dp(8), 0, 0);
-        convOff.setOnClickListener(v -> convolverOff());
+        convOff.setOnClickListener(x -> convolverOff());
         cv.addView(convOff, cvLp2);
         cv.addView(label("Impor & pilih file .irs lewat WebUI modul; di sini daftar dan statusnya. File disalin ke folder Kernel ViPER.", 12, MUTED, false));
         c.addView(cv);
