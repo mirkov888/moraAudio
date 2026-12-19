@@ -186,7 +186,8 @@ public class MainActivity extends Activity {
             w.setStatusBarColor(Color.TRANSPARENT);
             w.setNavigationBarColor(Color.TRANSPARENT);
             if (Build.VERSION.SDK_INT >= 29) {
-                w.setStatusBarContrastEnforced(false);
+                // Hanya navigation bar: setStatusBarContrastEnforced
+                // baru ada di API 35, compileSdk 34 tidak mengenalnya.
                 w.setNavigationBarContrastEnforced(false);
             }
             if (Build.VERSION.SDK_INT >= 30) {
