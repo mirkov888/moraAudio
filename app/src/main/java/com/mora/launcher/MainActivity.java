@@ -74,6 +74,7 @@ import java.io.InputStreamReader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
@@ -154,7 +155,12 @@ public class MainActivity extends Activity {
     // Pembatal drag aktif (jari kedua / onResume): pulihkan ikon,
     // sembunyikan overlay, jangan sampai draggingIcon nyangkut.
     private Runnable dragCancelAction = null;
+    private LinearLayout clockContainer;
     private TextView clockView, dateView, glanceView;
+    private TextView clockMinuteView, clockExtraView;
+    private TextView clockChipView, clockChip2View;
+    private AnalogClockView analogClockView;
+    private int appliedClockStyle = -1;
     private EditText searchBox;
     private AppAdapter drawerAdapter;
     private boolean drawerOpen = false;
@@ -718,11 +724,16 @@ public class MainActivity extends Activity {
         home.setOrientation(LinearLayout.VERTICAL);
         home.setPadding(dp(18), dp(44), dp(18), dp(14));
 
-        clockView = text("", 54, Color.WHITE, false);
-        clockView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        home.addView(clockView);
-        dateView = text("", 16, Color.argb(230, 255, 255, 255), true);
-        home.addView(dateView);
+        // Style jam bisa diganti di Settings > Home screen / At a
+        // Glance atau menu tekan lama. Default (0) persis tampilan
+        // lama; style lain hanya mengganti isi container ini.
+        clockContainer = new LinearLayout(this);
+        clockContainer.setOrientation(LinearLayout.VERTICAL);
+        clockContainer.setContentDescription("Jam dan tanggal");
+        home.addView(clockContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        applyClockStyle();
 
         glanceView = text("", 13, Color.argb(220, 255, 255, 255), false);
         glanceView.setBackground(glass(90, 20));
@@ -1631,14 +1642,559 @@ public class MainActivity extends Activity {
         applyStatsProgress();
     }
 
+    // ---------- Style jam home screen ----------
+    // 0 = Default (tampilan lama, tidak berubah). 1..8 = contoh
+    // style yang dipilih user sebagai opsi kostumisasi.
+    private static final String[] CLOCK_STYLE_NAMES = {
+            "Default (sekarang)", "Minimal Tipis", "Bold Pixel",
+            "Serif Elegan", "Analog", "Mono Digital", "Outline",
+            "Rounded Cute", "Kartu Pastel"
+    };
+
+    private int clockStyle() {
+        return Math.max(0, Math.min(CLOCK_STYLE_NAMES.length - 1,
+                prefs.getInt("clockStyle", 0)));
+    }
+
+    private String clockStyleName() {
+        return CLOCK_STYLE_NAMES[clockStyle()];
+    }
+
+    private void chooseClockStyle() {
+        int current = clockStyle();
+        String[] labels = new String[CLOCK_STYLE_NAMES.length];
+        String[] icons = new String[CLOCK_STYLE_NAMES.length];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = CLOCK_STYLE_NAMES[i] + (i == current ? "  ✓" : "");
+            icons[i] = i == 0 ? "◷" : String.valueOf(i);
+        }
+        prettyMenu("Style jam",
+                "Default tetap tampilan sekarang, lainnya opsi kostumisasi",
+                labels, icons, which -> {
+                    setClockStyle(which);
+                    if (settingsOpen && ("home".equals(settingsCategory)
+                            || "glance".equals(settingsCategory))) {
+                        showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    private void setClockStyle(int style) {
+        int next = Math.max(0, Math.min(CLOCK_STYLE_NAMES.length - 1, style));
+        if (clockStyle() == next && appliedClockStyle == next) return;
+        prefs.edit().putInt("clockStyle", next).apply();
+        applyClockStyle();
+        if (homeCanvas != null) homeCanvas.post(this::rebuildHomeCanvas);
+        toast("Style jam: " + CLOCK_STYLE_NAMES[next]);
+    }
+
+    private TextView clockText(float sp, int color, Typeface typeface) {
+        TextView t = text("", sp, color, false);
+        t.setTypeface(typeface);
+        t.setIncludeFontPadding(false);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams clockLp(int width, int height,
+            int gravity, int left, int top, int right, int bottom) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
+        lp.gravity = gravity;
+        lp.setMargins(dp(left), dp(top), dp(right), dp(bottom));
+        return lp;
+    }
+
+    private View clockDivider(int widthDp, int color) {
+        View divider = new View(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(2));
+        divider.setBackground(bg);
+        divider.setLayoutParams(clockLp(dp(widthDp), dp(3),
+                Gravity.START, 0, 8, 0, 0));
+        return divider;
+    }
+
+    private TextView clockChip(int bgColor, int textColor) {
+        TextView chip = clockText(12, textColor,
+                Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        chip.setShadowLayer(0, 0, 0, 0);
+        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(999));
+        chip.setBackground(bg);
+        return chip;
+    }
+
+    /** Jam analog ringan: lingkaran + tick + jarum, tanpa aset. */
+    private class AnalogClockView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int hour;
+        private int minute;
+
+        AnalogClockView() {
+            super(MainActivity.this);
+            setContentDescription("Jam analog");
+        }
+
+        void setTime(int h, int m) {
+            if (hour == h && minute == m) return;
+            hour = h;
+            minute = m;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float size = Math.min(getWidth(), getHeight());
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float radius = size / 2f - dp(4);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(dp(1.5f));
+            paint.setColor(Color.argb(210, 255, 255, 255));
+            canvas.drawCircle(cx, cy, radius, paint);
+            for (int i = 0; i < 12; i++) {
+                double angle = Math.toRadians(i * 30 - 90);
+                float inner = radius - dp(i % 3 == 0 ? 10 : 6);
+                canvas.drawLine(
+                        cx + (float) Math.cos(angle) * inner,
+                        cy + (float) Math.sin(angle) * inner,
+                        cx + (float) Math.cos(angle) * (radius - dp(3)),
+                        cy + (float) Math.sin(angle) * (radius - dp(3)),
+                        paint);
+            }
+            double minuteAngle = Math.toRadians(minute * 6 - 90);
+            double hourAngle = Math.toRadians(
+                    (hour % 12) * 30 + minute * 0.5 - 90);
+            paint.setColor(Color.rgb(143, 216, 232));
+            paint.setStrokeWidth(dp(3));
+            canvas.drawLine(cx, cy,
+                    cx + (float) Math.cos(minuteAngle) * radius * 0.68f,
+                    cy + (float) Math.sin(minuteAngle) * radius * 0.68f,
+                    paint);
+            paint.setColor(Color.WHITE);
+            paint.setStrokeWidth(dp(4));
+            canvas.drawLine(cx, cy,
+                    cx + (float) Math.cos(hourAngle) * radius * 0.48f,
+                    cy + (float) Math.sin(hourAngle) * radius * 0.48f,
+                    paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(255, 92, 138));
+            canvas.drawCircle(cx, cy, dp(4), paint);
+        }
+    }
+
+    private void applyClockStyle() {
+        if (clockContainer == null) return;
+        int style = clockStyle();
+        if (style == appliedClockStyle && clockContainer.getChildCount() > 0) {
+            return;
+        }
+        appliedClockStyle = style;
+        clockContainer.removeAllViews();
+        clockContainer.setBackground(null);
+        clockContainer.setPadding(0, 0, 0, 0);
+        clockContainer.setGravity(Gravity.NO_GRAVITY);
+        clockView = null;
+        dateView = null;
+        clockMinuteView = null;
+        clockExtraView = null;
+        clockChipView = null;
+        clockChip2View = null;
+        analogClockView = null;
+
+        Typeface light = Typeface.create("sans-serif-light", Typeface.NORMAL);
+        Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        Typeface bold = Typeface.create("sans-serif", Typeface.BOLD);
+        int white = Color.WHITE;
+        int softWhite = Color.argb(230, 255, 255, 255);
+        int cyan = Color.rgb(143, 216, 232);
+        int pink = Color.rgb(255, 92, 138);
+
+        switch (style) {
+            case 1: { // Minimal Tipis
+                clockView = clockText(50, white, light);
+                clockContainer.addView(clockView);
+                dateView = clockText(15, softWhite, medium);
+                clockContainer.addView(dateView,
+                        clockLp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                Gravity.START, 0, 2, 0, 0));
+                clockContainer.addView(clockDivider(44, accentColor()));
+                break;
+            }
+            case 2: { // Bold Pixel: jam bertumpuk + tanggal di kanan
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout stacked = new LinearLayout(this);
+                stacked.setOrientation(LinearLayout.VERTICAL);
+                clockView = clockText(56, white, bold);
+                clockMinuteView = clockText(56, cyan, bold);
+                stacked.addView(clockView);
+                stacked.addView(clockMinuteView);
+                row.addView(stacked);
+                LinearLayout side = new LinearLayout(this);
+                side.setOrientation(LinearLayout.VERTICAL);
+                dateView = clockText(21, white, bold);
+                clockExtraView = clockText(15,
+                        Color.argb(205, 255, 255, 255), light);
+                clockExtraView.setLineSpacing(dp(3), 1f);
+                side.addView(dateView);
+                side.addView(clockExtraView,
+                        clockLp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                Gravity.START, 0, 4, 0, 0));
+                row.addView(side, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL, 20, 0, 0, 0));
+                clockContainer.addView(row);
+                break;
+            }
+            case 3: { // Serif Elegan
+                clockContainer.setGravity(Gravity.CENTER_HORIZONTAL);
+                dateView = clockText(15, softWhite, Typeface.SERIF);
+                dateView.setGravity(Gravity.CENTER);
+                clockContainer.addView(dateView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL, 0, 0, 0, 0));
+                clockView = clockText(58, white, Typeface.SERIF);
+                clockView.setGravity(Gravity.CENTER);
+                clockContainer.addView(clockView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL, 0, 2, 0, 0));
+                View divider = clockDivider(72, pink);
+                LinearLayout.LayoutParams dividerLp =
+                        (LinearLayout.LayoutParams) divider.getLayoutParams();
+                dividerLp.gravity = Gravity.CENTER_HORIZONTAL;
+                dividerLp.topMargin = dp(6);
+                clockContainer.addView(divider);
+                clockExtraView = clockText(14,
+                        Color.argb(205, 255, 255, 255),
+                        Typeface.create("serif", Typeface.ITALIC));
+                clockExtraView.setGravity(Gravity.CENTER);
+                clockContainer.addView(clockExtraView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL, 0, 6, 0, 0));
+                break;
+            }
+            case 4: { // Analog + jam digital kecil
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                analogClockView = new AnalogClockView();
+                row.addView(analogClockView,
+                        new LinearLayout.LayoutParams(dp(132), dp(132)));
+                LinearLayout side = new LinearLayout(this);
+                side.setOrientation(LinearLayout.VERTICAL);
+                clockView = clockText(36, white, light);
+                dateView = clockText(18, white, bold);
+                clockExtraView = clockText(15,
+                        Color.argb(205, 255, 255, 255), light);
+                side.addView(clockView);
+                side.addView(dateView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 4, 0, 0));
+                side.addView(clockExtraView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 2, 0, 0));
+                row.addView(side, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL, 18, 0, 0, 0));
+                clockContainer.addView(row);
+                break;
+            }
+            case 5: { // Mono Digital
+                int mint = Color.rgb(167, 243, 208);
+                clockView = clockText(36, mint,
+                        Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+                clockContainer.addView(clockView);
+                dateView = clockText(14, softWhite, Typeface.MONOSPACE);
+                clockContainer.addView(dateView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 6, 0, 0));
+                clockExtraView = clockText(13,
+                        Color.argb(205, 255, 255, 255), Typeface.MONOSPACE);
+                clockExtraView.setLineSpacing(dp(3), 1f);
+                clockContainer.addView(clockExtraView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 4, 0, 0));
+                break;
+            }
+            case 6: { // Outline
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                clockView = clockText(62, white, bold);
+                clockView.setShadowLayer(0, 0, 0, 0);
+                clockView.getPaint().setStyle(Paint.Style.STROKE);
+                clockView.getPaint().setStrokeWidth(dp(1.4f));
+                clockMinuteView = clockText(62, cyan, bold);
+                clockMinuteView.setShadowLayer(0, 0, 0, 0);
+                clockMinuteView.getPaint().setStyle(Paint.Style.STROKE);
+                clockMinuteView.getPaint().setStrokeWidth(dp(1.4f));
+                row.addView(clockView);
+                row.addView(clockMinuteView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL, 22, 0, 0, 0));
+                clockContainer.addView(row);
+                dateView = clockText(14, white, bold);
+                dateView.setLetterSpacing(0.08f);
+                clockContainer.addView(dateView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 4, 0, 0));
+                clockContainer.addView(clockDivider(120, pink));
+                break;
+            }
+            case 7: { // Rounded Cute
+                FrameLayout wrap = new FrameLayout(this);
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER_HORIZONTAL);
+                GradientDrawable cardBg = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.argb(218, 82, 45, 78),
+                                Color.argb(198, 35, 61, 68)});
+                cardBg.setCornerRadius(dp(32));
+                cardBg.setStroke(dp(1), Color.argb(90, 255, 180, 205));
+                card.setBackground(cardBg);
+                card.setPadding(dp(18), dp(16), dp(18), dp(16));
+                clockView = clockText(54, Color.rgb(255, 241, 246), bold);
+                clockView.setGravity(Gravity.CENTER);
+                card.addView(clockView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL, 0, 0, 0, 0));
+                dateView = clockText(15,
+                        Color.argb(225, 255, 235, 242), medium);
+                dateView.setGravity(Gravity.CENTER);
+                card.addView(dateView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL, 0, 4, 0, 0));
+                wrap.addView(card, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                int[] plusGravity = {Gravity.TOP | Gravity.START,
+                        Gravity.TOP | Gravity.END,
+                        Gravity.BOTTOM | Gravity.END};
+                for (int gravity : plusGravity) {
+                    TextView plus = clockText(17,
+                            Color.rgb(255, 200, 90), medium);
+                    plus.setText("+");
+                    plus.setShadowLayer(0, 0, 0, 0);
+                    FrameLayout.LayoutParams plusLp =
+                            new FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    gravity);
+                    plusLp.setMargins(dp(16), dp(8), dp(16), dp(8));
+                    wrap.addView(plus, plusLp);
+                }
+                clockContainer.addView(wrap, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                break;
+            }
+            case 8: { // Kartu Pastel
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                GradientDrawable cardBg = new GradientDrawable();
+                cardBg.setColor(Color.rgb(220, 239, 247));
+                cardBg.setCornerRadius(dp(28));
+                card.setBackground(cardBg);
+                card.setPadding(dp(18), dp(15), dp(18), dp(15));
+                clockView = clockText(48, Color.rgb(18, 43, 66), bold);
+                clockView.setShadowLayer(0, 0, 0, 0);
+                card.addView(clockView);
+                dateView = clockText(16, Color.rgb(23, 83, 96), bold);
+                dateView.setShadowLayer(0, 0, 0, 0);
+                card.addView(dateView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 3, 0, 0));
+                LinearLayout chips = new LinearLayout(this);
+                chips.setOrientation(LinearLayout.HORIZONTAL);
+                clockChipView = clockChip(Color.rgb(191, 232, 200),
+                        Color.rgb(20, 83, 45));
+                clockChip2View = clockChip(Color.rgb(246, 215, 174),
+                        Color.rgb(124, 63, 0));
+                clockExtraView = clockChip(Color.rgb(199, 221, 247),
+                        Color.rgb(23, 74, 124));
+                chips.addView(clockChipView);
+                chips.addView(clockChip2View, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL, 8, 0, 0, 0));
+                chips.addView(clockExtraView, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL, 8, 0, 0, 0));
+                card.addView(chips, clockLp(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.START, 0, 10, 0, 0));
+                clockContainer.addView(card, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                break;
+            }
+            default: { // Default: persis tampilan sebelum v1.30
+                clockView = text("", 54, Color.WHITE, false);
+                clockView.setTypeface(light);
+                clockContainer.addView(clockView);
+                dateView = text("", 16, softWhite, true);
+                clockContainer.addView(dateView);
+                break;
+            }
+        }
+        tickClock();
+    }
+
+    private int batteryPercent() {
+        try {
+            Intent bat = registerReceiver(null,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bat == null) return -1;
+            int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            return level >= 0 && scale > 0 ? level * 100 / scale : -1;
+        } catch (Exception ignored) {
+            return -1;
+        }
+    }
+
+    private long storageFreeGb() {
+        try {
+            return new StatFs(new File("/data").getPath())
+                    .getAvailableBytes() / (1024L * 1024L * 1024L);
+        } catch (Exception ignored) {
+            return -1;
+        }
+    }
+
+    private String refreshLabel() {
+        return pref("hz120", true) && !pref("batterySaver", false)
+                ? "120Hz" : "60Hz";
+    }
+
     private void tickClock() {
         handler.removeCallbacks(tickRunnable);
-        SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.getDefault());
-        SimpleDateFormat date = new SimpleDateFormat("EEEE, d MMMM", new Locale("id", "ID"));
-        clockView.setText(time.format(new Date()));
-        dateView.setText(date.format(new Date()));
-        glanceView.setText(glanceText());
-        handler.postDelayed(tickRunnable, 20000);
+        if (clockView == null || dateView == null) {
+            handler.postDelayed(tickRunnable, 20000);
+            return;
+        }
+        Date now = new Date();
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(now);
+        Locale indonesia = new Locale("id", "ID");
+        String hour = new SimpleDateFormat("HH", Locale.US).format(now);
+        String minute = new SimpleDateFormat("mm", Locale.US).format(now);
+        String fullDate = new SimpleDateFormat("EEEE, d MMMM", indonesia)
+                .format(now);
+        String day = new SimpleDateFormat("EEEE", indonesia).format(now);
+        String dateOnly = new SimpleDateFormat("d MMMM", indonesia).format(now);
+        int battery = batteryPercent();
+        String batteryText = battery >= 0 ? "Baterai " + battery + "%" : null;
+
+        switch (appliedClockStyle) {
+            case 2:
+                clockView.setText(hour);
+                if (clockMinuteView != null) clockMinuteView.setText(minute);
+                dateView.setText(day);
+                if (clockExtraView != null) {
+                    clockExtraView.setText(dateOnly + "\n"
+                            + (batteryText == null ? refreshLabel()
+                                    : batteryText + " · " + refreshLabel()));
+                }
+                break;
+            case 3: {
+                clockView.setText(hour + ":" + minute);
+                dateView.setText(fullDate);
+                int h = calendar.get(Calendar.HOUR_OF_DAY);
+                String phrase = h < 11 ? "pagi yang tenang"
+                        : h < 15 ? "siang yang tenang"
+                        : h < 19 ? "sore yang tenang" : "malam yang tenang";
+                if (clockExtraView != null) clockExtraView.setText(phrase);
+                break;
+            }
+            case 4:
+                clockView.setText(hour + ":" + minute);
+                dateView.setText(day);
+                if (clockExtraView != null) clockExtraView.setText(dateOnly);
+                if (analogClockView != null) {
+                    analogClockView.setTime(
+                            calendar.get(Calendar.HOUR_OF_DAY),
+                            calendar.get(Calendar.MINUTE));
+                }
+                break;
+            case 5: {
+                String second = new SimpleDateFormat("ss", Locale.US)
+                        .format(now);
+                clockView.setText("[ " + hour + ":" + minute + ":"
+                        + second + " ]");
+                dateView.setText(new SimpleDateFormat(
+                        "EEE  yyyy-MM-dd", indonesia).format(now)
+                        .toUpperCase(indonesia));
+                if (clockExtraView != null) {
+                    StringBuilder progress = new StringBuilder();
+                    int filled = Math.round(calendar.get(Calendar.SECOND) / 3f);
+                    for (int i = 0; i < 20; i++) {
+                        progress.append(i < filled ? "▰" : "▱");
+                    }
+                    long free = storageFreeGb();
+                    clockExtraView.setText(
+                            (battery >= 0 ? "BAT " + battery + "%  " : "")
+                                    + (free >= 0 ? "SISA " + free + " GB  " : "")
+                                    + refreshLabel() + "\n" + progress);
+                }
+                break;
+            }
+            case 6:
+                clockView.setText(hour);
+                if (clockMinuteView != null) clockMinuteView.setText(minute);
+                dateView.setText((day + " — " + dateOnly)
+                        .toUpperCase(indonesia));
+                break;
+            case 8:
+                clockView.setText(hour + ":" + minute);
+                dateView.setText(fullDate);
+                if (clockChipView != null) {
+                    clockChipView.setText(battery >= 0
+                            ? battery + "%" : "Baterai -");
+                }
+                if (clockChip2View != null) {
+                    clockChip2View.setText(refreshLabel());
+                }
+                if (clockExtraView != null) {
+                    long free = storageFreeGb();
+                    clockExtraView.setText(free >= 0
+                            ? "Sisa " + free + " GB" : "Storage -");
+                }
+                break;
+            default:
+                clockView.setText(hour + ":" + minute);
+                dateView.setText(fullDate);
+                break;
+        }
+        if (glanceView != null) glanceView.setText(glanceText());
+        long delay = appliedClockStyle == 5
+                ? Math.max(50L, 1000L - calendar.get(Calendar.MILLISECOND))
+                : 20000L;
+        handler.postDelayed(tickRunnable, delay);
     }
 
     private String glanceText() {
@@ -4349,9 +4905,9 @@ public class MainActivity extends Activity {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
         String[] items = {"Wallpapers", "Apps list", iconThemeLabel(),
-                freeDragLabel(), "Aplikasi tersembunyi", "Home settings",
-                "Dot notifikasi"};
-        String[] icons = {"▦", "⠿", "◐", "✥", "◑", "⌂", "●"};
+                freeDragLabel(), "Style jam · " + clockStyleName(),
+                "Aplikasi tersembunyi", "Home settings", "Dot notifikasi"};
+        String[] icons = {"▦", "⠿", "◐", "✥", "◷", "◑", "⌂", "●"};
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
@@ -4516,9 +5072,10 @@ public class MainActivity extends Activity {
             case 1: openDrawer(false); break;
             case 2: setMonoIcons(!monoIcons()); break;
             case 3: setFreeDrag(!freeDrag()); break;
-            case 4: showHidden(); break;
-            case 5: openSettings(); break;
-            case 6:
+            case 4: chooseClockStyle(); break;
+            case 5: showHidden(); break;
+            case 6: openSettings(); break;
+            case 7:
                 startActivity(new Intent(
                         "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                 break;
@@ -4645,8 +5202,8 @@ public class MainActivity extends Activity {
         categoryRow("✦", "Sweet2 Tweaks", "Preset optimal Redmi Note 12 Pro 4G", "sweet2");
         categoryRow("⬢", "Ekosistem Mora", "Root KazeSU · modul Mora", "ecosystem");
         categoryRow("⚙", "General", "Colors, icon packs, notification dots", "general");
-        categoryRow("⌂", "Home screen", "Feed, grid, icons", "home");
-        categoryRow("◉", "At a Glance", "What to show", "glance");
+        categoryRow("⌂", "Home screen", "Style jam, grid, icons", "home");
+        categoryRow("◉", "At a Glance", "Style jam, what to show", "glance");
         categoryRow("☆", "Dock", "Search bar, icon count", "dock");
         categoryRow("▦", "App drawer", "Hidden apps, column count, icons", "drawer");
         categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
@@ -4791,6 +5348,9 @@ public class MainActivity extends Activity {
             case "home": {
                 settingsHeader("Home screen");
                 LinearLayout card = settingCard();
+                valueRow(card, "Style jam", clockStyleName()
+                                + " · Default tetap tampilan sekarang",
+                        this::chooseClockStyle);
                 valueRow(card, "Kolom grid", String.valueOf(cols()),
                         () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, cols(), v -> {
                             prefs.edit().putInt("cols", v).apply();
@@ -4828,6 +5388,9 @@ public class MainActivity extends Activity {
             case "glance": {
                 settingsHeader("At a Glance");
                 LinearLayout card = settingCard();
+                valueRow(card, "Style jam", clockStyleName()
+                                + " · Default tetap tampilan sekarang",
+                        this::chooseClockStyle);
                 toggleRow(card, "Tampilkan kartu At a Glance", null,
                         "glanceShow", true, this::applyGlanceVisibility);
                 toggleRow(card, "Baterai", null, "glanceBattery", true, this::tickClock);
@@ -4975,7 +5538,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.29 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.30 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -5226,6 +5789,7 @@ public class MainActivity extends Activity {
             {"cols", "i", "5"}, {"iconDp", "i", "56"},
             {"drawerCols", "i", "4"}, {"drawerIconDp", "i", "62"},
             {"dockMax", "i", "4"}, {"longPressMs", "i", "450"},
+            {"clockStyle", "i", "0"},
             {"accent", "i", "-41846"}, // Color.rgb(255, 92, 138)
             {"hz120", "b", "true"}, {"drawerAnim", "b", "true"},
             {"batterySaver", "b", "false"}, {"labels", "b", "true"},
@@ -5250,6 +5814,7 @@ public class MainActivity extends Activity {
             case "iconDp": case "drawerIconDp": return new int[]{32, 96};
             case "dockMax": return new int[]{1, 8};
             case "longPressMs": return new int[]{200, 2000};
+            case "clockStyle": return new int[]{0, 8};
             default: return null;
         }
     }
@@ -5561,6 +6126,7 @@ public class MainActivity extends Activity {
                 frequentCache = null;
                 filterDirty = true;
                 applyRefreshRate();
+                applyClockStyle();
                 applyGlanceVisibility();
                 applyDockSearchVisibility();
                 applyIconTheme();

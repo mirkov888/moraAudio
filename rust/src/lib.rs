@@ -390,7 +390,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("gestureSwipeLeftAction", 's'),
     ("cols", 'i'), ("iconDp", 'i'), ("drawerCols", 'i'),
     ("drawerIconDp", 'i'), ("dockMax", 'i'), ("longPressMs", 'i'),
-    ("accent", 'i'),
+    ("clockStyle", 'i'), ("accent", 'i'),
     ("hz120", 'b'), ("drawerAnim", 'b'), ("batterySaver", 'b'),
     ("labels", 'b'), ("dots", 'b'), ("monoIcons", 'b'), ("freePos", 'b'),
     ("glanceShow", 'b'), ("glanceBattery", 'b'), ("glanceStorage", 'b'),
@@ -408,6 +408,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "iconDp" | "drawerIconDp" => Some((32, 96)),
         "dockMax" => Some((1, 8)),
         "longPressMs" => Some((200, 2000)),
+        "clockStyle" => Some((0, 8)),
         _ => None,
     };
     match range {
@@ -699,10 +700,11 @@ mod tests {
 
     #[test]
     fn backup_validation() {
-        let good = "# Mora Launcher backup v2\ncols=i:99\nhz120=b:true\npinned=s:com.whatsapp,org.mozilla.fennec_fdroid\nhomePos=s:com.whatsapp=1200:-5\n";
+        let good = "# Mora Launcher backup v2\ncols=i:99\nclockStyle=i:99\nhz120=b:true\npinned=s:com.whatsapp,org.mozilla.fennec_fdroid\nhomePos=s:com.whatsapp=1200:-5\n";
         let out = validate_backup(good);
         assert!(out.starts_with("OK\n"), "{}", out);
         assert!(out.contains("cols=i:8"), "{}", out);
+        assert!(out.contains("clockStyle=i:8"), "{}", out);
         assert!(out.contains("homePos=s:com.whatsapp=1000.0:0.0"), "{}", out);
         assert!(validate_backup("cols=i:5\n").starts_with("ERR:header"));
         assert!(validate_backup("# Mora Launcher backup\nevil=s:x\n")

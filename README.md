@@ -217,3 +217,14 @@ LIMIT", targetSdk 34) lalu tertelan catch, jadi hasil file hampir
 pasti kosong; kini memakai QUERY_ARG_LIMIT, kontak memakai
 LIMIT_PARAM_KEY, dan hasil file duplikat antar koleksi (mis. foto
 yang juga di Unduhan) didedupe.
+
+v1.30: style jam home screen bisa dikustomisasi. Default tetap
+persis tampilan sebelumnya; delapan opsi tambahan dari preview:
+Minimal Tipis, Bold Pixel, Serif Elegan, Analog, Mono Digital
+(detik + baterai/storage/refresh real, update tiap detik hanya
+saat style ini aktif), Outline, Rounded Cute, dan Kartu Pastel
+(chip baterai/refresh/sisa storage real, tanpa cuaca palsu).
+Pilih dari Settings > Home screen, Settings > At a Glance, atau
+menu tekan lama beranda "Style jam". Pilihan tersimpan, langsung
+diterapkan, dan ikut backup/restore (kunci clockStyle, rentang
+0-8, validator Java + Rust).
