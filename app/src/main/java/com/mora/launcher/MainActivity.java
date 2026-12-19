@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private ScrollView drawerScroll;
     private LinearLayout webSuggestBox;
+    private TextView emptySearchLabel;
     private int suggestToken = 0;
     private final Runnable suggestRunnable = this::fetchWebSuggestions;
     private TextView allAppsLabel;
@@ -312,7 +313,7 @@ public class MainActivity extends Activity {
 
         FrameLayout searchWrap = new FrameLayout(this);
         searchBox = new EditText(this);
-        searchBox.setHint("");
+        searchBox.setHint("Search web and more");
         searchBox.setTextSize(15);
         searchBox.setMinHeight(0);
         searchBox.setTextColor(Color.WHITE);
@@ -384,6 +385,16 @@ public class MainActivity extends Activity {
         allLp.topMargin = dp(16);
         allLp.bottomMargin = dp(4);
         drawerContent.addView(allAppsLabel, allLp);
+
+        emptySearchLabel = text("", 15, Color.argb(210, 220, 240, 242), false);
+        emptySearchLabel.setShadowLayer(0, 0, 0, 0);
+        emptySearchLabel.setGravity(Gravity.CENTER);
+        emptySearchLabel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        emptyLp.topMargin = dp(18);
+        emptyLp.bottomMargin = dp(6);
+        drawerContent.addView(emptySearchLabel, emptyLp);
 
         webSuggestBox = new LinearLayout(this);
         webSuggestBox.setOrientation(LinearLayout.VERTICAL);
@@ -656,6 +667,14 @@ public class MainActivity extends Activity {
             suggestionsRow.setVisibility(!searching && pref("suggestions", true)
                     ? View.VISIBLE : View.GONE);
             allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
+        }
+        if (emptySearchLabel != null) {
+            boolean empty = !q.isEmpty() && filtered.isEmpty();
+            emptySearchLabel.setVisibility(empty ? View.VISIBLE : View.GONE);
+            if (empty) {
+                emptySearchLabel.setText(
+                        "Tidak ada aplikasi untuk \"" + q + "\"");
+            }
         }
         updateWebSuggestions();
     }
