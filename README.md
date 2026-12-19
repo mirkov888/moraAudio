@@ -56,6 +56,15 @@ saran web, saran + All apps tetap tampil saat query kosong; keyboard hanya muncu
   muat aplikasi async, tanpa blur, tanpa scrollbar,
   hardware acceleration
 
+- Native core Rust (v1.19, `rust/`, libmora_native.so arm64-v8a):
+  pencarian pintar (normalisasi + skor + alias), pemetaan glyph ikon
+  mono GrapheneOS untuk 110 aplikasi + kata kunci sistem, statistik
+  CPU/GPU/suhu dari /proc + sysfs, dan parsing/validasi file backup.
+  UI tetap Java; bila library native gagal dimuat, semua jalur
+  fallback ke implementasi Java lama. Status native terlihat di
+  Settings > About > Native core. Build Rust jalan dari Gradle
+  preBuild di GitHub Actions (cargo + NDK runner)
+
 Build: GitHub Actions (branch mora-launcher di repo moraAudio,
 workflow CI yang sudah ada), `./gradlew assembleDebug` setara lokal.
 

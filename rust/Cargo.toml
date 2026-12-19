@@ -1,0 +1,20 @@
+[package]
+name = "mora_native"
+version = "1.19.0"
+edition = "2021"
+description = "Mora Launcher native core: search, mono icon glyphs, stats, backup parsing"
+license = "MIT"
+
+[lib]
+name = "mora_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

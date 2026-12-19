@@ -7,8 +7,11 @@ android {
         applicationId 'com.mora.launcher'
         minSdk 29
         targetSdk 34
-        versionCode 19
-        versionName '1.18'
+        versionCode 20
+        versionName '1.19'
+        // Native core Rust hanya arm64 (sweet2); UI tetap Java dan
+        // fallback ke jalur Java bila library gagal dimuat.
+        ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
         release { minifyEnabled false }
@@ -27,4 +30,51 @@ android {
             }
         }
     }
+}
+
+// Build Rust native core (pencarian, glyph ikon, statistik, parsing
+// backup) untuk arm64-v8a lalu salin .so ke jniLibs. Jalan di GitHub
+// Actions lewat preBuild karena workflow CI yang ada tidak diubah:
+// runner menyediakan cargo/rustup + Android NDK; bila NDK belum ada,
+// script memasangnya lewat sdkmanager.
+tasks.register('buildRustNative', Exec) {
+    inputs.dir("${rootDir}/rust/src")
+    inputs.file("${rootDir}/rust/Cargo.toml")
+    outputs.file("${projectDir}/src/main/jniLibs/arm64-v8a/libmora_native.so")
+    commandLine 'bash', '-euo', 'pipefail', '-c', '''
+        export PATH="$HOME/.cargo/bin:$PATH"
+        if ! command -v cargo >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain stable
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        if command -v rustup >/dev/null 2>&1; then
+          rustup target add aarch64-linux-android
+        fi
+        SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+        NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+        if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+          NDK="$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+        fi
+        if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "ndk;26.3.11579264"
+          NDK="$SDK_ROOT/ndk/26.3.11579264"
+        fi
+        TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android29-clang"
+        export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android29-clang"
+        export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+        cargo build --release --target aarch64-linux-android \
+          --manifest-path "''' + "${rootDir}" + '''/rust/Cargo.toml"
+        mkdir -p "''' + "${projectDir}" + '''/src/main/jniLibs/arm64-v8a"
+        cp "''' + "${rootDir}" + '''/rust/target/aarch64-linux-android/release/libmora_native.so" \
+           "''' + "${projectDir}" + '''/src/main/jniLibs/arm64-v8a/libmora_native.so"
+        ls -la "''' + "${projectDir}" + '''/src/main/jniLibs/arm64-v8a/"
+    '''
+}
+
+tasks.named('preBuild') {
+    dependsOn 'buildRustNative'
 }

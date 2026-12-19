@@ -137,8 +137,13 @@ final class MonoIcons {
         ring.setColor(Color.argb(46, 18, 20, 20));
         c.drawCircle(96, 96, 93.5f, ring);
 
-        Integer g = pkg == null ? null : BY_PACKAGE.get(pkg);
-        int glyph = g != null ? g : byKeyword(pkg, label);
+        // Pemetaan glyph di Rust native; fallback tabel Java bila
+        // library native tidak tersedia (hasil -1).
+        int glyph = NativeCore.glyphFor(pkg, label);
+        if (glyph < 0) {
+            Integer g = pkg == null ? null : BY_PACKAGE.get(pkg);
+            glyph = g != null ? g : byKeyword(pkg, label);
+        }
         if (glyph > 0) {
             drawGlyph(c, glyph);
         } else {

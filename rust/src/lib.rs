@@ -1,0 +1,723 @@
+//! Mora Launcher native core (Rust): pencarian pintar, pemetaan glyph
+//! ikon mono, pembacaan statistik /proc + sysfs, dan parsing/validasi
+//! file backup. UI tetap Java; bila library ini gagal dimuat, launcher
+//! memakai jalur Java lama (fallback), jadi tidak ada fitur yang hilang.
+
+use jni::objects::{JClass, JObject, JString};
+use jni::sys::{jboolean, jint, jlongArray, jfloatArray, jstring};
+use jni::JNIEnv;
+use std::collections::HashSet;
+
+// ---------- Normalisasi + skor pencarian (sama seperti versi Java) ----------
+
+fn base_char(c: char) -> Option<char> {
+    // Buang combining marks, petakan huruf Latin beraksen ke huruf dasar.
+    let cp = c as u32;
+    if (0x300..=0x36f).contains(&cp) {
+        return None;
+    }
+    let mapped = match c {
+        'à'..='å' | 'À'..='Å' | 'ā' | 'ă' | 'ą' | 'Ā' | 'Ă' | 'Ą' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' | 'Ç' | 'Ć' | 'Ĉ' | 'Ċ' | 'Č' => 'c',
+        'ď' | 'đ' | 'Ď' | 'Đ' => 'd',
+        'è'..='ë' | 'È'..='Ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'Ē' | 'Ĕ' | 'Ė'
+        | 'Ę' | 'Ě' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' | 'Ĝ' | 'Ğ' | 'Ġ' | 'Ģ' => 'g',
+        'ĥ' | 'ħ' | 'Ĥ' | 'Ħ' => 'h',
+        'ì'..='ï' | 'Ì'..='Ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'Ĩ' | 'Ī' | 'Ĭ'
+        | 'Į' | 'İ' => 'i',
+        'ĵ' | 'Ĵ' => 'j',
+        'ķ' | 'Ķ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' | 'Ĺ' | 'Ļ' | 'Ľ' | 'Ŀ' | 'Ł' => 'l',
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'Ñ' | 'Ń' | 'Ņ' | 'Ň' => 'n',
+        'ò'..='ö' | 'ø' | 'Ò'..='Ö' | 'Ø' | 'ō' | 'ŏ' | 'ő' | 'Ō' | 'Ŏ' | 'Ő' => 'o',
+        'ŕ' | 'ŗ' | 'ř' | 'Ŕ' | 'Ŗ' | 'Ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' | 'Ś' | 'Ŝ' | 'Ş' | 'Š' | 'Ș' => 's',
+        'ţ' | 'ť' | 'ŧ' | 'ț' | 'Ţ' | 'Ť' | 'Ŧ' | 'Ț' => 't',
+        'ù'..='ü' | 'Ù'..='Ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'Ũ' | 'Ū'
+        | 'Ŭ' | 'Ů' | 'Ű' | 'Ų' => 'u',
+        'ý' | 'ÿ' | 'Ý' | 'ŷ' | 'Ŷ' | 'Ÿ' => 'y',
+        'ź' | 'ż' | 'ž' | 'Ź' | 'Ż' | 'Ž' => 'z',
+        'æ' | 'Æ' => 'a',
+        'œ' | 'Œ' => 'o',
+        'ß' => 's',
+        other => other,
+    };
+    Some(mapped)
+}
+
+pub fn normalize(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if let Some(b) = base_char(c) {
+            for lc in b.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+fn is_subsequence(q: &str, target: &str) -> bool {
+    let mut it = target.chars();
+    for qc in q.chars() {
+        match it.by_ref().find(|&tc| tc == qc) {
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    true
+}
+
+const ALIASES: &[(&str, &str)] = &[
+    ("wa", "whatsapp"), ("ig", "instagram"), ("tt", "tiktok"),
+    ("yt", "youtube"), ("fb", "facebook"), ("tele", "telegram"),
+    ("tele", "nagram"), ("x", "twitter"), ("browser", "fennec"),
+    ("kamera", "camera"), ("pengaturan", "settings"),
+    ("galeri", "gallery"), ("musik", "music"),
+    ("file", "files"), ("jam", "clock"), ("kalender", "calendar"),
+];
+
+pub fn search_score(label_raw: &str, pkg_raw: &str, q: &str,
+                    count: i32, pinned: bool, dock: bool) -> i32 {
+    let label = normalize(label_raw);
+    let pkg = normalize(pkg_raw);
+    let compact: String = label.chars()
+        .filter(|c| c.is_ascii_alphanumeric()).collect();
+    let mut score: i32 = -1;
+    if label == q {
+        score = 1000;
+    } else if label.starts_with(q) {
+        score = 900;
+    } else {
+        let words: Vec<&str> = label
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty()).collect();
+        if words.iter().any(|w| w.starts_with(q)) {
+            score = score.max(800);
+        }
+        let initials: String = words.iter()
+            .filter_map(|w| w.chars().next()).collect();
+        if initials.starts_with(q) {
+            score = score.max(750);
+        }
+        if label.contains(q) {
+            score = score.max(650);
+        }
+        let q_compact: String = q.chars().filter(|c| *c != ' ').collect();
+        if compact.contains(&q_compact) {
+            score = score.max(600);
+        }
+        if q.chars().count() >= 2 && is_subsequence(&q_compact, &compact) {
+            score = score.max(450);
+        }
+        if pkg.contains(q) {
+            score = score.max(350);
+        }
+    }
+    for (alias, target) in ALIASES {
+        if q == *alias && (label.contains(target) || pkg.contains(target)) {
+            score = score.max(850);
+        }
+    }
+    if score < 0 {
+        return -1;
+    }
+    score += (count.saturating_mul(4)).min(60);
+    if pinned { score += 25; }
+    if dock { score += 20; }
+    score
+}
+
+// ---------- Glyph ikon mono (kategori sama dengan MonoIcons.java) ----------
+
+pub fn glyph_for(pkg: &str, label: &str) -> i32 {
+    let by_package = match pkg {
+        "com.levelinfinite.sgameGlobal.midaspay" => 1,
+        "com.fct.tc4" => 1,
+        "com.pokedaisy.app" => 1,
+        "com.tencent.igfit" => 1,
+        "io.github.jqssun.maceditor" => 2,
+        "one.dot.rex" => 2,
+        "com.shisui.debloater" => 2,
+        "io.github.auag0.imnotadeveloper" => 2,
+        "com.sal.privacykit" => 2,
+        "io.github.chsbuffer.revancedxposed" => 3,
+        "cocobo1.pupu.xposed" => 3,
+        "app.morphe.manager" => 3,
+        "org.lsposed.corepatch" => 3,
+        "com.rezvorck.tiktokplugin" => 3,
+        "com.golda.patchertiktok" => 3,
+        "com.auvalys.music" => 4,
+        "com.ss.android.ugc.trill" => 4,
+        "com.dubox.drive" => 5,
+        "com.drdisagree.teledrive" => 5,
+        "mega.privacy.android.app" => 5,
+        "page.ooooo.geoshare" => 6,
+        "org.ungoogled.android.apps.maps" => 6,
+        "com.mora.shield.locationhook" => 6,
+        "com.tencent.mm" => 7,
+        "org.thoughtcrime.securesms" => 7,
+        "com.whatsapp" => 7,
+        "com.wmods.wppenhacer" => 7,
+        "com.discord" => 7,
+        "com.dresos.dressecurecomms" => 7,
+        "com.krishna.omnishizuku" => 8,
+        "eu.hxreborn.tfs" => 8,
+        "com.mora.shield" => 8,
+        "ch.protonvpn.android" => 8,
+        "org.adaway" => 8,
+        "be.mygod.vpnhotspot" => 8,
+        "org.torproject.android" => 8,
+        "org.cromite.cromite" => 9,
+        "org.mozilla.fennec_fdroid" => 9,
+        "io.github.kotatsuredo.kotatsu" => 10,
+        "md.obsidian" => 10,
+        "io.github.lsposed.disableflagsecure" => 11,
+        "io.github.auag0.hidemocklocation" => 11,
+        "com.reddit.frontpage" => 12,
+        "io.github.mirukurusan.wificountrycode" => 13,
+        "ch.protonmail.android" => 14,
+        "eu.faircode.email" => 14,
+        "air.kukulive.mailnow" => 14,
+        "jp.nonbili.nora" => 15,
+        "app.myzel394.numberhub" => 16,
+        "com.extreamsd.usbaudioplayerpro" => 17,
+        "com.wstxda.viper4android" => 17,
+        "com.maxmpz.equalizer" => 17,
+        "com.kazesu.manager" => 21,
+        "com.github.android" => 31,
+        "me.proton.android.lumo" => 44,
+        "com.foss.aihub" => 44,
+        "com.anthropic.claude" => 44,
+        "com.deniscerri.ytdl" => 27,
+        "idm.internet.download.manager.plus" => 27,
+        "dev.imranr.obtainium.fdroid" => 27,
+        "com.termux" => 30,
+        "in.hridayan.ashell" => 30,
+        "com.twitter.android" => 33,
+        "app.fedilab.nitterizeme" => 33,
+        "com.pengyou.cloneapp" => 43,
+        "InfinityLoop1309.NewPipeEnhanced" => 32,
+        "app.netmirror.netmirrornew" => 32,
+        "com.kunzisoft.keepass.free" => 28,
+        "com.beemdevelopment.aegis" => 28,
+        "com.google.android.GoogleCameraLMCR17" => 19,
+        "io.github.s1ddhants1.swiftbackupprem" => 55,
+        "org.swiftapps.swiftbackup" => 55,
+        "org.localsend.localsend_app" => 56,
+        "app.lawnchair" => 37,
+        "com.mora.launcher" => 37,
+        "com.aurora.store.nightly" => 26,
+        "com.orion.store" => 26,
+        "app.accrescent.client" => 26,
+        "deckers.thibault.aves.libre" => 20,
+        "bin.mt.plus" => 25,
+        "org.fossify.calendar" => 23,
+        "com.strava" => 39,
+        "com.voidadb.gpu" => 38,
+        "com.thesparks.ultra_ram_swapper" => 38,
+        "flar2.devcheck" => 38,
+        "com.chess" => 53,
+        "com.instagram.android" => 34,
+        "ps.reso.instaeclipse" => 34,
+        "org.fossify.clock" => 22,
+        "helium314.keyboard" => 47,
+        "xyz.nextalone.nagram" => 36,
+        "io.github.re_televip.televip" => 36,
+        "com.trianguloy.urlchecker" => 40,
+        "org.kde.kdeconnect_tp" => 40,
+        "inc.whew.android.fakegapps" => 52,
+        "com.tribalfs.pixels" => 52,
+        "com.altervault.mobile" => 29,
+        "eu.darken.sdmse" => 42,
+        "com.aistra.hail" => 42,
+        "com.binance.dev" => 54,
+        "org.proninyaroslav.libretorrent" => 48,
+        "eu.hxreborn.cleanshare" => 41,
+        "io.github.bs1388.ghostshare" => 41,
+        "com.facebook.aura.mcdebug" => 50,
+        "com.ichi2.anki" => 51,
+        "com.facebook.katana" => 35,
+        "com.shubhang.loophole" => 49,
+        "com.zzz.tccmapp" => 59,
+        "com.zarz.mornye" => 59,
+        "com.burnpony.android" => 59,
+        _ => 0,
+    };
+    if by_package > 0 {
+        return by_package;
+    }
+    let s = format!("{} {}", pkg, label).to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| s.contains(k));
+    if has(&["dialer", "phone", "telepon", "call"]) { return 18; }
+    if has(&["messag", "sms", "chat", "pesan"]) { return 7; }
+    if has(&["contact", "kontak", "people"]) { return 45; }
+    if has(&["camera", "kamera"]) { return 19; }
+    if has(&["gallery", "galeri", "photo", "foto", "image"]) { return 20; }
+    if has(&["settings", "pengaturan", "setting"]) { return 21; }
+    if has(&["clock", "jam", "alarm", "timer"]) { return 22; }
+    if has(&["calendar", "kalender"]) { return 23; }
+    if has(&["calcul", "kalkulator"]) { return 24; }
+    if has(&["browser", "chrome", "firefox", "web"]) { return 9; }
+    if has(&["mail", "email", "gmail"]) { return 14; }
+    if has(&["music", "musik", "audio", "player"]) { return 4; }
+    if has(&["video", "youtube", "tube"]) { return 60; }
+    if has(&["map", "peta", "location", "lokasi", "gps"]) { return 6; }
+    if has(&["file", "berkas", "document", "dokumen", "explorer"]) { return 25; }
+    if has(&["store", "shop", "market", "toko"]) { return 26; }
+    if has(&["download", "unduh"]) { return 27; }
+    if has(&["vpn", "shield", "privacy", "privasi", "secure", "keamanan"]) { return 8; }
+    if has(&["password", "sandi", "auth", "keepass", "vault"]) { return 28; }
+    if has(&["terminal", "shell", "console"]) { return 30; }
+    if has(&["code", "git", "develop"]) { return 31; }
+    if has(&["weather", "cuaca"]) { return 5; }
+    if has(&["note", "catatan", "memo", "write"]) { return 15; }
+    if has(&["book", "buku", "read", "baca", "manga", "comic"]) { return 10; }
+    if has(&["game", "permainan"]) { return 1; }
+    if has(&["wallet", "dompet", "pay", "bank", "finance"]) { return 59; }
+    if has(&["record", "rekam", "mic", "voice", "suara"]) { return 46; }
+    if has(&["keyboard", "papan"]) { return 47; }
+    if has(&["wifi", "wi-fi", "network", "jaringan"]) { return 13; }
+    if has(&["bell", "notif"]) { return 58; }
+    if has(&["launcher", "home", "beranda"]) { return 37; }
+    if has(&["backup", "cadangan", "sync", "sinkron"]) { return 55; }
+    if has(&["share", "bagikan"]) { return 41; }
+    if has(&["health", "kesehatan", "fit", "sport", "olahraga"]) { return 39; }
+    if has(&["radio"]) { return 17; }
+    if has(&["sim", "carrier"]) { return 16; }
+    if has(&["eye", "mata"]) { return 57; }
+    0
+}
+
+// ---------- Statistik: /proc/stat, cpufreq, kgsl, thermal ----------
+
+fn read_first_line(path: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+}
+
+fn read_long(path: &str) -> i64 {
+    read_first_line(path)
+        .and_then(|s| s.split_whitespace().next()
+            .and_then(|t| t.parse::<i64>().ok()))
+        .unwrap_or(-1)
+}
+
+/// [total, idle, cores, freqSumKhz, freqMaxKhz]; total -1 bila gagal.
+pub fn stat_cpu() -> [i64; 5] {
+    let mut total: i64 = -1;
+    let mut idle: i64 = 0;
+    if let Some(line) = read_first_line("/proc/stat") {
+        if line.starts_with("cpu ") {
+            let parts: Vec<i64> = line.split_whitespace().skip(1)
+                .filter_map(|t| t.parse::<i64>().ok()).collect();
+            if parts.len() >= 4 {
+                total = parts.iter().sum();
+                idle = parts[3] + parts.get(4).copied().unwrap_or(0);
+            }
+        }
+    }
+    let mut cores: i64 = 0;
+    let mut freq_sum: i64 = 0;
+    let mut freq_max: i64 = 0;
+    for i in 0..8 {
+        let khz = read_long(&format!(
+            "/sys/devices/system/cpu/cpu{}/cpufreq/scaling_cur_freq", i));
+        if khz > 0 {
+            cores += 1;
+            freq_sum += khz;
+            freq_max = freq_max.max(khz);
+        }
+    }
+    [total, idle, cores, freq_sum, freq_max]
+}
+
+pub fn cpu_governor() -> String {
+    read_first_line("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        .unwrap_or_default()
+}
+
+/// [busyPersen, clockHz, maxClockHz]; -1 bila node tidak ada.
+pub fn stat_gpu() -> [i64; 3] {
+    let busy_raw = read_first_line("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage")
+        .or_else(|| read_first_line("/sys/class/kgsl/kgsl-3d0/gpubusy"));
+    let busy = busy_raw
+        .and_then(|s| s.replace('%', " ").split_whitespace().next()
+            .and_then(|t| t.parse::<i64>().ok()))
+        .unwrap_or(-1);
+    [busy,
+     read_long("/sys/class/kgsl/kgsl-3d0/gpuclk"),
+     read_long("/sys/class/kgsl/kgsl-3d0/max_gpuclk")]
+}
+
+fn thermal_max(keywords: &[&str]) -> f32 {
+    let mut best: f32 = -1.0;
+    for i in 0..48 {
+        let base = format!("/sys/class/thermal/thermal_zone{}", i);
+        let ty = match read_first_line(&format!("{}/type", base)) {
+            Some(t) => t.to_lowercase(),
+            None => continue,
+        };
+        if !keywords.iter().any(|k| ty.contains(k)) {
+            continue;
+        }
+        let raw = read_long(&format!("{}/temp", base));
+        if raw <= 0 {
+            continue;
+        }
+        let celsius = if raw > 1000 { raw as f32 / 1000.0 } else { raw as f32 };
+        if celsius > 5.0 && celsius < 130.0 {
+            best = best.max(celsius);
+        }
+    }
+    best
+}
+
+/// [suhuCpu, suhuGpu] dalam Celsius; -1 bila tidak tersedia.
+pub fn stat_thermal() -> [f32; 2] {
+    [thermal_max(&["cpu", "soc", "tsens", "cluster"]),
+     thermal_max(&["gpu"])]
+}
+
+// ---------- Parsing + validasi backup (whitelist sama dengan Java) ----------
+
+const BACKUP_HEADER: &str = "# Mora Launcher backup";
+const BACKUP_KEYS: &[(&str, char)] = &[
+    ("pinned", 's'), ("dock", 's'), ("hidden", 's'),
+    ("homePos", 's'), ("launchCounts", 's'), ("searchUrl", 's'),
+    ("gestureDoubleTapAction", 's'), ("gestureSwipeRightAction", 's'),
+    ("gestureSwipeLeftAction", 's'),
+    ("cols", 'i'), ("iconDp", 'i'), ("drawerCols", 'i'),
+    ("drawerIconDp", 'i'), ("dockMax", 'i'), ("longPressMs", 'i'),
+    ("accent", 'i'),
+    ("hz120", 'b'), ("drawerAnim", 'b'), ("batterySaver", 'b'),
+    ("labels", 'b'), ("dots", 'b'), ("monoIcons", 'b'), ("freePos", 'b'),
+    ("glanceShow", 'b'), ("glanceBattery", 'b'), ("glanceStorage", 'b'),
+    ("dockSearch", 'b'), ("dockAuto", 'b'), ("dockRing", 'b'),
+    ("dockButton", 'b'), ("suggestions", 'b'), ("smartSearch", 'b'),
+    ("webSuggestions", 'b'), ("drawerGrid", 'b'), ("gestureSwipeUp", 'b'),
+    ("gestureSwipeDown", 'b'), ("gestureDoubleTap", 'b'),
+    ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
+];
+
+fn clamp_backup_int(key: &str, v: i64) -> i64 {
+    let range = match key {
+        "cols" | "drawerCols" => Some((3, 8)),
+        "iconDp" | "drawerIconDp" => Some((32, 96)),
+        "dockMax" => Some((1, 8)),
+        "longPressMs" => Some((200, 2000)),
+        _ => None,
+    };
+    match range {
+        Some((lo, hi)) => v.clamp(lo, hi),
+        None => v,
+    }
+}
+
+fn valid_pkg_token(t: &str) -> bool {
+    !t.is_empty() && t.split('.').all(|part| {
+        !part.is_empty()
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+fn validate_backup_string(key: &str, value: &str) -> Option<String> {
+    if value.chars().count() > 65536 {
+        return None;
+    }
+    match key {
+        "pinned" | "dock" | "hidden" => {
+            if value.is_empty() {
+                return Some(value.to_string());
+            }
+            if value.split(',').all(valid_pkg_token) {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        }
+        "homePos" => {
+            if value.is_empty() {
+                return Some(value.to_string());
+            }
+            let mut out: Vec<String> = Vec::new();
+            for part in value.split(';') {
+                let eq = part.rfind('=')?;
+                if eq == 0 || !valid_pkg_token(&part[..eq]) {
+                    return None;
+                }
+                let xy: Vec<&str> = part[eq + 1..].split(':').collect();
+                if xy.len() != 2 {
+                    return None;
+                }
+                let x: f32 = xy[0].parse().ok()?;
+                let y: f32 = xy[1].parse().ok()?;
+                if !x.is_finite() || !y.is_finite() {
+                    return None;
+                }
+                out.push(format!("{}={:.1}:{:.1}", &part[..eq],
+                                 x.clamp(0.0, 1000.0), y.clamp(0.0, 1000.0)));
+            }
+            Some(out.join(";"))
+        }
+        "launchCounts" => {
+            if value.is_empty() {
+                return Some(value.to_string());
+            }
+            for part in value.split(',') {
+                let eq = part.rfind('=')?;
+                if eq == 0 || !valid_pkg_token(&part[..eq]) {
+                    return None;
+                }
+                let n: i64 = part[eq + 1..].parse().ok()?;
+                if !(0..=1_000_000).contains(&n) {
+                    return None;
+                }
+            }
+            Some(value.to_string())
+        }
+        "searchUrl" => {
+            if (value.starts_with("https://") || value.starts_with("http://"))
+                && value.chars().count() <= 512 {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        }
+        "gestureDoubleTapAction" | "gestureSwipeRightAction"
+        | "gestureSwipeLeftAction" => {
+            match value {
+                "none" | "sleep" | "drawer" | "search" | "notifications"
+                | "settings" | "stats" | "hidden" => Some(value.to_string()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Hasil: "OK\nkunci=t:nilai..." (sudah ternormalisasi) atau
+/// "ERR:alasan". Seluruh file ditolak bila satu baris tidak valid,
+/// sama seperti parser Java v1.17.
+pub fn validate_backup(content: &str) -> String {
+    let mut header_seen = false;
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = 0usize;
+    for line in content.lines() {
+        lines += 1;
+        if lines > 10000 {
+            return "ERR:file terlalu besar".to_string();
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !header_seen {
+            if trimmed.starts_with(BACKUP_HEADER) {
+                header_seen = true;
+                continue;
+            }
+            return "ERR:header backup Mora Launcher tidak ditemukan".to_string();
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let eq = match line.find('=') {
+            Some(i) if i >= 2 && line.len() >= i + 3
+                && line.as_bytes()[i + 2] == b':' => i,
+            _ => return format!("ERR:baris tidak valid: {}", trimmed),
+        };
+        let key = &line[..eq];
+        let spec = BACKUP_KEYS.iter().find(|(k, _)| *k == key);
+        let (_, ty) = match spec {
+            Some(s) => s,
+            None => return format!("ERR:kunci tidak dikenal: {}", key),
+        };
+        if !seen.insert(key) {
+            return format!("ERR:kunci dobel: {}", key);
+        }
+        if line.as_bytes()[eq + 1] as char != *ty {
+            return format!("ERR:tipe salah untuk {}", key);
+        }
+        let value = &line[eq + 3..];
+        match ty {
+            'b' => {
+                if value != "true" && value != "false" {
+                    return format!(
+                        "ERR:nilai boolean tidak valid untuk {}", key);
+                }
+                out.push(format!("{}=b:{}", key, value));
+            }
+            'i' => {
+                let parsed: i64 = match value.trim().parse() {
+                    Ok(n) => n,
+                    Err(_) => return format!(
+                        "ERR:nilai angka tidak valid untuk {}", key),
+                };
+                if parsed < i32::MIN as i64 || parsed > i32::MAX as i64 {
+                    return format!(
+                        "ERR:nilai angka tidak valid untuk {}", key);
+                }
+                out.push(format!("{}=i:{}", key,
+                                 clamp_backup_int(key, parsed)));
+            }
+            _ => match validate_backup_string(key, value) {
+                Some(checked) => out.push(format!("{}=s:{}", key, checked)),
+                None => return format!("ERR:nilai tidak valid untuk {}", key),
+            },
+        }
+    }
+    if !header_seen {
+        return "ERR:header backup Mora Launcher tidak ditemukan".to_string();
+    }
+    format!("OK\n{}", out.join("\n"))
+}
+
+// ---------- JNI bridge: com.mora.launcher.NativeCore ----------
+
+fn jstr(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(|v| v.into()).unwrap_or_default()
+}
+
+fn to_jstring(env: &mut JNIEnv, s: &str) -> jstring {
+    env.new_string(s)
+        .map(|v| v.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_nativeVersion(
+    mut env: JNIEnv, _class: JClass) -> jstring {
+    to_jstring(&mut env, "mora-native 1.19 (Rust)")
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_normalizeNative(
+    mut env: JNIEnv, _class: JClass, input: JString) -> jstring {
+    let s = jstr(&mut env, &input);
+    to_jstring(&mut env, &normalize(&s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_searchScoreNative(
+    mut env: JNIEnv, _class: JClass, label: JString, pkg: JString,
+    query: JString, count: jint, pinned: jboolean, dock: jboolean) -> jint {
+    let (l, p, q) = (jstr(&mut env, &label), jstr(&mut env, &pkg),
+                      jstr(&mut env, &query));
+    search_score(&l, &p, &q, count, pinned != 0, dock != 0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_glyphForNative(
+    mut env: JNIEnv, _class: JClass, pkg: JString, label: JString) -> jint {
+    let (p, l) = (jstr(&mut env, &pkg), jstr(&mut env, &label));
+    glyph_for(&p, &l)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_statCpuNative(
+    env: JNIEnv, _class: JClass) -> jlongArray {
+    match env.new_long_array(5) {
+        Ok(arr) => {
+            let _ = env.set_long_array_region(&arr, 0, &stat_cpu());
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_cpuGovernorNative(
+    mut env: JNIEnv, _class: JClass) -> jstring {
+    to_jstring(&mut env, &cpu_governor())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_statGpuNative(
+    env: JNIEnv, _class: JClass) -> jlongArray {
+    match env.new_long_array(3) {
+        Ok(arr) => {
+            let _ = env.set_long_array_region(&arr, 0, &stat_gpu());
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_statThermalNative(
+    env: JNIEnv, _class: JClass) -> jfloatArray {
+    match env.new_float_array(2) {
+        Ok(arr) => {
+            let _ = env.set_float_array_region(&arr, 0, &stat_thermal());
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_validateBackupNative(
+    mut env: JNIEnv, _class: JClass, content: JString) -> jstring {
+    let s = jstr(&mut env, &content);
+    to_jstring(&mut env, &validate_backup(&s))
+}
+
+// Hindari peringatan unused untuk JObject pada sebagian versi jni.
+#[allow(dead_code)]
+fn _unused(_: JObject) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_strips_accents() {
+        assert_eq!(normalize("  Café Über "), "cafe uber");
+        assert_eq!(normalize("WhatsApp"), "whatsapp");
+    }
+
+    #[test]
+    fn search_scores_match_java() {
+        assert_eq!(search_score("WhatsApp", "com.whatsapp", "wa", 0, false, false), 850);
+        assert_eq!(search_score("TikTok", "com.ss.android.ugc.trill", "tt", 10, true, true), 850 + 40 + 25 + 20);
+        assert!(search_score("Fennec", "org.mozilla.fennec_fdroid", "fnc", 0, false, false) >= 450);
+        assert_eq!(search_score("Fennec", "org.mozilla.fennec_fdroid", "zzz", 0, false, false), -1);
+        assert_eq!(search_score("Kamera", "com.cam", "kamera", 0, false, false), 1000);
+    }
+
+    #[test]
+    fn glyph_mapping() {
+        assert_eq!(glyph_for("com.whatsapp", "WhatsApp"), 7);
+        assert_eq!(glyph_for("org.mozilla.fennec_fdroid", "Fennec"), 9);
+        assert_eq!(glyph_for("com.example.camera", "Camera"), 19);
+        assert_eq!(glyph_for("com.example.unknown", "Zzz"), 0);
+    }
+
+    #[test]
+    fn backup_validation() {
+        let good = "# Mora Launcher backup v2\ncols=i:99\nhz120=b:true\npinned=s:com.whatsapp,org.mozilla.fennec_fdroid\nhomePos=s:com.whatsapp=1200:-5\n";
+        let out = validate_backup(good);
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("cols=i:8"), "{}", out);
+        assert!(out.contains("homePos=s:com.whatsapp=1000.0:0.0"), "{}", out);
+        assert!(validate_backup("cols=i:5\n").starts_with("ERR:header"));
+        assert!(validate_backup("# Mora Launcher backup\nevil=s:x\n")
+            .starts_with("ERR:kunci tidak dikenal"));
+        assert!(validate_backup("# Mora Launcher backup\ncols=b:true\n")
+            .starts_with("ERR:tipe salah"));
+        assert!(validate_backup("# Mora Launcher backup\ncols=i:5\ncols=i:6\n")
+            .starts_with("ERR:kunci dobel"));
+        assert!(validate_backup("# Mora Launcher backup\npinned=s:bad-pkg!\n")
+            .starts_with("ERR:nilai tidak valid"));
+    }
+
+    #[test]
+    fn stats_shapes() {
+        assert_eq!(stat_cpu().len(), 5);
+        assert_eq!(stat_gpu().len(), 3);
+        assert_eq!(stat_thermal().len(), 2);
+    }
+}

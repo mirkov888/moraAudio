@@ -780,6 +780,36 @@ public class MainActivity extends Activity {
     }
 
     private void updateCpuStat() {
+        long[] nativeCpu = NativeCore.statCpu();
+        if (nativeCpu != null) {
+            long total = nativeCpu[0];
+            long idle = nativeCpu[1];
+            int usage = -1;
+            if (total > 0 && prevCpuTotal > 0 && total > prevCpuTotal) {
+                long dTotal = total - prevCpuTotal;
+                long dIdle = idle - prevCpuIdle;
+                usage = (int) Math.round(100.0 * (dTotal - dIdle) / dTotal);
+            }
+            if (total > 0) { prevCpuTotal = total; prevCpuIdle = idle; }
+            long cores = nativeCpu[2];
+            cpuCard.value.setText(usage >= 0 ? usage + "%" : "…");
+            StringBuilder detail = new StringBuilder();
+            if (cores > 0) {
+                detail.append(cores).append(" core · rata-rata ")
+                        .append(nativeCpu[3] / cores / 1000)
+                        .append(" MHz · maks ")
+                        .append(nativeCpu[4] / 1000).append(" MHz");
+            }
+            String governor = NativeCore.cpuGovernor();
+            if (governor != null) {
+                if (detail.length() > 0) detail.append(" · ");
+                detail.append(governor);
+            }
+            cpuCard.detail.setText(detail.length() > 0
+                    ? detail.toString() : "Data CPU tidak tersedia");
+            setStatBar(cpuCard, usage >= 0 ? usage / 100f : 0f);
+            return;
+        }
         String line = readFirstLine("/proc/stat");
         int usage = -1;
         if (line != null && line.startsWith("cpu ")) {
@@ -834,6 +864,28 @@ public class MainActivity extends Activity {
     }
 
     private void updateGpuStat() {
+        long[] nativeGpu = NativeCore.statGpu();
+        if (nativeGpu != null) {
+            int busy = (int) nativeGpu[0];
+            long clk = nativeGpu[1];
+            long maxClk = nativeGpu[2];
+            gpuCard.value.setText(busy >= 0 ? busy + "%" : "-");
+            StringBuilder detail = new StringBuilder("Adreno");
+            if (clk > 0) {
+                detail.append(" · ").append(clk / 1000000).append(" MHz");
+                if (maxClk > 0) {
+                    detail.append(" / ").append(maxClk / 1000000)
+                            .append(" MHz");
+                }
+            }
+            if (busy < 0 && clk <= 0) {
+                detail.append(" · data GPU tidak tersedia");
+            }
+            gpuCard.detail.setText(detail.toString());
+            setStatBar(gpuCard, busy >= 0 ? busy / 100f
+                    : (clk > 0 && maxClk > 0 ? (float) clk / maxClk : 0f));
+            return;
+        }
         String busyRaw = readFirstLine(
                 "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage");
         if (busyRaw == null) {
@@ -881,8 +933,11 @@ public class MainActivity extends Activity {
     }
 
     private void updateTempStat() {
-        float cpu = thermalMax("cpu", "soc", "tsens", "cluster");
-        float gpu = thermalMax("gpu");
+        float[] nativeThermal = NativeCore.statThermal();
+        float cpu = nativeThermal != null ? nativeThermal[0]
+                : thermalMax("cpu", "soc", "tsens", "cluster");
+        float gpu = nativeThermal != null ? nativeThermal[1]
+                : thermalMax("gpu");
         float battery = -1f;
         int level = -1;
         try {
@@ -1570,6 +1625,8 @@ public class MainActivity extends Activity {
 
     // ---------- Pencarian pintar ----------
     private String normalizeSearch(String s) {
+        String nativeNorm = NativeCore.normalize(s);
+        if (nativeNorm != null) return nativeNorm;
         String n = java.text.Normalizer.normalize(s == null ? "" : s,
                 java.text.Normalizer.Form.NFD);
         return n.replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
@@ -1586,6 +1643,10 @@ public class MainActivity extends Activity {
     private int searchScore(AppEntry e, String q,
                             java.util.Map<String, Integer> counts,
                             Set<String> pinned, Set<String> dock) {
+        int nativeScore = NativeCore.searchScore(e.label, e.pkg, q,
+                counts.getOrDefault(e.pkg, 0),
+                pinned.contains(e.pkg), dock.contains(e.pkg));
+        if (nativeScore != Integer.MIN_VALUE) return nativeScore;
         String label = normalizeSearch(e.label);
         String pkg = normalizeSearch(e.pkg);
         String compact = label.replaceAll("[^a-z0-9]", "");
@@ -3094,7 +3155,9 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.18 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.19 · dibuat oleh Mora", null);
+                valueRow(card, "Native core", NativeCore.version()
+                        + " · pencarian, ikon, statistik, backup", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -3533,10 +3596,60 @@ public class MainActivity extends Activity {
                 java.util.Map<String, Object> parsed = new java.util.LinkedHashMap<>();
                 boolean headerSeen = false;
                 String invalid = null;
+                // Baca seluruh file (dibatasi), lalu validasi di Rust
+                // bila native tersedia; parser Java di bawah tetap jadi
+                // fallback dengan aturan yang sama persis.
+                String backupContent = null;
+                try (java.io.BufferedReader fileReader =
+                        new java.io.BufferedReader(
+                                new java.io.InputStreamReader(
+                                        getContentResolver()
+                                                .openInputStream(data.getData()),
+                                        java.nio.charset.StandardCharsets.UTF_8))) {
+                    StringBuilder content = new StringBuilder();
+                    char[] buf = new char[8192];
+                    int n;
+                    while ((n = fileReader.read(buf)) > 0) {
+                        content.append(buf, 0, n);
+                        if (content.length() > 8_000_000) {
+                            invalid = "file terlalu besar";
+                            break;
+                        }
+                    }
+                    if (invalid == null) backupContent = content.toString();
+                }
+                String nativeResult = backupContent == null ? null
+                        : NativeCore.validateBackup(backupContent);
+                boolean nativeHandled = nativeResult != null;
+                if (nativeHandled) {
+                    headerSeen = true;
+                    if (nativeResult.startsWith("ERR:")) {
+                        invalid = nativeResult.substring(4);
+                    } else if (nativeResult.startsWith("OK")) {
+                        for (String entry : nativeResult.split("\n", -1)) {
+                            int eq = entry.indexOf('=');
+                            if (eq < 2 || entry.length() < eq + 3) continue;
+                            String key = entry.substring(0, eq);
+                            String[] spec = specByKey.get(key);
+                            if (spec == null) continue;
+                            String value = entry.substring(eq + 3);
+                            if ("b".equals(spec[1])) {
+                                parsed.put(key, Boolean.parseBoolean(value));
+                            } else if ("i".equals(spec[1])) {
+                                parsed.put(key, clampBackupInt(key,
+                                        Integer.parseInt(value.trim())));
+                            } else {
+                                parsed.put(key, value);
+                            }
+                        }
+                    } else {
+                        invalid = "hasil validasi native tidak dikenal";
+                    }
+                }
                 try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(
-                                getContentResolver().openInputStream(data.getData()),
-                                java.nio.charset.StandardCharsets.UTF_8))) {
+                        new java.io.StringReader(
+                                nativeHandled || backupContent == null
+                                        ? "" : backupContent))) {
                     String line;
                     int lines = 0;
                     while ((line = reader.readLine()) != null) {
