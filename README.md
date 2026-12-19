@@ -107,3 +107,12 @@ ke file teks v2, restore langsung menerapkan. Pencarian pintar:
 alias wa/ig/tt/yt/tele, inisial, fuzzy subsequence, tanpa aksen,
 aplikasi tersering/pin/dock naik; bisa dimatikan di
 Settings > Search bar.
+
+v1.17: perbaikan audit. Restore backup divalidasi penuh (header,
+whitelist kunci/tipe, rentang nilai) dan ditolak atomik bila file
+tidak valid; backup selalu menulis semua kunci dan restore memulihkan
+penuh (bukan merge). Tekan lama ikon beranda membuka menu aplikasi
+juga saat posisi bebas mati. Rotasi membangun ulang canvas beranda.
+Cache ikon tidak lagi tercampur saat tema diganti di tengah warm-up.
+Ikon bertumpuk digeser ke offset bebas terdekat. Checklist aplikasi
+tersembunyi satu baris per paket.
