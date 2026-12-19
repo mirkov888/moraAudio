@@ -210,3 +210,10 @@ bawaan), pencarian kontak (READ_CONTACTS) + file foto/video/
 audio/unduhan (READ_MEDIA_*) di drawer search dengan baris
 izin bila belum diberikan, toggle di Settings > Search bar,
 kunci backup searchContacts/searchFiles (Java + Rust).
+
+v1.29: perbaikan audit v1.28. Pencarian file memakai LIMIT di
+sortOrder yang ditolak MediaProvider Android 11+ ("Invalid token
+LIMIT", targetSdk 34) lalu tertelan catch, jadi hasil file hampir
+pasti kosong; kini memakai QUERY_ARG_LIMIT, kontak memakai
+LIMIT_PARAM_KEY, dan hasil file duplikat antar koleksi (mis. foto
+yang juga di Unduhan) didedupe.

@@ -3022,8 +3022,12 @@ public class MainActivity extends Activity {
             List<String[]> files = new ArrayList<>();
             if (pref("searchContacts", true)
                     && hasPerm(Manifest.permission.READ_CONTACTS)) {
+                Uri phoneUri = ContactsContract.CommonDataKinds.Phone
+                        .CONTENT_URI.buildUpon().appendQueryParameter(
+                                ContactsContract.LIMIT_PARAM_KEY, "20")
+                        .build();
                 try (Cursor cur = getContentResolver().query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        phoneUri,
                         new String[]{
                                 ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -3032,7 +3036,7 @@ public class MainActivity extends Activity {
                                 + " LIKE ? ESCAPE '\\'",
                         new String[]{likeArg(q)},
                         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                                + " ASC LIMIT 5")) {
+                                + " ASC")) {
                     Set<String> seen = new HashSet<>();
                     while (cur != null && cur.moveToNext()
                             && contacts.size() < 5) {
@@ -3050,22 +3054,45 @@ public class MainActivity extends Activity {
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI};
                 String[] kinds = {"Foto", "Video", "Audio", "Unduhan"};
+                Set<String> seenFiles = new HashSet<>();
                 for (int i = 0; i < collections.length
                         && files.size() < 6; i++) {
+                    // LIMIT di sortOrder ditolak MediaProvider Android 11+
+                    // ("Invalid token LIMIT", targetSdk 34) dan dulu
+                    // tertelan catch, jadi hasil file selalu kosong.
+                    android.os.Bundle args = new android.os.Bundle();
+                    args.putString(
+                            android.content.ContentResolver
+                                    .QUERY_ARG_SQL_SELECTION,
+                            MediaStore.MediaColumns.DISPLAY_NAME
+                                    + " LIKE ? ESCAPE '\\'");
+                    args.putStringArray(
+                            android.content.ContentResolver
+                                    .QUERY_ARG_SQL_SELECTION_ARGS,
+                            new String[]{likeArg(q)});
+                    args.putStringArray(
+                            android.content.ContentResolver
+                                    .QUERY_ARG_SORT_COLUMNS,
+                            new String[]{MediaStore.MediaColumns
+                                    .DATE_MODIFIED});
+                    args.putInt(android.content.ContentResolver
+                                    .QUERY_ARG_SORT_DIRECTION,
+                            android.content.ContentResolver
+                                    .QUERY_SORT_DIRECTION_DESCENDING);
+                    args.putInt(android.content.ContentResolver
+                            .QUERY_ARG_LIMIT, 6);
                     try (Cursor cur = getContentResolver().query(
                             collections[i],
                             new String[]{MediaStore.MediaColumns._ID,
                                     MediaStore.MediaColumns.DISPLAY_NAME,
                                     MediaStore.MediaColumns.SIZE,
                                     MediaStore.MediaColumns.MIME_TYPE},
-                            MediaStore.MediaColumns.DISPLAY_NAME
-                                    + " LIKE ? ESCAPE '\\'",
-                            new String[]{likeArg(q)},
-                            MediaStore.MediaColumns.DATE_MODIFIED
-                                    + " DESC LIMIT 6")) {
+                            args, null)) {
                         while (cur != null && cur.moveToNext()
                                 && files.size() < 6) {
                             long size = cur.getLong(2);
+                            if (!seenFiles.add(cur.getString(1)
+                                    + "|" + size)) continue;
                             String sub = kinds[i] + " · "
                                     + (size >= 1048576
                                             ? String.format(Locale.US,
@@ -4948,7 +4975,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.28 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.29 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
