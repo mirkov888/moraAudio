@@ -1,4 +1,3 @@
-// Mora Audio Suite - made by Mora & Claude Code
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
@@ -6,5 +5,5 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "MoraAudio"
+rootProject.name = "MoraLauncher"
 include(":app")
