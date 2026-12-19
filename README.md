@@ -165,3 +165,13 @@ placeholder sel, pill Cancel/Uninstall, dan snackbar
 "Item removed · Undo". Smooth 120fps: tanpa hardware layer
 drawer full-screen, badge/ikon hanya invalidate sel terlihat,
 settle drawer lebih singkat, frame rate 120 diminta eksplisit.
+
+v1.24: ikon paling bawah drawer tidak kepotong lagi. Akarnya
+pembulatan dp: tinggi grid dihitung dp(total) sedangkan sel+spacing
+membulat ke atas per baris, selisih menumpuk ~10dp dan baris
+terakhir ter-clip; kini tinggi grid dihitung dalam px + ruang aman,
+padding bawah drawer/konten dinaikkan secukupnya. Menu tekan lama
+(aplikasi + beranda) jadi satu kartu utuh dengan divider, celah
+antar baris tidak tembus ikon. Smooth: bitmap ikon di-cache di sel
+drawer (onDraw tanpa lookup LruCache), listener drag dipasang sekali
+per sel recycle, feedback tekan ikon mengecil halus.

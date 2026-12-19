@@ -340,9 +340,9 @@ public class MainActivity extends Activity {
             // sebagian ROM bernilai 0/kecil, tanpa ini baris ikon
             // paling bawah kepotong di tepi layar (v1.20).
             int gesture = imeInset > 0 ? bottom
-                    : Math.max(bottom, dp(16));
+                    : Math.max(bottom, dp(20));
             drawer.setPadding(dp(14), statusInset + dp(10), dp(14),
-                    gesture + dp(10));
+                    gesture + dp(20));
         }
         if (statsContent != null) {
             statsContent.setPadding(dp(18), statusInset + dp(28), dp(18),
@@ -570,11 +570,12 @@ public class MainActivity extends Activity {
         drawerScroll.setHorizontalScrollBarEnabled(false);
         drawerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         drawerScroll.setFillViewport(false);
+        drawerScroll.setSmoothScrollingEnabled(true);
         LinearLayout drawerContent = new LinearLayout(this);
         drawerContent.setOrientation(LinearLayout.VERTICAL);
         // Padding bawah besar: baris terakhir harus bisa scroll
         // sampai utuh di atas gesture bar, tidak kepotong (v1.20).
-        drawerContent.setPadding(0, dp(18), 0, dp(8));
+        drawerContent.setPadding(0, dp(18), 0, dp(28));
         drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1946,8 +1947,12 @@ public class MainActivity extends Activity {
                         }
                     } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
                             && totalMoved < dp(12)) {
-                        if (longPressed[0]) showAppMenu(e, cell);
-                        else launch(e, cell);
+                        AppEntry cur = cell instanceof IconCellView
+                                ? ((IconCellView) cell).entry : e;
+                        if (cur != null) {
+                            if (longPressed[0]) showAppMenu(cur, cell);
+                            else launch(cur, cell);
+                        }
                     }
                     return true;
                 default:
@@ -2552,6 +2557,11 @@ public class MainActivity extends Activity {
         int iconSizeDp = 64;
         int badgeCount = 0;
         int badgeColor = 0;
+        boolean dragAttached = false;
+        private Bitmap cachedIcon;
+        private int cachedGen = -1;
+        private int sizePx;
+        private int topPx;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
                 | Paint.FILTER_BITMAP_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2568,6 +2578,10 @@ public class MainActivity extends Activity {
             iconSizeDp = sizeDp;
             badgeCount = pref("dots", true) ? DotService.countFor(e.pkg) : 0;
             badgeColor = accentColor();
+            cachedIcon = null;
+            cachedGen = -1;
+            sizePx = dp(sizeDp);
+            topPx = dp(6);
             setContentDescription(e.label);
             invalidate();
         }
@@ -2580,11 +2594,21 @@ public class MainActivity extends Activity {
 
         @Override protected void onDraw(Canvas canvas) {
             if (entry == null) return;
-            int size = dp(iconSizeDp);
+            int size = sizePx > 0 ? sizePx : dp(iconSizeDp);
             int left = (getWidth() - size) / 2;
-            int top = dp(6);
+            int top = topPx > 0 ? topPx : dp(6);
             iconRect.set(left, top, left + size, top + size);
-            canvas.drawBitmap(iconFor(entry), null, iconRect, paint);
+            // Bitmap di-cache di sel: onDraw scroll tidak lagi lookup
+            // LruCache sinkron per sel per frame. Gen berubah saat
+            // tema ikon diganti, cache lama dibuang.
+            if (cachedIcon == null || cachedGen != iconGen) {
+                cachedIcon = iconFor(entry);
+                cachedGen = iconGen;
+                // Placeholder jangan di-cache permanen: ikon asli
+                // dimuat background lalu sel di-invalidate.
+                if (cachedIcon == placeholderIcon) cachedGen = -1;
+            }
+            canvas.drawBitmap(cachedIcon, null, iconRect, paint);
             int count = badgeCount;
             if (count > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
@@ -2628,12 +2652,13 @@ public class MainActivity extends Activity {
         int cols = Math.max(1, drawerCols());
         int rows = (filtered.size() + cols - 1) / cols;
         int cellH = drawerIconDp() + 12;
-        // +16dp ruang aman bawah grid supaya sel baris terakhir
-        // tidak ter-clip GridView/ScrollView (v1.20).
-        int heightDp = rows == 0 ? 0
-                : rows * cellH + (rows - 1) * 26;
+        // Hitung dalam px, bukan dp: dp(74)+dp(26) membulat ke atas
+        // per baris, sedangkan dp(rows*100) tidak, selisihnya menumpuk
+        // ~10dp di 28 baris dan baris terakhir ter-clip GridView
+        // (penyebab ikon bawah kepotong yang tersisa). +10dp aman.
         ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
-        int heightPx = dp(heightDp);
+        int heightPx = rows == 0 ? 0
+                : rows * dp(cellH) + (rows - 1) * dp(26) + dp(10);
         if (lp.height != heightPx) {
             lp.height = heightPx;
             drawerGrid.setLayoutParams(lp);
@@ -2934,6 +2959,14 @@ public class MainActivity extends Activity {
 
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
+        // Satu kartu utuh: celah antar baris tidak lagi tembus
+        // memperlihatkan ikon di belakangnya.
+        GradientDrawable menuBg = new GradientDrawable();
+        menuBg.setColor(Color.rgb(43, 47, 49));
+        menuBg.setCornerRadius(dp(20));
+        menu.setBackground(menuBg);
+        menu.setClipToOutline(true);
+        menu.setElevation(dp(12));
         int menuW = dp(238);
         for (int i = 0; i < items.length; i++) {
             final int which = i;
@@ -2941,14 +2974,6 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(16), 0, dp(16), 0);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.rgb(43, 47, 49));
-            float rBig = dp(18), rSmall = dp(5);
-            float topR = i == 0 ? rBig : rSmall;
-            float botR = i == items.length - 1 ? rBig : rSmall;
-            bg.setCornerRadii(new float[]{topR, topR, topR, topR,
-                    botR, botR, botR, botR});
-            row.setBackground(bg);
             TextView ic = text(icons[i], 15,
                     Color.argb(230, 255, 255, 255), false);
             ic.setShadowLayer(0, 0, 0, 0);
@@ -2971,19 +2996,23 @@ public class MainActivity extends Activity {
                     handler.postDelayed(() -> appMenuPick(e, which), 90);
                 }
             });
-            LinearLayout.LayoutParams rowLp =
-                    new LinearLayout.LayoutParams(menuW, dp(52));
-            if (i > 0) rowLp.topMargin = dp(2);
-            menu.addView(row, rowLp);
+            if (i > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+                LinearLayout.LayoutParams divLp =
+                        new LinearLayout.LayoutParams(menuW - dp(32), 1);
+                divLp.leftMargin = dp(16);
+                menu.addView(div, divLp);
+            }
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, dp(52)));
             row.setAlpha(0f);
-            row.setTranslationY(dp(4));
-            row.animate().alpha(1f).translationY(0f)
+            row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
                     .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
                     .start();
         }
 
-        int menuH = items.length * dp(52) + (items.length - 1) * dp(2);
+        int menuH = items.length * dp(52) + (items.length - 1);
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         float anchorX = downX, anchorY = downY;
@@ -3177,6 +3206,14 @@ public class MainActivity extends Activity {
     /** Tekan lama ikon drawer/saran: lepas = menu anchored,
      *  geser = drag ke beranda ala video (workspace preview). */
     private void attachDrawerDrag(View cell, AppEntry e) {
+        // Pasang listener sekali per sel recycle; entry dibaca dari
+        // sel saat sentuh, bukan ditangkap closure. Bind drawer saat
+        // scroll tidak lagi alokasi listener + array per sel.
+        if (cell instanceof IconCellView) {
+            IconCellView ic = (IconCellView) cell;
+            if (ic.dragAttached) return;
+            ic.dragAttached = true;
+        }
         final float[] downRaw = new float[2];
         final boolean[] longPressed = {false};
         final boolean[] external = {false};
@@ -3202,6 +3239,10 @@ public class MainActivity extends Activity {
                     downRaw[1] = ev.getRawY();
                     longPressed[0] = false;
                     external[0] = false;
+                    cell.animate().scaleX(0.93f).scaleY(0.93f)
+                            .setDuration(90)
+                            .setInterpolator(new PathInterpolator(
+                                    0.2f, 0f, 0f, 1f)).start();
                     handler.postDelayed(startLong, 420);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
@@ -3210,10 +3251,15 @@ public class MainActivity extends Activity {
                             Math.abs(ev.getRawY() - downRaw[1]));
                     if (!longPressed[0] && moved > dp(10)) {
                         handler.removeCallbacks(startLong);
+                        cell.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(120).start();
                     }
                     if (longPressed[0] && !external[0] && moved > dp(18)) {
                         external[0] = true;
-                        startExternalDrag(e, ev.getRawX(), ev.getRawY());
+                        AppEntry cur = cell instanceof IconCellView
+                                ? ((IconCellView) cell).entry : e;
+                        if (cur != null) startExternalDrag(cur,
+                                ev.getRawX(), ev.getRawY());
                     }
                     if (external[0]) {
                         updateExternalDrag(ev.getRawX(), ev.getRawY());
@@ -3489,6 +3535,14 @@ public class MainActivity extends Activity {
 
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
+        // Satu kartu utuh: celah antar baris tidak lagi tembus
+        // memperlihatkan ikon di belakangnya.
+        GradientDrawable menuBg = new GradientDrawable();
+        menuBg.setColor(Color.rgb(43, 47, 49));
+        menuBg.setCornerRadius(dp(20));
+        menu.setBackground(menuBg);
+        menu.setClipToOutline(true);
+        menu.setElevation(dp(12));
         int menuW = dp(236);
         for (int i = 0; i < items.length; i++) {
             final int which = i;
@@ -3496,14 +3550,6 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(16), 0, dp(16), 0);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.rgb(43, 47, 49));
-            float rBig = dp(18), rSmall = dp(5);
-            float top = i == 0 ? rBig : rSmall;
-            float bottom = i == items.length - 1 ? rBig : rSmall;
-            bg.setCornerRadii(new float[]{top, top, top, top,
-                    bottom, bottom, bottom, bottom});
-            row.setBackground(bg);
             TextView ic = text(icons[i], 15, Color.argb(230, 255, 255, 255), false);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
@@ -3535,20 +3581,24 @@ public class MainActivity extends Activity {
                     handler.postDelayed(() -> homeMenuPick(which), 100);
                 });
             }
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                    menuW, dp(52));
-            if (i > 0) rowLp.topMargin = dp(2);
-            menu.addView(row, rowLp);
+            if (i > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+                LinearLayout.LayoutParams divLp =
+                        new LinearLayout.LayoutParams(menuW - dp(32), 1);
+                divLp.leftMargin = dp(16);
+                menu.addView(div, divLp);
+            }
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, dp(52)));
             // Baris masuk bergiliran halus seperti Lawnchair.
             row.setAlpha(0f);
-            row.setTranslationY(dp(4));
-            row.animate().alpha(1f).translationY(0f)
+            row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
                     .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
                     .start();
         }
 
-        int menuH = items.length * dp(52) + (items.length - 1) * dp(2);
+        int menuH = items.length * dp(52) + (items.length - 1);
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         // Menu menempel di titik tekan lama, dijepit ke layar.
