@@ -11,7 +11,12 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +35,8 @@ import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -75,10 +82,11 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
-    private final LruCache<String, Drawable> iconCache = new LruCache<>(256);
+    private final LruCache<String, Bitmap> iconCache = new LruCache<>(384);
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private LinearLayout home, drawer, dockRow, suggestionsRow;
+    private ScrollView drawerScroll;
     private TextView allAppsLabel;
     private LinearLayout webSearchBar;
     private LinearLayout settingsPage, settingsContent;
@@ -103,7 +111,7 @@ public class MainActivity extends Activity {
                 android.view.HapticFeedbackConstants.LONG_PRESS);
         showHomeMenu();
     };
-    private Drawable placeholderIcon;
+    private Bitmap placeholderIcon;
     private final Set<String> pendingIcons =
             Collections.synchronizedSet(new HashSet<>());
     private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -232,6 +240,8 @@ public class MainActivity extends Activity {
         favGrid.setVerticalSpacing(dp(10));
         favGrid.setHorizontalSpacing(dp(4));
         favGrid.setSelector(android.R.color.transparent);
+        favGrid.setVerticalScrollBarEnabled(false);
+        favGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
         favAdapter = new AppAdapter(new ArrayList<>(), true, 0);
         favGrid.setAdapter(favAdapter);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
@@ -279,7 +289,7 @@ public class MainActivity extends Activity {
 
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
-        drawer.setPadding(dp(18), dp(12), dp(18), dp(10));
+        drawer.setPadding(dp(18), dp(10), dp(18), 0);
         GradientDrawable drawerBg = new GradientDrawable();
         drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
         drawerBg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
@@ -293,19 +303,21 @@ public class MainActivity extends Activity {
         handle.setBackground(handleBg);
         LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = dp(16);
+        handleLp.bottomMargin = dp(10);
         drawer.addView(handle, handleLp);
 
         FrameLayout searchWrap = new FrameLayout(this);
         searchBox = new EditText(this);
         searchBox.setHint("");
+        searchBox.setTextSize(15);
+        searchBox.setMinHeight(0);
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
         GradientDrawable searchBg = new GradientDrawable();
         searchBg.setColor(Color.rgb(43, 47, 49));
         searchBg.setCornerRadius(dp(999));
         searchBox.setBackground(searchBg);
-        searchBox.setPadding(dp(54), dp(13), dp(18), dp(13));
+        searchBox.setPadding(dp(46), dp(8), dp(16), dp(8));
         searchBox.setSingleLine(true);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchBox.addTextChangedListener(new TextWatcher() {
@@ -322,42 +334,62 @@ public class MainActivity extends Activity {
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(Color.rgb(143, 216, 232));
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(26), dp(26));
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(22), dp(22));
         iconLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
-        iconLp.leftMargin = dp(18);
+        iconLp.leftMargin = dp(15);
         searchWrap.addView(searchIcon, iconLp);
         drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Satu area scroll di bawah search bar: saran + "All apps" + grid
+        // ikut scroll bersama, jadi potongan (cut) ada tepat di bawah
+        // search bar seperti Lawnchair, bukan di "All apps".
+        drawerScroll = new ScrollView(this);
+        drawerScroll.setVerticalScrollBarEnabled(false);
+        drawerScroll.setHorizontalScrollBarEnabled(false);
+        drawerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        drawerScroll.setFillViewport(false);
+        LinearLayout drawerContent = new LinearLayout(this);
+        drawerContent.setOrientation(LinearLayout.VERTICAL);
+        drawerContent.setPadding(0, dp(18), 0, dp(26));
+        drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        drawer.addView(drawerScroll, scrollLp);
+
         suggestionsRow = new LinearLayout(this);
         suggestionsRow.setOrientation(LinearLayout.HORIZONTAL);
         suggestionsRow.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams sugLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sugLp.topMargin = dp(20);
-        drawer.addView(suggestionsRow, sugLp);
+        drawerContent.addView(suggestionsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         allAppsLabel = text("All apps", 15, Color.WHITE, false);
         allAppsLabel.setShadowLayer(0, 0, 0, 0);
         allAppsLabel.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        allLp.topMargin = dp(14);
-        allLp.bottomMargin = dp(6);
-        drawer.addView(allAppsLabel, allLp);
+        allLp.topMargin = dp(16);
+        allLp.bottomMargin = dp(4);
+        drawerContent.addView(allAppsLabel, allLp);
 
         drawerGrid = new GridView(this);
         drawerGrid.setNumColumns(4);
-        drawerGrid.setVerticalSpacing(dp(24));
+        drawerGrid.setVerticalSpacing(dp(22));
         drawerGrid.setHorizontalSpacing(dp(8));
         drawerGrid.setSelector(android.R.color.transparent);
-        drawerGrid.setFastScrollEnabled(true);
+        drawerGrid.setFastScrollEnabled(false);
+        drawerGrid.setVerticalScrollBarEnabled(false);
+        drawerGrid.setHorizontalScrollBarEnabled(false);
+        drawerGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        drawerGrid.setNestedScrollingEnabled(false);
         drawerAdapter = new AppAdapter(filtered, false, 64);
         drawerGrid.setAdapter(drawerAdapter);
         LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dgp.topMargin = dp(8);
-        drawer.addView(drawerGrid, dgp);
+        drawerContent.addView(drawerGrid, dgp);
 
         root.addView(drawer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -428,7 +460,7 @@ public class MainActivity extends Activity {
             warm.addAll(csvSet("dock"));
             for (AppEntry e : loaded) {
                 if (warm.contains(e.pkg) && iconCache.get(e.pkg) == null) {
-                    Drawable d = loadIconSync(e.pkg);
+                    Bitmap d = loadIconSync(e.pkg);
                     if (d != null) iconCache.put(e.pkg, d);
                 }
             }
@@ -440,6 +472,16 @@ public class MainActivity extends Activity {
                 applyFilter();
                 refreshHome();
             });
+            // Panaskan cache ikon semua aplikasi di background supaya
+            // scroll drawer langsung mulus 120fps tanpa decode di tengah jalan.
+            int warmed = 0;
+            for (AppEntry e : loaded) {
+                if (iconCache.get(e.pkg) != null) continue;
+                Bitmap d = loadIconSync(e.pkg);
+                if (d != null) iconCache.put(e.pkg, d);
+                if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
+            }
+            handler.post(this::scheduleIconRefresh);
         }, "mora-load-apps").start();
     }
 
@@ -509,14 +551,28 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private void refreshHome() {
+    /** Ikon Fennec asli di search bar beranda (bukan placeholder). */
+    private void updateFennecIcon() {
+        if (webSearchIcon == null) return;
         for (AppEntry e : allApps) {
-            if (e.pkg.equals("org.mozilla.fennec_fdroid") && webSearchIcon != null) {
-                webSearchIcon.clearColorFilter();
-                webSearchIcon.setImageDrawable(iconFor(e));
-                break;
+            if (e.pkg.equals("org.mozilla.fennec_fdroid")) {
+                Bitmap bmp = iconCache.get(e.pkg);
+                if (bmp == null) {
+                    bmp = loadIconSync(e.pkg);
+                    if (bmp != null) iconCache.put(e.pkg, bmp);
+                }
+                if (bmp != null) {
+                    webSearchIcon.clearColorFilter();
+                    webSearchIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    webSearchIcon.setImageBitmap(bmp);
+                }
+                return;
             }
         }
+    }
+
+    private void refreshHome() {
+        updateFennecIcon();
         favGrid.setNumColumns(cols());
         favAdapter.setItems(entriesFor(csvSet("pinned")));
         refreshDock();
@@ -539,7 +595,7 @@ public class MainActivity extends Activity {
             if (picks.size() >= 4) break;
         }
         for (AppEntry e : picks) {
-            suggestionsRow.addView(makeCell(e, false, 64),
+            suggestionsRow.addView(makeIconCell(e, drawerIconDp()),
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
@@ -550,66 +606,11 @@ public class MainActivity extends Activity {
         List<AppEntry> dock = entriesFor(csvSet("dock"));
         int dockMax = prefs.getInt("dockMax", 4);
         if (dock.size() > dockMax) dock = dock.subList(0, dockMax);
-        int insertAt = pref("dockButton", true) ? Math.min(2, dock.size()) : -1;
-        for (int i = 0; i <= dock.size(); i++) {
-            if (i == insertAt) {
-                dockRow.addView(makeDrawerButton(), new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            }
-            if (i < dock.size()) {
-                dockRow.addView(makeCell(dock.get(i), false),
-                        new LinearLayout.LayoutParams(0,
-                                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            }
+        for (AppEntry e : dock) {
+            dockRow.addView(makeCell(e, false),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-    }
-
-    /** Tombol tengah dock: cara pasti buka drawer tanpa swipe. */
-    private View makeDrawerButton() {
-        LinearLayout cell = new LinearLayout(this);
-        cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
-        cell.setContentDescription("Buka daftar aplikasi");
-
-        int size = dp(iconDp());
-        FrameLayout circle = new FrameLayout(this);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        int ac = accentColor();
-        bg.setColor(Color.argb(235, Color.red(ac), Color.green(ac), Color.blue(ac)));
-        bg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
-        circle.setBackground(bg);
-
-        LinearLayout dots = new LinearLayout(this);
-        dots.setOrientation(LinearLayout.VERTICAL);
-        dots.setGravity(Gravity.CENTER);
-        for (int row = 0; row < 3; row++) {
-            LinearLayout r = new LinearLayout(this);
-            r.setOrientation(LinearLayout.HORIZONTAL);
-            r.setGravity(Gravity.CENTER);
-            for (int col = 0; col < 3; col++) {
-                View dot = new View(this);
-                GradientDrawable dg = new GradientDrawable();
-                dg.setShape(GradientDrawable.OVAL);
-                dg.setColor(Color.WHITE);
-                dot.setBackground(dg);
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(5), dp(5));
-                dlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-                r.addView(dot, dlp);
-            }
-            dots.addView(r);
-        }
-        FrameLayout.LayoutParams dotsLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dotsLp.gravity = Gravity.CENTER;
-        circle.addView(dots, dotsLp);
-        cell.addView(circle, new LinearLayout.LayoutParams(size, size));
-        cell.setOnClickListener(v -> {
-            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-            openDrawer(false);
-        });
-        return cell;
     }
 
     private void refreshAdapters() {
@@ -630,6 +631,7 @@ public class MainActivity extends Activity {
                     || e.pkg.toLowerCase(Locale.ROOT).contains(q)) filtered.add(e);
         }
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        updateDrawerGridHeight();
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
             suggestionsRow.setVisibility(!searching && pref("suggestions", true)
@@ -638,18 +640,48 @@ public class MainActivity extends Activity {
         }
     }
 
-    private Drawable loadIconSync(String pkg) {
-        try { return getPackageManager().getApplicationIcon(pkg); }
+    /**
+     * Semua ikon dinormalkan jadi bitmap lingkaran penuh yang sama:
+     * adaptive icon, ikon kotak, dan ikon transparan semua tampil bulat
+     * konsisten seperti Lawnchair. Ukuran tetap 168px, cukup tajam untuk
+     * ikon 72dp di panel sweet2 dan murah di GPU.
+     */
+    private Bitmap makeCircular(Drawable d) {
+        int size = 168;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        Path clip = new Path();
+        clip.addCircle(size / 2f, size / 2f, size / 2f, Path.Direction.CW);
+        canvas.clipPath(clip);
+        Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgPaint.setColor(Color.rgb(40, 56, 60));
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, bgPaint);
+        if (d != null) {
+            int iw = Math.max(1, d.getIntrinsicWidth());
+            int ih = Math.max(1, d.getIntrinsicHeight());
+            float scale = Math.max((float) size / iw, (float) size / ih);
+            int w = Math.round(iw * scale);
+            int h = Math.round(ih * scale);
+            int left = (size - w) / 2;
+            int top = (size - h) / 2;
+            d.setBounds(left, top, left + w, top + h);
+            d.draw(canvas);
+        }
+        return bmp;
+    }
+
+    private Bitmap loadIconSync(String pkg) {
+        try { return makeCircular(getPackageManager().getApplicationIcon(pkg)); }
         catch (Exception ex) { return null; }
     }
 
     /** Ikon dimuat di background: bind sel tidak lagi blokir thread utama. */
-    private Drawable iconFor(AppEntry e) {
-        Drawable d = iconCache.get(e.pkg);
-        if (d != null) return d;
+    private Bitmap iconFor(AppEntry e) {
+        Bitmap bmp = iconCache.get(e.pkg);
+        if (bmp != null) return bmp;
         if (pendingIcons.add(e.pkg)) {
             iconExecutor.execute(() -> {
-                Drawable loaded = loadIconSync(e.pkg);
+                Bitmap loaded = loadIconSync(e.pkg);
                 handler.post(() -> {
                     pendingIcons.remove(e.pkg);
                     if (loaded != null) iconCache.put(e.pkg, loaded);
@@ -658,7 +690,8 @@ public class MainActivity extends Activity {
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = getDrawable(android.R.drawable.sym_def_app_icon);
+            placeholderIcon = makeCircular(
+                    getDrawable(android.R.drawable.sym_def_app_icon));
         }
         return placeholderIcon;
     }
@@ -670,8 +703,83 @@ public class MainActivity extends Activity {
             iconRefreshScheduled = false;
             if (favAdapter != null) favAdapter.notifyDataSetChanged();
             if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+            updateFennecIcon();
             if (!drawerOpen) refreshDock();
         }, 120);
+    }
+
+    /** Sel ikon ringan khusus drawer/saran: satu View, gambar bitmap saja. */
+    private class IconCellView extends View {
+        AppEntry entry;
+        int iconSizeDp = 64;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
+                | Paint.FILTER_BITMAP_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        IconCellView(Context c) { super(c); }
+
+        void bind(AppEntry e, int sizeDp) {
+            entry = e;
+            iconSizeDp = sizeDp;
+            setContentDescription(e.label);
+            requestLayout();
+            invalidate();
+        }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int w = MeasureSpec.getSize(wSpec);
+            int h = dp(iconSizeDp + 12);
+            setMeasuredDimension(w, h);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (entry == null) return;
+            int size = dp(iconSizeDp);
+            int left = (getWidth() - size) / 2;
+            int top = dp(6);
+            canvas.drawBitmap(iconFor(entry), null,
+                    new RectF(left, top, left + size, top + size), paint);
+            if (DotService.hasDot(entry.pkg)) {
+                float cx = left + size - dp(5);
+                float cy = top + dp(5);
+                dotStroke.setColor(Color.rgb(19, 47, 53));
+                canvas.drawCircle(cx, cy, dp(7), dotStroke);
+                dotPaint.setColor(accentColor());
+                canvas.drawCircle(cx, cy, dp(5), dotPaint);
+            }
+        }
+    }
+
+    private View makeIconCell(AppEntry e, int sizeDp) {
+        IconCellView cell = new IconCellView(this);
+        cell.bind(e, sizeDp);
+        cell.setOnClickListener(v -> launch(e, v));
+        cell.setOnLongClickListener(v -> { showAppMenu(e); return true; });
+        return cell;
+    }
+
+    /** Tinggi grid drawer = isi penuh; yang scroll ScrollView di luarnya. */
+    private void updateDrawerGridHeight() {
+        if (drawerGrid == null) return;
+        int cols = Math.max(1, drawerCols());
+        int rows = (filtered.size() + cols - 1) / cols;
+        int cellH = drawerIconDp() + 12;
+        int heightDp = rows == 0 ? 0 : rows * cellH + (rows - 1) * 22;
+        ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
+        int heightPx = dp(heightDp);
+        if (lp.height != heightPx) {
+            lp.height = heightPx;
+            drawerGrid.setLayoutParams(lp);
+        }
+    }
+
+    private void applyDrawerLayout() {
+        drawerGrid.setNumColumns(drawerCols());
+        drawerAdapter.iconSizeDp = drawerIconDp();
+        drawerAdapter.notifyDataSetChanged();
+        updateDrawerGridHeight();
+        refreshSuggestions();
     }
 
     private static class Holder {
@@ -733,7 +841,7 @@ public class MainActivity extends Activity {
             lp.height = size;
             h.icon.setLayoutParams(lp);
         }
-        h.icon.setImageDrawable(iconFor(e));
+        h.icon.setImageBitmap(iconFor(e));
         h.dot.setVisibility(DotService.hasDot(e.pkg) ? View.VISIBLE : View.GONE);
         if (withLabel && showLabels()) {
             h.label.setText(e.label);
@@ -767,7 +875,17 @@ public class MainActivity extends Activity {
         public Object getItem(int i) { return items.get(i); }
         public long getItemId(int i) { return i; }
         public View getView(int i, View convert, ViewGroup parent) {
-            View cell = convert != null ? convert : createCell(); // recycle
+            if (!withLabel) {
+                IconCellView cell = convert instanceof IconCellView
+                        ? (IconCellView) convert : new IconCellView(MainActivity.this);
+                final AppEntry e = items.get(i);
+                cell.bind(e, iconSizeDp > 0 ? iconSizeDp : drawerIconDp());
+                cell.setOnClickListener(v -> launch(e, v));
+                cell.setOnLongClickListener(v -> { showAppMenu(e); return true; });
+                return cell;
+            }
+            View cell = convert != null && !(convert instanceof IconCellView)
+                    ? convert : createCell(); // recycle
             bindCell(cell, items.get(i), withLabel, iconSizeDp);
             return cell;
         }
@@ -1182,8 +1300,6 @@ public class MainActivity extends Activity {
                 LinearLayout card = settingCard();
                 toggleRow(card, "Search bar Fennec", "Di bawah dock",
                         "dockSearch", true, this::applyDockSearchVisibility);
-                toggleRow(card, "Tombol Apps", "Tombol tengah dock membuka drawer",
-                        "dockButton", true, this::refreshDock);
                 valueRow(card, "Jumlah ikon dock",
                         String.valueOf(prefs.getInt("dockMax", 4)),
                         () -> chooseInt("Jumlah ikon dock", new int[]{3, 4, 5},
@@ -1201,12 +1317,14 @@ public class MainActivity extends Activity {
                 valueRow(card, "Kolom drawer", String.valueOf(drawerCols()),
                         () -> chooseInt("Kolom drawer", new int[]{4, 5}, drawerCols(), v -> {
                             prefs.edit().putInt("drawerCols", v).apply();
+                            applyDrawerLayout();
                             showSettingsCategory("drawer");
                         }));
                 valueRow(card, "Ukuran ikon drawer", drawerIconDp() + "dp",
                         () -> chooseInt("Ukuran ikon drawer", new int[]{56, 64, 72},
                                 drawerIconDp(), v -> {
                                     prefs.edit().putInt("drawerIconDp", v).apply();
+                                    applyDrawerLayout();
                                     showSettingsCategory("drawer");
                                 }));
                 toggleRow(card, "Baris saran", "4 ikon di atas All apps",
@@ -1261,7 +1379,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.4 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.5 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -1338,7 +1456,7 @@ public class MainActivity extends Activity {
                 .putInt("drawerIconDp", 64)
                 .putBoolean("suggestions", true)
                 .putBoolean("dockSearch", true)
-                .putBoolean("dockButton", true)
+                .putBoolean("dockButton", false)
                 .putInt("dockMax", 4)
                 .putBoolean("glanceShow", true)
                 .putBoolean("gestureSwipeUp", true)
@@ -1430,18 +1548,35 @@ public class MainActivity extends Activity {
                 .setItems(labels, (d, which) -> cb.pick(values[which])).show();
     }
 
+    private int drawerTravel() {
+        int h = home != null && home.getHeight() > 0 ? home.getHeight()
+                : getResources().getDisplayMetrics().heightPixels;
+        return h;
+    }
+
     private void openDrawer(boolean focusSearch) {
         if (drawerOpen) return;
         drawerOpen = true;
-        drawerGrid.setNumColumns(drawerCols());
-        drawerAdapter.iconSizeDp = drawerIconDp();
+        applyDrawerLayout();
         suggestionsRow.setVisibility(pref("suggestions", true)
                 && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
         applyFilter();
+        if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
         drawer.animate().cancel();
         drawer.setVisibility(View.VISIBLE);
-        drawer.setTranslationY(dp(24));
-        drawer.animate().translationY(0).setDuration(pref("drawerAnim", true) ? 140 : 0).start();
+        if (pref("drawerAnim", true)) {
+            // Geser penuh dari bawah ke atas, transform saja (GPU) biar
+            // mulus di 120Hz tanpa layout ulang.
+            drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            drawer.setTranslationY(drawerTravel());
+            drawer.animate().translationY(0f).setDuration(300)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
+                    .withEndAction(() -> drawer.setLayerType(
+                            View.LAYER_TYPE_NONE, null))
+                    .start();
+        } else {
+            drawer.setTranslationY(0f);
+        }
         if (focusSearch) searchBox.requestFocus();
     }
 
@@ -1449,18 +1584,24 @@ public class MainActivity extends Activity {
         if (!drawerOpen) return;
         drawerOpen = false;
         drawer.animate().cancel();
-        drawer.animate().translationY(dp(24)).setDuration(pref("drawerAnim", true) ? 120 : 0)
-                .withEndAction(() -> {
-                    drawer.setVisibility(View.GONE);
-                    drawer.setTranslationY(0);
-                    if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
-                }).start();
+        Runnable done = () -> {
+            drawer.setVisibility(View.GONE);
+            drawer.setTranslationY(0f);
+            drawer.setLayerType(View.LAYER_TYPE_NONE, null);
+            if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
+        };
+        if (pref("drawerAnim", true)) {
+            drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            drawer.animate().translationY(drawerTravel()).setDuration(260)
+                    .setInterpolator(new AccelerateInterpolator(1.3f))
+                    .withEndAction(done).start();
+        } else {
+            done.run();
+        }
     }
 
     private boolean drawerAtTop() {
-        if (drawerGrid.getFirstVisiblePosition() != 0) return false;
-        View first = drawerGrid.getChildAt(0);
-        return first == null || first.getTop() >= -dp(4);
+        return drawerScroll == null || drawerScroll.getScrollY() <= 0;
     }
 
     /**
@@ -1514,7 +1655,7 @@ public class MainActivity extends Activity {
                 if (!swipeHandled) {
                     float dx = ev.getX() - downX;
                     float dy = ev.getY() - downY;
-                    if (Math.abs(dy) > dp(56) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                    if (Math.abs(dy) > dp(48) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
                         boolean act = false;
                         if (dy < 0 && !drawerOpen && pref("gestureSwipeUp", true)) {
                             openDrawer(false);
@@ -1522,9 +1663,6 @@ public class MainActivity extends Activity {
                         } else if (dy > 0 && !drawerOpen && pref("gestureSwipeDown", true)
                                 && downY < home.getHeight() * 0.4f) {
                             expandNotifications();
-                            act = true;
-                        } else if (dy > 0 && drawerOpen && drawerAtTop()) {
-                            closeDrawer();
                             act = true;
                         }
                         if (act) {
@@ -1539,6 +1677,24 @@ public class MainActivity extends Activity {
                 }
                 break;
             case MotionEvent.ACTION_UP:
+                handler.removeCallbacks(longPressRunnable);
+                // Tutup drawer hanya setelah tarikan ke bawah yang panjang
+                // dan disengaja saat di paling atas, dilepas baru menutup:
+                // geser sedikit saat mentok atas tidak lagi langsung ke home.
+                if (!swipeHandled && !longPressFired && drawerOpen && drawerAtTop()) {
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+                    if (dy > dp(120) && dy > Math.abs(dx) * 1.4f) {
+                        closeDrawer();
+                        swipeHandled = true;
+                    }
+                }
+                if (swipeHandled || longPressFired) {
+                    swipeHandled = false;
+                    longPressFired = false;
+                    return true;
+                }
+                break;
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPressRunnable);
                 if (swipeHandled || longPressFired) {

@@ -11,12 +11,18 @@ GitHub di sini (fork ditolak 403, source melebihi batas snapshot push).
 
 Fitur:
 - Beranda: jam, tanggal, kartu baterai/storage, pencarian, pin aplikasi,
-  dock + tombol Apps, search bar Fennec di bawah dock
-- Drawer dark-teal seperti screenshot: handle, search pill, baris saran
-  4 ikon, "All apps" 4 kolom ikon besar tanpa label, fast scroll
+  dock, search bar Fennec (ikon Fennec asli) di bawah dock
+- Drawer dark-teal seperti screenshot: handle, search pill kecil, lalu satu
+  area scroll (baris saran 4 ikon, "All apps", grid 4 kolom tanpa label)
+  dengan cut tepat di bawah search bar seperti Lawnchair; tanpa scrollbar;
+  semua ikon dinormalkan bulat konsisten
+- Animasi drawer geser penuh dari bawah ke atas dan sebaliknya (transform
+  GPU), tutup drawer hanya setelah tarikan ke bawah panjang saat di paling
+  atas lalu dilepas, jadi tidak sensitif saat mentok atas
 - Gestur: geser atas drawer (dari mana pun), geser bawah dari area atas
   panel notifikasi, ketuk dua kali tidur (bila ROM mengizinkan),
-  tekan lama menu; tombol Apps di tengah dock juga membuka drawer
+  tekan lama menu (tanpa tombol Apps di dock)
+- Ikon aplikasi anime cute (rambut pink, telinga kucing, pita teal)
 - Pin/lepas beranda & dock, sembunyikan aplikasi, info/copot aplikasi
 - Menu tekan lama beranda: kartu bawah dark-teal membulat, aktif setelah
   tekan lama ±0,65 detik di area kosong beranda
@@ -25,7 +31,8 @@ Fitur:
   General, Home screen, At a Glance, Dock, App drawer, Search bar,
   Folders, Gestures, Backup and restore, About
 - Optimasi sweet2: mode layar 120Hz, cache ikon + muat ikon background,
-  sel grid di-recycle, muat aplikasi async, tanpa blur, animasi pendek,
+  sel ikon drawer ringan satu View, cache ikon dipanaskan di background,
+  muat aplikasi async, tanpa blur, tanpa scrollbar,
   hardware acceleration
 
 Build: GitHub Actions (branch mora-launcher di repo moraAudio,

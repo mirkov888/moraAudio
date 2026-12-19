@@ -1,11 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Ikon anime cute Mora Launcher: gadis rambut pink, telinga kucing, pita teal -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#7C5CFF"
+    <!-- latar pastel -->
+    <path android:fillColor="#FFE3EF"
         android:pathData="M0,0h108v108h-108z"/>
+    <path android:fillColor="#FFC9DE"
+        android:pathData="M14,20 a7,7 0 1,0 0.1,0 z"/>
+    <path android:fillColor="#BDEBE4"
+        android:pathData="M94,26 a6,6 0 1,0 0.1,0 z"/>
+    <path android:fillColor="#FFF3B8"
+        android:pathData="M90,88 a8,8 0 1,0 0.1,0 z"/>
+    <!-- telinga kucing -->
     <path android:fillColor="#FF8FB5"
-        android:pathData="M54,14 a40,40 0 1,0 0.1,0 z"/>
+        android:pathData="M28,38 L24,12 L46,26 Z"/>
+    <path android:fillColor="#FF8FB5"
+        android:pathData="M80,38 L84,12 L62,26 Z"/>
+    <path android:fillColor="#FFD1E3"
+        android:pathData="M31,33 L29,19 L41,27 Z"/>
+    <path android:fillColor="#FFD1E3"
+        android:pathData="M77,33 L79,19 L67,27 Z"/>
+    <!-- rambut belakang -->
+    <path android:fillColor="#FF9EC4"
+        android:pathData="M54,16 C34,16 22,32 22,54 C22,72 26,88 30,96 L42,88 L46,98 L54,90 L62,98 L66,88 L78,96 C82,88 86,72 86,54 C86,32 74,16 54,16 Z"/>
+    <!-- wajah -->
+    <path android:fillColor="#FFF1E6"
+        android:pathData="M54,34 C42,34 34,44 34,58 C34,72 43,84 54,84 C65,84 74,72 74,58 C74,44 66,34 54,34 Z"/>
+    <!-- poni -->
+    <path android:fillColor="#FF8FB5"
+        android:pathData="M33,52 C32,36 42,26 54,26 C66,26 76,36 75,52 C70,44 66,42 62,48 C58,41 50,41 46,48 C42,42 37,44 33,52 Z"/>
+    <!-- mata -->
+    <path android:fillColor="#3A2430"
+        android:pathData="M44,58 a3.4,5.2 0 1,0 0.1,0 z"/>
+    <path android:fillColor="#3A2430"
+        android:pathData="M64,58 a3.4,5.2 0 1,0 0.1,0 z"/>
     <path android:fillColor="#FFFFFF"
-        android:pathData="M30,78 L30,34 L42,34 L54,56 L66,34 L78,34 L78,78 L66,78 L66,52 L54,72 L42,52 L42,78 Z"/>
+        android:pathData="M45.2,55.6 a1.3,1.3 0 1,0 0.1,0 z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M65.2,55.6 a1.3,1.3 0 1,0 0.1,0 z"/>
+    <!-- blush -->
+    <path android:fillColor="#FFB3CC"
+        android:pathData="M39,68 a4.6,2.6 0 1,0 0.1,0 z"/>
+    <path android:fillColor="#FFB3CC"
+        android:pathData="M69,68 a4.6,2.6 0 1,0 0.1,0 z"/>
+    <!-- mulut -->
+    <path android:fillColor="#00000000"
+        android:strokeColor="#D96A8B" android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M50,71 Q54,74.5 58,71"/>
+    <!-- pita teal -->
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M72,30 L86,22 L86,38 Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M72,30 L60,22 L60,38 Z"/>
+    <path android:fillColor="#1FA396"
+        android:pathData="M73,30 a4.4,4.4 0 1,0 0.1,0 z"/>
 </vector>
