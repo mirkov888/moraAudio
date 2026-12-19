@@ -78,7 +78,8 @@ public class MainActivity extends Activity {
     private final LruCache<String, Drawable> iconCache = new LruCache<>(256);
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private LinearLayout home, drawer, dockRow;
+    private LinearLayout home, drawer, dockRow, suggestionsRow;
+    private TextView allAppsLabel;
     private GridView favGrid, drawerGrid;
     private TextView clockView, dateView, glanceView;
     private EditText searchBox;
@@ -90,6 +91,13 @@ public class MainActivity extends Activity {
     private boolean iconRefreshScheduled = false;
     private float downX, downY;
     private boolean swipeHandled = false;
+    private boolean longPressFired = false;
+    private final Runnable longPressRunnable = () -> {
+        longPressFired = true;
+        if (home != null) home.performHapticFeedback(
+                android.view.HapticFeedbackConstants.LONG_PRESS);
+        showHomeMenu();
+    };
     private Drawable placeholderIcon;
     private final Set<String> pendingIcons =
             Collections.synchronizedSet(new HashSet<>());
@@ -213,7 +221,7 @@ public class MainActivity extends Activity {
         favGrid.setVerticalSpacing(dp(10));
         favGrid.setHorizontalSpacing(dp(4));
         favGrid.setSelector(android.R.color.transparent);
-        favAdapter = new AppAdapter(new ArrayList<>());
+        favAdapter = new AppAdapter(new ArrayList<>(), true, 0);
         favGrid.setAdapter(favAdapter);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -233,16 +241,33 @@ public class MainActivity extends Activity {
 
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
-        drawer.setPadding(dp(16), dp(40), dp(16), dp(10));
-        drawer.setBackgroundColor(Color.argb(215, 12, 10, 22));
+        drawer.setPadding(dp(18), dp(12), dp(18), dp(10));
+        GradientDrawable drawerBg = new GradientDrawable();
+        drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
+        drawerBg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
+        drawer.setBackground(drawerBg);
         drawer.setVisibility(View.GONE);
 
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(Color.argb(220, 255, 255, 255));
+        handleBg.setCornerRadius(dp(3));
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(16);
+        drawer.addView(handle, handleLp);
+
+        FrameLayout searchWrap = new FrameLayout(this);
         searchBox = new EditText(this);
-        searchBox.setHint("Cari aplikasi");
+        searchBox.setHint("");
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
-        searchBox.setBackground(glass(120, 26));
-        searchBox.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable searchBg = new GradientDrawable();
+        searchBg.setColor(Color.rgb(43, 47, 49));
+        searchBg.setCornerRadius(dp(999));
+        searchBox.setBackground(searchBg);
+        searchBox.setPadding(dp(54), dp(13), dp(18), dp(13));
         searchBox.setSingleLine(true);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchBox.addTextChangedListener(new TextWatcher() {
@@ -254,20 +279,46 @@ public class MainActivity extends Activity {
             if (!filtered.isEmpty()) launch(filtered.get(0), v);
             return true;
         });
-        drawer.addView(searchBox, new LinearLayout.LayoutParams(
+        searchWrap.addView(searchBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        ImageView searchIcon = new ImageView(this);
+        searchIcon.setImageResource(android.R.drawable.ic_menu_search);
+        searchIcon.setColorFilter(Color.rgb(143, 216, 232));
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(26), dp(26));
+        iconLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
+        iconLp.leftMargin = dp(18);
+        searchWrap.addView(searchIcon, iconLp);
+        drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        suggestionsRow = new LinearLayout(this);
+        suggestionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        suggestionsRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sugLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sugLp.topMargin = dp(20);
+        drawer.addView(suggestionsRow, sugLp);
+
+        allAppsLabel = text("All apps", 15, Color.WHITE, false);
+        allAppsLabel.setShadowLayer(0, 0, 0, 0);
+        allAppsLabel.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        allLp.topMargin = dp(14);
+        allLp.bottomMargin = dp(6);
+        drawer.addView(allAppsLabel, allLp);
+
         drawerGrid = new GridView(this);
-        drawerGrid.setNumColumns(drawerAsGrid() ? cols() : 1);
-        drawerGrid.setVerticalSpacing(dp(8));
-        drawerGrid.setHorizontalSpacing(dp(4));
+        drawerGrid.setNumColumns(4);
+        drawerGrid.setVerticalSpacing(dp(24));
+        drawerGrid.setHorizontalSpacing(dp(8));
         drawerGrid.setSelector(android.R.color.transparent);
         drawerGrid.setFastScrollEnabled(true);
-        drawerAdapter = new AppAdapter(filtered);
+        drawerAdapter = new AppAdapter(filtered, false, 64);
         drawerGrid.setAdapter(drawerAdapter);
         LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        dgp.topMargin = dp(12);
+        dgp.topMargin = dp(8);
         drawer.addView(drawerGrid, dgp);
 
         root.addView(drawer, new FrameLayout.LayoutParams(
@@ -282,9 +333,6 @@ public class MainActivity extends Activity {
                     @Override public boolean onDoubleTap(MotionEvent e) {
                         if (!drawerOpen) { doubleTapSleep(); return true; }
                         return false;
-                    }
-                    @Override public void onLongPress(MotionEvent e) {
-                        if (!drawerOpen) showHomeMenu();
                     }
                 });
         home.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
@@ -411,6 +459,29 @@ public class MainActivity extends Activity {
         favGrid.setNumColumns(cols());
         favAdapter.setItems(entriesFor(csvSet("pinned")));
         refreshDock();
+        refreshSuggestions();
+    }
+
+    /** Baris saran drawer: 4 aplikasi pin/dock pertama, tanpa label. */
+    private void refreshSuggestions() {
+        if (suggestionsRow == null) return;
+        suggestionsRow.removeAllViews();
+        Set<String> hidden = csvSet("hidden");
+        List<AppEntry> picks = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        List<AppEntry> pool = new ArrayList<>(entriesFor(csvSet("pinned")));
+        pool.addAll(entriesFor(csvSet("dock")));
+        pool.addAll(allApps);
+        for (AppEntry e : pool) {
+            if (hidden.contains(e.pkg) || !used.add(e.pkg)) continue;
+            picks.add(e);
+            if (picks.size() >= 4) break;
+        }
+        for (AppEntry e : picks) {
+            suggestionsRow.addView(makeCell(e, false, 64),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
     }
 
     private void refreshDock() {
@@ -495,6 +566,11 @@ public class MainActivity extends Activity {
                     || e.pkg.toLowerCase(Locale.ROOT).contains(q)) filtered.add(e);
         }
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        if (suggestionsRow != null) {
+            boolean searching = !q.isEmpty();
+            suggestionsRow.setVisibility(searching ? View.GONE : View.VISIBLE);
+            allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
+        }
     }
 
     private Drawable loadIconSync(String pkg) {
@@ -582,10 +658,10 @@ public class MainActivity extends Activity {
         return cell;
     }
 
-    private void bindCell(View cell, AppEntry e, boolean withLabel) {
+    private void bindCell(View cell, AppEntry e, boolean withLabel, int iconSizeDp) {
         Holder h = (Holder) cell.getTag();
         h.entry = e;
-        int size = dp(iconDp());
+        int size = dp(iconSizeDp > 0 ? iconSizeDp : iconDp());
         ViewGroup.LayoutParams lp = h.icon.getLayoutParams();
         if (lp.width != size || lp.height != size) {
             lp.width = size;
@@ -603,21 +679,31 @@ public class MainActivity extends Activity {
     }
 
     private View makeCell(AppEntry e, boolean withLabel) {
+        return makeCell(e, withLabel, 0);
+    }
+
+    private View makeCell(AppEntry e, boolean withLabel, int iconSizeDp) {
         View cell = createCell();
-        bindCell(cell, e, withLabel);
+        bindCell(cell, e, withLabel, iconSizeDp);
         return cell;
     }
 
     private class AppAdapter extends BaseAdapter {
         private List<AppEntry> items;
-        AppAdapter(List<AppEntry> items) { this.items = items; }
+        private final boolean withLabel;
+        private final int iconSizeDp;
+        AppAdapter(List<AppEntry> items, boolean withLabel, int iconSizeDp) {
+            this.items = items;
+            this.withLabel = withLabel;
+            this.iconSizeDp = iconSizeDp;
+        }
         void setItems(List<AppEntry> next) { items = next; notifyDataSetChanged(); }
         public int getCount() { return items.size(); }
         public Object getItem(int i) { return items.get(i); }
         public long getItemId(int i) { return i; }
         public View getView(int i, View convert, ViewGroup parent) {
             View cell = convert != null ? convert : createCell(); // recycle
-            bindCell(cell, items.get(i), true);
+            bindCell(cell, items.get(i), withLabel, iconSizeDp);
             return cell;
         }
     }
@@ -641,6 +727,90 @@ public class MainActivity extends Activity {
         }
     }
 
+    private interface MenuChoice { void pick(int which); }
+
+    /** Menu bawah membulat dark-teal, sederhana dan rapi. */
+    private void prettyMenu(String title, String subtitle, String[] items,
+                            String[] icons, MenuChoice cb) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(22, 52, 58));
+        bg.setCornerRadius(dp(28));
+        bg.setStroke(dp(1), Color.argb(60, 255, 255, 255));
+        card.setBackground(bg);
+        card.setPadding(dp(20), dp(18), dp(20), dp(12));
+
+        TextView t = text(title, 19, Color.WHITE, true);
+        t.setShadowLayer(0, 0, 0, 0);
+        card.addView(t);
+        if (subtitle != null) {
+            TextView sub = text(subtitle, 12, Color.argb(190, 210, 235, 240), false);
+            sub.setShadowLayer(0, 0, 0, 0);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(2);
+            subLp.bottomMargin = dp(8);
+            card.addView(sub, subLp);
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(card).create();
+        for (int i = 0; i < items.length; i++) {
+            final int which = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(6), dp(11), dp(6), dp(11));
+
+            TextView badge = text(icons != null && i < icons.length ? icons[i] : "•",
+                    15, Color.rgb(143, 216, 232), true);
+            badge.setShadowLayer(0, 0, 0, 0);
+            badge.setGravity(Gravity.CENTER);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setShape(GradientDrawable.OVAL);
+            badgeBg.setColor(Color.argb(70, 143, 216, 232));
+            badge.setBackground(badgeBg);
+            row.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+            TextView label = text(items[i], 16, Color.WHITE, false);
+            label.setShadowLayer(0, 0, 0, 0);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            labelLp.leftMargin = dp(14);
+            row.addView(label, labelLp);
+
+            TextView chevron = text("›", 20, Color.argb(160, 255, 255, 255), false);
+            chevron.setShadowLayer(0, 0, 0, 0);
+            row.addView(chevron);
+
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                cb.pick(which);
+            });
+            card.addView(row);
+            if (i < items.length - 1) {
+                View divider = new View(this);
+                divider.setBackgroundColor(Color.argb(28, 255, 255, 255));
+                LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+                divLp.leftMargin = dp(58);
+                card.addView(divider, divLp);
+            }
+        }
+
+        dialog.show();
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = getResources().getDisplayMetrics().widthPixels - dp(28);
+            lp.gravity = Gravity.BOTTOM;
+            lp.y = dp(16);
+            w.setAttributes(lp);
+        }
+    }
+
     private void showAppMenu(AppEntry e) {
         Set<String> pinned = csvSet("pinned");
         Set<String> dock = csvSet("dock");
@@ -652,9 +822,8 @@ public class MainActivity extends Activity {
                 "Info aplikasi",
                 "Copot pemasangan"
         };
-        new AlertDialog.Builder(this)
-                .setTitle(e.label)
-                .setItems(items, (d, which) -> {
+        prettyMenu(e.label, e.pkg, items,
+                new String[]{"▶", "＋", "＋", "◐", "ⓘ", "✕"}, which -> {
                     switch (which) {
                         case 0: launch(e, null); break;
                         case 1:
@@ -680,15 +849,14 @@ public class MainActivity extends Activity {
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                             break;
                     }
-                }).show();
+        });
     }
 
     private void showHomeMenu() {
         String[] items = {"Pengaturan Mora Launcher", "Wallpaper", "Aplikasi tersembunyi",
                 "Jadikan launcher bawaan", "Dot notifikasi"};
-        new AlertDialog.Builder(this)
-                .setTitle("Mora Launcher")
-                .setItems(items, (d, which) -> {
+        prettyMenu("Mora Launcher", "Tekan lama beranda untuk menu ini", items,
+                new String[]{"⚙", "▦", "◐", "⌂", "●"}, which -> {
                     switch (which) {
                         case 0: openSettings(); break;
                         case 1:
@@ -712,7 +880,7 @@ public class MainActivity extends Activity {
                                     "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                             break;
                     }
-                }).show();
+        });
     }
 
     private void showHidden() {
@@ -738,14 +906,12 @@ public class MainActivity extends Activity {
                 "Kolom grid: " + cols(),
                 "Ukuran ikon: " + iconDp() + "dp",
                 "Label ikon: " + (showLabels() ? "nyala" : "mati"),
-                "Drawer: " + (drawerAsGrid() ? "grid" : "daftar"),
                 "Refresh 120Hz: " + (prefs.getBoolean("hz120", true) ? "nyala" : "mati"),
                 "Dot notifikasi",
                 "Reset beranda & dock"
         };
-        new AlertDialog.Builder(this)
-                .setTitle("Pengaturan Mora Launcher")
-                .setItems(items, (d, which) -> {
+        prettyMenu("Pengaturan Mora Launcher", null, items,
+                new String[]{"▦", "◎", "Aa", "☀", "●", "↺"}, which -> {
                     switch (which) {
                         case 0: chooseInt("Kolom grid", new int[]{4, 5, 6}, cols(), v -> {
                             prefs.edit().putInt("cols", v).apply();
@@ -760,24 +926,20 @@ public class MainActivity extends Activity {
                             prefs.edit().putBoolean("labels", !showLabels()).apply();
                             refreshAdapters(); openSettings(); break;
                         case 3:
-                            prefs.edit().putBoolean("drawerGrid", !drawerAsGrid()).apply();
-                            drawerGrid.setNumColumns(drawerAsGrid() ? cols() : 1);
-                            openSettings(); break;
-                        case 4:
                             prefs.edit().putBoolean("hz120",
                                     !prefs.getBoolean("hz120", true)).apply();
                             applyRefreshRate(); openSettings(); break;
-                        case 5:
+                        case 4:
                             startActivity(new Intent(
                                     "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                             break;
-                        case 6:
+                        case 5:
                             prefs.edit().remove("pinned").remove("dock").apply();
                             ensureDefaults(); refreshHome();
                             Toast.makeText(this, "Beranda direset", Toast.LENGTH_SHORT).show();
                             break;
                     }
-                }).show();
+        });
     }
 
     private interface IntChoice { void pick(int v); }
@@ -823,14 +985,40 @@ public class MainActivity extends Activity {
      * (grid beranda, dock, latar). Ambang 56dp + dominan vertikal supaya
      * ketuk dan scroll drawer tidak ikut terpicu.
      */
+    private boolean hitsAppCell(MotionEvent ev) {
+        int[] loc = new int[2];
+        ViewGroup[] groups = {favGrid, dockRow, suggestionsRow};
+        for (ViewGroup g : groups) {
+            if (g == null || g.getVisibility() != View.VISIBLE) continue;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View child = g.getChildAt(i);
+                child.getLocationOnScreen(loc);
+                float x = ev.getRawX(), y = ev.getRawY();
+                if (x >= loc[0] && x < loc[0] + child.getWidth()
+                        && y >= loc[1] && y < loc[1] + child.getHeight()) return true;
+            }
+        }
+        return false;
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
                 downY = ev.getY();
                 swipeHandled = false;
+                longPressFired = false;
+                handler.removeCallbacks(longPressRunnable);
+                if (!drawerOpen && !hitsAppCell(ev)) {
+                    handler.postDelayed(longPressRunnable, 650);
+                }
                 break;
             case MotionEvent.ACTION_MOVE:
+                if (Math.abs(ev.getX() - downX) > dp(14)
+                        || Math.abs(ev.getY() - downY) > dp(14)) {
+                    handler.removeCallbacks(longPressRunnable);
+                }
+                if (longPressFired) return true;
                 if (!swipeHandled) {
                     float dx = ev.getX() - downX;
                     float dy = ev.getY() - downY;
@@ -860,8 +1048,10 @@ public class MainActivity extends Activity {
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                if (swipeHandled) {
+                handler.removeCallbacks(longPressRunnable);
+                if (swipeHandled || longPressFired) {
                     swipeHandled = false;
+                    longPressFired = false;
                     return true;
                 }
                 break;
