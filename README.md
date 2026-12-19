@@ -82,3 +82,12 @@ ikon monokrom GrapheneOS diterapkan ke semua aplikasi (lingkaran
 putih, glyph hitam satu stroke, pemetaan per paket + kata kunci,
 inisial untuk yang tidak dikenal; bisa dimatikan di
 Settings > General > Ikon mono GrapheneOS).
+v1.15: opsi on/off tema ikon yang jelas (baris "Tema ikon: Mono
+GrapheneOS/Asli" di menu tekan lama beranda, ketuk langsung ganti
+tanpa menutup menu; toggle sama di Settings > General dan
+Settings > Home screen), ganti tema diterapkan seketika ke beranda,
+dock, saran, drawer, dan ikon Fennec dengan guard generasi supaya
+hasil load ikon tema lama tidak mengotori cache. Animasi tekan lama
+dipoles 120fps: hardware layer selama animasi, durasi lebih pendek,
+stagger baris 14ms, animator lama dibatalkan sebelum mulai; sel
+drawer tidak lagi membaca pref di onDraw.

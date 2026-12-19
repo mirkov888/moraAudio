@@ -157,6 +157,9 @@ public class MainActivity extends Activity {
         showHomeMenu();
     };
     private Bitmap placeholderIcon;
+    // Naik tiap ganti tema ikon: hasil load background tema lama dibuang,
+    // tidak mengotori cache tema baru.
+    private volatile int iconGen = 0;
     private final Set<String> pendingIcons =
             Collections.synchronizedSet(new HashSet<>());
     private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -1628,6 +1631,29 @@ public class MainActivity extends Activity {
 
     private boolean monoIcons() { return pref("monoIcons", true); }
 
+    private String iconThemeLabel() {
+        return monoIcons() ? "Tema ikon: Mono GrapheneOS" : "Tema ikon: Asli";
+    }
+
+    /** Terapkan tema ikon sekarang juga di semua permukaan. */
+    private void applyIconTheme() {
+        iconGen++;
+        iconCache.evictAll();
+        placeholderIcon = null;
+        synchronized (pendingIcons) { pendingIcons.clear(); }
+        if (favAdapter != null) favAdapter.notifyDataSetChanged();
+        if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        refreshHome(); // dock + saran + ikon Fennec
+    }
+
+    private void setMonoIcons(boolean on) {
+        if (monoIcons() == on) return;
+        prefs.edit().putBoolean("monoIcons", on).apply();
+        applyIconTheme();
+        toast(on ? "Tema ikon mono GrapheneOS nyala"
+                : "Tema ikon asli nyala");
+    }
+
     private Bitmap loadIconSync(AppEntry e) {
         // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
         // bisa dimatikan di Settings > General).
@@ -1641,10 +1667,12 @@ public class MainActivity extends Activity {
         Bitmap bmp = iconCache.get(e.pkg);
         if (bmp != null) return bmp;
         if (pendingIcons.add(e.pkg)) {
+            final int gen = iconGen;
             iconExecutor.execute(() -> {
                 Bitmap loaded = loadIconSync(e);
                 handler.post(() -> {
                     pendingIcons.remove(e.pkg);
+                    if (gen != iconGen) return; // tema sudah ganti
                     if (loaded != null) iconCache.put(e.pkg, loaded);
                     scheduleIconRefresh();
                 });
@@ -1684,6 +1712,8 @@ public class MainActivity extends Activity {
     private class IconCellView extends View {
         AppEntry entry;
         int iconSizeDp = 64;
+        int badgeCount = 0;
+        int badgeColor = 0;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
                 | Paint.FILTER_BITMAP_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1698,6 +1728,8 @@ public class MainActivity extends Activity {
         void bind(AppEntry e, int sizeDp) {
             entry = e;
             iconSizeDp = sizeDp;
+            badgeCount = pref("dots", true) ? DotService.countFor(e.pkg) : 0;
+            badgeColor = accentColor();
             setContentDescription(e.label);
             requestLayout();
             invalidate();
@@ -1716,7 +1748,7 @@ public class MainActivity extends Activity {
             int top = dp(6);
             iconRect.set(left, top, left + size, top + size);
             canvas.drawBitmap(iconFor(entry), null, iconRect, paint);
-            int count = pref("dots", true) ? DotService.countFor(entry.pkg) : 0;
+            int count = badgeCount;
             if (count > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
                 String label = count > 99 ? "99+" : String.valueOf(count);
@@ -1736,7 +1768,7 @@ public class MainActivity extends Activity {
                 badgeStrokeRect.set(badge.left - dp(2), badge.top - dp(2),
                         badge.right + dp(2), badge.bottom + dp(2));
                 canvas.drawRoundRect(badgeStrokeRect, dp(999), dp(999), dotStroke);
-                badgeBg.setColor(accentColor());
+                badgeBg.setColor(badgeColor);
                 canvas.drawRoundRect(badge, dp(999), dp(999), badgeBg);
                 Paint.FontMetrics fm = dotPaint.getFontMetrics();
                 float baseline = badge.centerY() - (fm.ascent + fm.descent) / 2f;
@@ -2084,9 +2116,9 @@ public class MainActivity extends Activity {
     private void showHomeMenu() {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
-        String[] items = {"Wallpapers", "Apps list", "Aplikasi tersembunyi",
-                "Home settings", "Dot notifikasi"};
-        String[] icons = {"▦", "⠿", "◐", "⌂", "●"};
+        String[] items = {"Wallpapers", "Apps list", iconThemeLabel(),
+                "Aplikasi tersembunyi", "Home settings", "Dot notifikasi"};
+        String[] icons = {"▦", "⠿", "◐", "◑", "⌂", "●"};
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
@@ -2121,19 +2153,28 @@ public class MainActivity extends Activity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             labelLp.leftMargin = dp(10);
             row.addView(label, labelLp);
-            row.setOnClickListener(v -> {
-                closeHomeMenu();
-                handler.postDelayed(() -> homeMenuPick(which), 120);
-            });
+            if (which == 2) {
+                // Opsi on/off tema ikon: ketuk langsung ganti, menu tetap
+                // terbuka dan label berubah, ikon di belakang ikut ganti.
+                row.setOnClickListener(v -> {
+                    setMonoIcons(!monoIcons());
+                    label.setText(iconThemeLabel());
+                });
+            } else {
+                row.setOnClickListener(v -> {
+                    closeHomeMenu();
+                    handler.postDelayed(() -> homeMenuPick(which), 100);
+                });
+            }
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     menuW, dp(52));
             if (i > 0) rowLp.topMargin = dp(2);
             menu.addView(row, rowLp);
             // Baris masuk bergiliran halus seperti Lawnchair.
             row.setAlpha(0f);
-            row.setTranslationY(dp(10));
+            row.setTranslationY(dp(6));
             row.animate().alpha(1f).translationY(0f)
-                    .setStartDelay(24L * i).setDuration(200)
+                    .setStartDelay(14L * i).setDuration(150)
                     .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
                     .start();
         }
@@ -2162,15 +2203,23 @@ public class MainActivity extends Activity {
         menu.setScaleY(0.82f);
         menu.setAlpha(0f);
         menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        homeMenuOverlay.animate().alpha(1f).setDuration(180).start();
+        homeMenuOverlay.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        homeMenuOverlay.animate().cancel();
+        homeMenuOverlay.animate().alpha(1f).setDuration(140)
+                .withEndAction(() -> homeMenuOverlay.setLayerType(
+                        View.LAYER_TYPE_NONE, null))
+                .start();
+        menu.animate().cancel();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(260)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(1.15f))
+                .setDuration(230)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.08f))
                 .withEndAction(() -> menu.setLayerType(View.LAYER_TYPE_NONE, null))
                 .start();
         if (home != null) {
-            home.animate().scaleX(0.965f).scaleY(0.965f).alpha(0.82f)
-                    .setDuration(240)
+            home.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            home.animate().cancel();
+            home.animate().scaleX(0.97f).scaleY(0.97f).alpha(0.86f)
+                    .setDuration(200)
                     .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
                     .start();
         }
@@ -2182,17 +2231,23 @@ public class MainActivity extends Activity {
         final FrameLayout overlay = homeMenuOverlay;
         homeMenuOverlay = null;
         if (home != null) {
+            home.animate().cancel();
             home.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                    .setDuration(200)
+                    .setDuration(170)
                     .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .withEndAction(() -> home.setLayerType(
+                            View.LAYER_TYPE_NONE, null))
                     .start();
         }
         if (overlay == null) return;
         View menu = overlay.getChildCount() > 0 ? overlay.getChildAt(0) : null;
-        overlay.animate().alpha(0f).setDuration(160).start();
+        overlay.animate().cancel();
+        overlay.animate().alpha(0f).setDuration(140).start();
         if (menu != null) {
-            menu.animate().alpha(0f).scaleX(0.88f).scaleY(0.88f)
-                    .setDuration(170)
+            menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            menu.animate().cancel();
+            menu.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f)
+                    .setDuration(150)
                     .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
                     .withEndAction(() -> {
                         if (rootView != null) rootView.removeView(overlay);
@@ -2215,9 +2270,10 @@ public class MainActivity extends Activity {
                 }
                 break;
             case 1: openDrawer(false); break;
-            case 2: showHidden(); break;
-            case 3: openSettings(); break;
-            case 4:
+            case 2: setMonoIcons(!monoIcons()); break;
+            case 3: showHidden(); break;
+            case 4: openSettings(); break;
+            case 5:
                 startActivity(new Intent(
                         "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                 break;
@@ -2423,14 +2479,9 @@ public class MainActivity extends Activity {
                 valueRow(card, "Akses notification dots", "Aktifkan akses listener",
                         () -> startActivity(new Intent(
                                 "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
-                toggleRow(card, "Ikon mono GrapheneOS",
-                        "Semua aplikasi hitam-putih ala GrapheneOS",
-                        "monoIcons", true, () -> {
-                            iconCache.evictAll();
-                            placeholderIcon = null;
-                            refreshAdapters();
-                            refreshHome();
-                        });
+                toggleRow(card, "Tema ikon GrapheneOS",
+                        "Nyala: semua aplikasi mono hitam-putih. Mati: ikon asli",
+                        "monoIcons", true, this::applyIconTheme);
                 break;
             }
             case "home": {
@@ -2447,6 +2498,9 @@ public class MainActivity extends Activity {
                             refreshAdapters(); showSettingsCategory("home");
                         }));
                 toggleRow(card, "Label ikon", null, "labels", true, this::refreshAdapters);
+                toggleRow(card, "Tema ikon GrapheneOS",
+                        "Nyala: mono hitam-putih. Mati: ikon asli",
+                        "monoIcons", true, this::applyIconTheme);
                 valueRow(card, "Reset beranda & dock", null, () -> {
                     prefs.edit().remove("pinned").remove("dock").apply();
                     ensureDefaults(); refreshHome(); toast("Beranda direset");
