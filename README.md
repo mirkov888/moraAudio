@@ -183,3 +183,12 @@ membuka aplikasi/menu yang salah; kini entry dibaca dari sel
 saat jari lepas (seperti jalur drag). Skala feedback tekan
 direset saat sel di-bind ulang, dan menu aplikasi ikut tertutup
 saat tombol Home ditekan (tidak nyangkut di atas beranda).
+
+v1.26: opsi Clear cache di halaman Statistik. Kartu CACHE di bawah
+Memory/Storage berisi tombol "Clear cache semua aplikasi" dengan
+konfirmasi; root KazeSU hanya diminta saat tombol dikonfirmasi,
+lalu menjalankan pm trim-caches 999G (cache aplikasi yang eligible
+dibersihkan Android, data/login/file pribadi tidak dihapus).
+Status menampilkan proses, hasil ruang bebas yang bertambah
+(diukur sebelum/sesudah), atau root ditolak/gagal; tombol nonaktif
+selama proses supaya tidak dobel.

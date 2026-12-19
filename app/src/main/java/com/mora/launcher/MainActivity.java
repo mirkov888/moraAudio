@@ -175,6 +175,8 @@ public class MainActivity extends Activity {
     private long prevCpuTotal = -1L;
     private long prevCpuIdle = -1L;
     private final Runnable statsRunnable = this::statsTick;
+    private TextView clearCacheButton, clearCacheStatus;
+    private boolean clearCacheRunning = false;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
         if (swipeHandled || drawerDragging || statsDragging
@@ -780,6 +782,7 @@ public class MainActivity extends Activity {
         tempCard = makeStatCard(statsContent, "SUHU");
         ramCard = makeStatCard(statsContent, "RAM");
         storageCard = makeStatCard(statsContent, "MEMORY / STORAGE");
+        buildClearCacheCard(statsContent);
 
         TextView foot = text(Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + " · geser kiri dari beranda untuk membuka halaman ini",
@@ -1064,6 +1067,140 @@ public class MainActivity extends Activity {
             storageCard.detail.setText("Data storage tidak tersedia");
             setStatBar(storageCard, 0f);
         }
+    }
+
+    private void buildClearCacheCard(LinearLayout parent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(22, 52, 58));
+        bg.setCornerRadius(dp(24));
+        bg.setStroke(dp(1), Color.argb(45, 255, 255, 255));
+        card.setBackground(bg);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        parent.addView(card, lp);
+
+        TextView title = text("CACHE", 12, Color.rgb(143, 216, 232), true);
+        title.setShadowLayer(0, 0, 0, 0);
+        title.setLetterSpacing(0.12f);
+        card.addView(title);
+
+        clearCacheStatus = text(
+                "Cache semua aplikasi · root KazeSU · data/login aman",
+                13, Color.argb(190, 210, 235, 240), false);
+        clearCacheStatus.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        card.addView(clearCacheStatus, slp);
+
+        clearCacheButton = text("Clear cache semua aplikasi", 15,
+                Color.WHITE, true);
+        clearCacheButton.setShadowLayer(0, 0, 0, 0);
+        clearCacheButton.setGravity(Gravity.CENTER);
+        clearCacheButton.setMinHeight(dp(52));
+        GradientDrawable buttonBg = new GradientDrawable();
+        buttonBg.setColor(accentColor());
+        buttonBg.setCornerRadius(dp(16));
+        clearCacheButton.setBackground(buttonBg);
+        clearCacheButton.setOnClickListener(v -> confirmClearCache());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        blp.topMargin = dp(14);
+        card.addView(clearCacheButton, blp);
+    }
+
+    private void confirmClearCache() {
+        if (clearCacheRunning) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Clear cache semua aplikasi?")
+                .setMessage("Mora Launcher akan meminta akses root KazeSU, "
+                        + "lalu Android membersihkan cache semua aplikasi. "
+                        + "Data, akun/login, dan file pribadi tidak dihapus. "
+                        + "Aplikasi mungkin memuat ulang data saat dibuka lagi.")
+                .setPositiveButton("Clear cache", (d, w) -> clearCacheRoot())
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private long freeStorageBytes() {
+        try {
+            return new StatFs(new File("/data").getPath())
+                    .getAvailableBytes();
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    private String formatBytes(long bytes) {
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.ROOT, "%.0f KB", bytes / 1024.0);
+        }
+        if (bytes < 1024L * 1024L * 1024L) {
+            return String.format(Locale.ROOT, "%.0f MB",
+                    bytes / 1048576.0);
+        }
+        return gb(bytes);
+    }
+
+    private void clearCacheRoot() {
+        if (clearCacheRunning) return;
+        clearCacheRunning = true;
+        long freeBefore = freeStorageBytes();
+        if (clearCacheButton != null) {
+            clearCacheButton.setEnabled(false);
+            clearCacheButton.setAlpha(0.55f);
+            clearCacheButton.setText("Membersihkan cache…");
+        }
+        if (clearCacheStatus != null) {
+            clearCacheStatus.setText("Meminta root dan membersihkan cache…");
+        }
+        // Target bebas jauh di atas storage sweet2: Android men-trim
+        // cache aplikasi yang eligible. Ini bukan pm clear, jadi data
+        // aplikasi/login tidak ikut terhapus.
+        String script = "id; pm trim-caches 999G; "
+                + "echo __MORA_CLEAR_CACHE_OK__";
+        runRoot(script, (ok, out) -> {
+            clearCacheRunning = false;
+            boolean rootOk = out.contains("uid=0");
+            rootGranted = rootOk;
+            boolean success = ok && rootOk
+                    && out.contains("__MORA_CLEAR_CACHE_OK__")
+                    && !out.contains("Exception")
+                    && !out.contains("Failure");
+            if (clearCacheButton != null) {
+                clearCacheButton.setEnabled(true);
+                clearCacheButton.setAlpha(1f);
+                clearCacheButton.setText("Clear cache semua aplikasi");
+            }
+            if (success) {
+                long freeAfter = freeStorageBytes();
+                long freed = freeBefore >= 0 && freeAfter > freeBefore
+                        ? freeAfter - freeBefore : 0L;
+                String result = freed > 0
+                        ? "Selesai · ruang bebas bertambah "
+                                + formatBytes(freed)
+                        : "Selesai · tidak ada ruang tambahan terukur";
+                if (clearCacheStatus != null) {
+                    clearCacheStatus.setText(result);
+                }
+                updateStorageStat();
+                toast("Cache semua aplikasi dibersihkan");
+            } else {
+                String result = rootOk
+                        ? "Gagal membersihkan cache · coba lagi"
+                        : "Root ditolak/tidak tersedia · cek izin KazeSU";
+                if (clearCacheStatus != null) {
+                    clearCacheStatus.setText(result);
+                }
+                toast(result);
+            }
+        });
     }
 
     private int statsTravel() {
@@ -4145,7 +4282,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.23 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.26 · dibuat oleh Mora", null);
                 valueRow(card, "Native core", NativeCore.version()
                         + " · pencarian, ikon, statistik, backup", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
