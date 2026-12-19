@@ -132,3 +132,9 @@ dari /data/adb/modules (nama, versi, status aktif/nonaktif),
 toggle aktif/nonaktif modul (file disable, reboot untuk menerapkan),
 tombol buka KazeSU Manager dan reboot. ID modul divalidasi sebelum
 masuk perintah shell.
+
+v1.20: perbaiki baris ikon paling bawah app drawer kepotong di tepi
+layar/gesture bar. Padding bawah drawer kini inset gesture (fallback
+24dp bila ROM melaporkan 0) + 28dp, padding bawah konten scroll
+48dp, dan tinggi grid diberi ruang aman 16dp, jadi baris terakhir
+bisa scroll sampai utuh di atas gesture bar.

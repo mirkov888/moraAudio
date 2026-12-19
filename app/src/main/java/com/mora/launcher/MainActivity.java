@@ -301,8 +301,14 @@ public class MainActivity extends Activity {
         }
         if (drawer != null) {
             // Background teal tetap penuh sampai bawah (di belakang
-            // gesture bar), area scroll berhenti di atasnya.
-            drawer.setPadding(dp(14), statusInset + dp(10), dp(14), bottom);
+            // gesture bar), area scroll berhenti di atasnya. Tambahan
+            // 28dp + fallback gesture 24dp: inset gesture bar di
+            // sebagian ROM bernilai 0/kecil, tanpa ini baris ikon
+            // paling bawah kepotong di tepi layar (v1.20).
+            int gesture = imeInset > 0 ? bottom
+                    : Math.max(bottom, dp(24));
+            drawer.setPadding(dp(14), statusInset + dp(10), dp(14),
+                    gesture + dp(28));
         }
         if (statsContent != null) {
             statsContent.setPadding(dp(18), statusInset + dp(28), dp(18),
@@ -454,7 +460,7 @@ public class MainActivity extends Activity {
 
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
-        drawer.setPadding(dp(14), dp(10), dp(14), 0);
+        drawer.setPadding(dp(14), dp(10), dp(14), dp(52));
         GradientDrawable drawerBg = new GradientDrawable();
         drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
         drawerBg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
@@ -525,7 +531,9 @@ public class MainActivity extends Activity {
         drawerScroll.setFillViewport(false);
         LinearLayout drawerContent = new LinearLayout(this);
         drawerContent.setOrientation(LinearLayout.VERTICAL);
-        drawerContent.setPadding(0, dp(18), 0, dp(26));
+        // Padding bawah besar: baris terakhir harus bisa scroll
+        // sampai utuh di atas gesture bar, tidak kepotong (v1.20).
+        drawerContent.setPadding(0, dp(18), 0, dp(48));
         drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2231,7 +2239,10 @@ public class MainActivity extends Activity {
         int cols = Math.max(1, drawerCols());
         int rows = (filtered.size() + cols - 1) / cols;
         int cellH = drawerIconDp() + 12;
-        int heightDp = rows == 0 ? 0 : rows * cellH + (rows - 1) * 26;
+        // +16dp ruang aman bawah grid supaya sel baris terakhir
+        // tidak ter-clip GridView/ScrollView (v1.20).
+        int heightDp = rows == 0 ? 0
+                : rows * cellH + (rows - 1) * 26 + 16;
         ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
         int heightPx = dp(heightDp);
         if (lp.height != heightPx) {
@@ -3155,7 +3166,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.19 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.20 · dibuat oleh Mora", null);
                 valueRow(card, "Native core", NativeCore.version()
                         + " · pencarian, ikon, statistik, backup", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
