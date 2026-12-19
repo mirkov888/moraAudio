@@ -106,10 +106,15 @@ public class MainActivity extends Activity {
     private boolean settingsOpen = false;
     private String settingsCategory = null;
     private ImageView webSearchIcon;
-    private GridView favGrid, drawerGrid;
+    private GridView drawerGrid;
+    private FrameLayout homeCanvas;
+    private View dragView;
+    private AppEntry dragEntry;
+    private boolean draggingIcon = false;
+    private float dragOffX, dragOffY;
     private TextView clockView, dateView, glanceView;
     private EditText searchBox;
-    private AppAdapter favAdapter, drawerAdapter;
+    private AppAdapter drawerAdapter;
     private boolean drawerOpen = false;
     private int statusInset = 0;
     private int navInset = 0;
@@ -377,19 +382,15 @@ public class MainActivity extends Activity {
         home.addView(searchPill, sp);
         searchPill.setOnClickListener(v -> openDrawer(true));
 
-        favGrid = new GridView(this);
-        favGrid.setNumColumns(cols());
-        favGrid.setVerticalSpacing(dp(14));
-        favGrid.setHorizontalSpacing(dp(2));
-        favGrid.setSelector(android.R.color.transparent);
-        favGrid.setVerticalScrollBarEnabled(false);
-        favGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        favAdapter = new AppAdapter(new ArrayList<>(), true, 0);
-        favGrid.setAdapter(favAdapter);
+        // Canvas posisi bebas: ikon beranda bisa di-drag ke mana pun
+        // (tekan lama lalu geser), posisi tersimpan per aplikasi.
+        homeCanvas = new FrameLayout(this);
+        homeCanvas.setClipChildren(false);
+        homeCanvas.setClipToPadding(false);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        fp.topMargin = dp(16);
-        home.addView(favGrid, fp);
+        fp.topMargin = dp(10);
+        home.addView(homeCanvas, fp);
 
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -570,7 +571,7 @@ public class MainActivity extends Activity {
                 new GestureDetector.SimpleOnGestureListener() {
                     @Override public boolean onDown(MotionEvent e) { return true; }
                     @Override public boolean onDoubleTap(MotionEvent e) {
-                        if (!drawerOpen && pref("gestureDoubleTap", true)) { doubleTapSleep(); return true; }
+                        if (!drawerOpen && pref("gestureDoubleTap", true)) { performGestureAction(prefs.getString("gestureDoubleTapAction", "sleep")); return true; }
                         return false;
                     }
                 });
@@ -1272,10 +1273,277 @@ public class MainActivity extends Activity {
     private void refreshHome() {
         drawerDirty = true;
         updateFennecIcon();
-        favGrid.setNumColumns(cols());
-        favAdapter.setItems(entriesFor(csvSet("pinned")));
+        rebuildHomeCanvas();
         refreshDock();
         refreshSuggestions();
+    }
+
+    // ---------- Posisi bebas beranda (drag & drop) ----------
+    private java.util.Map<String, float[]> homePositions() {
+        java.util.Map<String, float[]> map = new java.util.HashMap<>();
+        String raw = prefs.getString("homePos", "");
+        if (raw == null || raw.isEmpty()) return map;
+        for (String part : raw.split(";")) {
+            int eq = part.lastIndexOf('=');
+            if (eq <= 0) continue;
+            String[] xy = part.substring(eq + 1).split(":");
+            if (xy.length != 2) continue;
+            try {
+                map.put(part.substring(0, eq), new float[]{
+                        Float.parseFloat(xy[0]), Float.parseFloat(xy[1])});
+            } catch (NumberFormatException ignored) { }
+        }
+        return map;
+    }
+
+    private void saveHomePosition(String pkg, float xPermille, float yPermille) {
+        java.util.Map<String, float[]> map = homePositions();
+        map.put(pkg, new float[]{xPermille, yPermille});
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, float[]> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e.getKey()).append('=')
+                    .append(String.format(Locale.US, "%.1f:%.1f",
+                            e.getValue()[0], e.getValue()[1]));
+        }
+        prefs.edit().putString("homePos", sb.toString()).apply();
+    }
+
+    private void rebuildHomeCanvas() {
+        if (homeCanvas == null || draggingIcon) return;
+        if (homeCanvas.getWidth() == 0) {
+            homeCanvas.post(this::rebuildHomeCanvas);
+            return;
+        }
+        homeCanvas.removeAllViews();
+        Set<String> hidden = csvSet("hidden");
+        List<AppEntry> pinned = new ArrayList<>();
+        for (AppEntry e : entriesFor(csvSet("pinned"))) {
+            if (!hidden.contains(e.pkg)) pinned.add(e);
+        }
+        java.util.Map<String, float[]> pos = pref("freePos", true)
+                ? homePositions() : new java.util.HashMap<>();
+        int canvasW = homeCanvas.getWidth();
+        int canvasH = Math.max(homeCanvas.getHeight(), dp(200));
+        int cellW = dp(78);
+        int cellH = dp(showLabels() ? 94 : 78);
+        int cols = Math.max(1, cols());
+        for (int i = 0; i < pinned.size(); i++) {
+            AppEntry e = pinned.get(i);
+            View cell = makeCell(e, true);
+            float[] saved = pos.get(e.pkg);
+            int x, y;
+            if (saved != null) {
+                x = Math.round(saved[0] / 1000f * canvasW);
+                y = Math.round(saved[1] / 1000f * canvasH);
+            } else {
+                int col = i % cols;
+                int row = i / cols;
+                x = cols == 1 ? (canvasW - cellW) / 2
+                        : col * Math.max(0, canvasW - cellW) / (cols - 1);
+                y = row * (cellH + dp(12));
+            }
+            x = Math.max(0, Math.min(x, Math.max(0, canvasW - cellW)));
+            y = Math.max(0, Math.min(y, Math.max(0, canvasH - cellH)));
+            FrameLayout.LayoutParams lp =
+                    new FrameLayout.LayoutParams(cellW, cellH);
+            lp.leftMargin = x;
+            lp.topMargin = y;
+            attachHomeDrag(cell, e);
+            homeCanvas.addView(cell, lp);
+        }
+    }
+
+    /** Tekan lama ikon beranda = drag bebas; lepas tanpa geser = menu. */
+    private void attachHomeDrag(View cell, AppEntry e) {
+        final float[] downRaw = new float[2];
+        final boolean[] dragStarted = {false};
+        final Runnable startDrag = () -> {
+            if (!pref("freePos", true)) return;
+            dragStarted[0] = true;
+            draggingIcon = true;
+            dragView = cell;
+            dragEntry = e;
+            cell.bringToFront();
+            cell.setElevation(dp(12));
+            cell.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120).start();
+            cell.performHapticFeedback(
+                    android.view.HapticFeedbackConstants.LONG_PRESS);
+            if (homeCanvas != null && homeCanvas.getParent() != null) {
+                homeCanvas.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+        };
+        cell.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downRaw[0] = ev.getRawX();
+                    downRaw[1] = ev.getRawY();
+                    dragStarted[0] = false;
+                    FrameLayout.LayoutParams lp0 =
+                            (FrameLayout.LayoutParams) cell.getLayoutParams();
+                    dragOffX = ev.getRawX() - lp0.leftMargin;
+                    dragOffY = ev.getRawY() - lp0.topMargin;
+                    handler.postDelayed(startDrag, 420);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float moved = Math.max(Math.abs(ev.getRawX() - downRaw[0]),
+                            Math.abs(ev.getRawY() - downRaw[1]));
+                    if (!dragStarted[0] && moved > dp(10)) {
+                        handler.removeCallbacks(startDrag);
+                    }
+                    if (dragStarted[0] && homeCanvas != null) {
+                        FrameLayout.LayoutParams lp =
+                                (FrameLayout.LayoutParams) cell.getLayoutParams();
+                        int maxX = Math.max(0, homeCanvas.getWidth() - lp.width);
+                        int maxY = Math.max(0, homeCanvas.getHeight() - lp.height);
+                        lp.leftMargin = Math.max(0, Math.min(maxX,
+                                Math.round(ev.getRawX() - dragOffX)));
+                        lp.topMargin = Math.max(0, Math.min(maxY,
+                                Math.round(ev.getRawY() - dragOffY)));
+                        cell.setLayoutParams(lp);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handler.removeCallbacks(startDrag);
+                    float totalMoved = Math.max(
+                            Math.abs(ev.getRawX() - downRaw[0]),
+                            Math.abs(ev.getRawY() - downRaw[1]));
+                    if (dragStarted[0]) {
+                        draggingIcon = false;
+                        dragView = null;
+                        dragEntry = null;
+                        cell.setElevation(0f);
+                        cell.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(120).start();
+                        FrameLayout.LayoutParams lp =
+                                (FrameLayout.LayoutParams) cell.getLayoutParams();
+                        if (homeCanvas != null && homeCanvas.getWidth() > 0
+                                && homeCanvas.getHeight() > 0) {
+                            saveHomePosition(e.pkg,
+                                    lp.leftMargin * 1000f / homeCanvas.getWidth(),
+                                    lp.topMargin * 1000f / homeCanvas.getHeight());
+                        }
+                        if (totalMoved < dp(12)
+                                && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                            showAppMenu(e);
+                        }
+                    } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
+                            && totalMoved < dp(12)) {
+                        launch(e, cell);
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        cell.setOnClickListener(null);
+        cell.setOnLongClickListener(null);
+    }
+
+    // ---------- Gestur khusus ----------
+    private void performGestureAction(String action) {
+        if (action == null) action = "none";
+        switch (action) {
+            case "sleep": doubleTapSleep(); break;
+            case "drawer": openDrawer(false); break;
+            case "search": openDrawer(true); break;
+            case "notifications": expandNotifications(); break;
+            case "settings": openSettings(); break;
+            case "stats": openStats(); break;
+            case "hidden": showHidden(); break;
+            default: break;
+        }
+    }
+
+    private String gestureActionLabel(String action) {
+        if (action == null) return "Tidak ada";
+        switch (action) {
+            case "sleep": return "Tidur";
+            case "drawer": return "App drawer";
+            case "search": return "Pencarian aplikasi";
+            case "notifications": return "Panel notifikasi";
+            case "settings": return "Pengaturan launcher";
+            case "stats": return "Statistik";
+            case "hidden": return "Aplikasi tersembunyi";
+            default: return "Tidak ada";
+        }
+    }
+
+    private void chooseGestureAction(String title, String key, String def) {
+        String[] actions = {"none", "sleep", "drawer", "search",
+                "notifications", "settings", "stats", "hidden"};
+        String[] labels = new String[actions.length];
+        String current = prefs.getString(key, def);
+        for (int i = 0; i < actions.length; i++) {
+            labels[i] = gestureActionLabel(actions[i])
+                    + (actions[i].equals(current) ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(this).setTitle(title)
+                .setItems(labels, (d, which) -> {
+                    prefs.edit().putString(key, actions[which]).apply();
+                    showSettingsCategory("gestures");
+                }).show();
+    }
+
+    // ---------- Pencarian pintar ----------
+    private String normalizeSearch(String s) {
+        String n = java.text.Normalizer.normalize(s == null ? "" : s,
+                java.text.Normalizer.Form.NFD);
+        return n.replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
+    }
+
+    private boolean isSubsequence(String q, String target) {
+        int i = 0;
+        for (int j = 0; j < target.length() && i < q.length(); j++) {
+            if (target.charAt(j) == q.charAt(i)) i++;
+        }
+        return i == q.length();
+    }
+
+    private int searchScore(AppEntry e, String q,
+                            java.util.Map<String, Integer> counts,
+                            Set<String> pinned, Set<String> dock) {
+        String label = normalizeSearch(e.label);
+        String pkg = normalizeSearch(e.pkg);
+        String compact = label.replaceAll("[^a-z0-9]", "");
+        int score = -1;
+        if (label.equals(q)) score = 1000;
+        else if (label.startsWith(q)) score = 900;
+        else {
+            for (String word : label.split("[^a-z0-9]+")) {
+                if (word.startsWith(q)) { score = Math.max(score, 800); break; }
+            }
+            StringBuilder initials = new StringBuilder();
+            for (String word : label.split("[^a-z0-9]+")) {
+                if (!word.isEmpty()) initials.append(word.charAt(0));
+            }
+            if (initials.toString().startsWith(q)) score = Math.max(score, 750);
+            if (label.contains(q)) score = Math.max(score, 650);
+            if (compact.contains(q.replace(" ", ""))) score = Math.max(score, 600);
+            if (q.length() >= 2 && isSubsequence(q.replace(" ", ""), compact)) {
+                score = Math.max(score, 450);
+            }
+            if (pkg.contains(q)) score = Math.max(score, 350);
+        }
+        // Alias yang sering diketik.
+        String[][] aliases = {
+                {"wa", "whatsapp"}, {"ig", "instagram"}, {"tt", "tiktok"},
+                {"yt", "youtube"}, {"fb", "facebook"}, {"tele", "telegram"},
+                {"tele", "nagram"}, {"x", "twitter"}, {"browser", "fennec"},
+                {"kamera", "camera"}, {"pengaturan", "settings"},
+                {"galeri", "gallery"}, {"musik", "music"},
+                {"file", "files"}, {"jam", "clock"}, {"kalender", "calendar"}};
+        for (String[] a : aliases) {
+            if (q.equals(a[0]) && (label.contains(a[1]) || pkg.contains(a[1]))) {
+                score = Math.max(score, 850);
+            }
+        }
+        if (score < 0) return -1;
+        score += Math.min(60, counts.getOrDefault(e.pkg, 0) * 4);
+        if (pinned.contains(e.pkg)) score += 25;
+        if (dock.contains(e.pkg)) score += 20;
+        return score;
     }
 
     /** Baris saran drawer: aplikasi tersering dulu, lalu pin/dock. */
@@ -1359,8 +1627,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshAdapters() {
-        favAdapter.notifyDataSetChanged();
-        drawerAdapter.notifyDataSetChanged();
+        if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
         refreshHome();
     }
 
@@ -1368,8 +1635,8 @@ public class MainActivity extends Activity {
     private void refreshBadges() {
         if (drawerOpen) {
             if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
-        } else if (favAdapter != null) {
-            favAdapter.notifyDataSetChanged();
+        } else {
+            rebuildHomeCanvas();
         }
         rebindDockInPlace();
         if (suggestionsRow != null) {
@@ -1393,13 +1660,43 @@ public class MainActivity extends Activity {
     private void applyFilter() {
         if (!filterDirty && drawerAdapter != null) return;
         filterDirty = false;
-        String q = searchBox == null ? "" : searchBox.getText().toString().trim().toLowerCase(Locale.ROOT);
+        String q = normalizeSearch(searchBox == null ? ""
+                : searchBox.getText().toString());
         Set<String> hidden = csvSet("hidden");
         filtered.clear();
-        for (AppEntry e : allApps) {
-            if (hidden.contains(e.pkg)) continue;
-            if (q.isEmpty() || e.label.toLowerCase(Locale.ROOT).contains(q)
-                    || e.pkg.toLowerCase(Locale.ROOT).contains(q)) filtered.add(e);
+        if (q.isEmpty()) {
+            for (AppEntry e : allApps) {
+                if (!hidden.contains(e.pkg)) filtered.add(e);
+            }
+        } else if (pref("smartSearch", true)) {
+            // Pencarian pintar: awalan kata, inisial, fuzzy subsequence,
+            // alias (wa/ig/tt/yt), lalu aplikasi tersering/pin naik.
+            java.util.Map<String, Integer> counts = launchCounts();
+            Set<String> pinned = csvSet("pinned");
+            Set<String> dock = csvSet("dock");
+            List<AppEntry> scored = new ArrayList<>();
+            java.util.Map<String, Integer> scores = new java.util.HashMap<>();
+            for (AppEntry e : allApps) {
+                if (hidden.contains(e.pkg)) continue;
+                int score = searchScore(e, q, counts, pinned, dock);
+                if (score >= 0) {
+                    scored.add(e);
+                    scores.put(e.pkg, score);
+                }
+            }
+            Collections.sort(scored, (a, b) -> {
+                int byScore = scores.getOrDefault(b.pkg, 0)
+                        - scores.getOrDefault(a.pkg, 0);
+                return byScore != 0 ? byScore
+                        : a.label.compareToIgnoreCase(b.label);
+            });
+            filtered.addAll(scored);
+        } else {
+            for (AppEntry e : allApps) {
+                if (hidden.contains(e.pkg)) continue;
+                if (normalizeSearch(e.label).contains(q)
+                        || normalizeSearch(e.pkg).contains(q)) filtered.add(e);
+            }
         }
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
         updateDrawerGridHeight();
@@ -1641,7 +1938,7 @@ public class MainActivity extends Activity {
         iconCache.evictAll();
         placeholderIcon = null;
         synchronized (pendingIcons) { pendingIcons.clear(); }
-        if (favAdapter != null) favAdapter.notifyDataSetChanged();
+        rebuildHomeCanvas();
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
         refreshHome(); // dock + saran + ikon Fennec
     }
@@ -1701,7 +1998,7 @@ public class MainActivity extends Activity {
                     }
                 }
             } else {
-                if (favAdapter != null) favAdapter.notifyDataSetChanged();
+                rebuildHomeCanvas();
                 rebindDockInPlace();
             }
             updateFennecIcon();
@@ -2074,7 +2371,8 @@ public class MainActivity extends Activity {
                 "Buka",
                 pinned.contains(e.pkg) ? "Lepas dari beranda" : "Pin ke beranda",
                 dock.contains(e.pkg) ? "Lepas dari dock" : "Pin ke dock",
-                "Sembunyikan aplikasi",
+                csvSet("hidden").contains(e.pkg)
+                        ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
                 "Info aplikasi",
                 "Copot pemasangan"
         };
@@ -2091,8 +2389,14 @@ public class MainActivity extends Activity {
                             putCsv("dock", dock); refreshHome(); break;
                         case 3: {
                             Set<String> hidden = csvSet("hidden");
-                            hidden.add(e.pkg); putCsv("hidden", hidden);
-                            filterDirty = true; applyFilter(); refreshHome(); break;
+                            if (hidden.contains(e.pkg)) hidden.remove(e.pkg);
+                            else hidden.add(e.pkg);
+                            putCsv("hidden", hidden);
+                            filterDirty = true; applyFilter(); refreshHome();
+                            toast(hidden.contains(e.pkg)
+                                    ? e.label + " disembunyikan"
+                                    : e.label + " ditampilkan lagi");
+                            break;
                         }
                         case 4:
                             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -2280,22 +2584,50 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Kelola aplikasi tersembunyi: centang = sembunyi dari drawer,
+     *  beranda, dock, saran, dan pencarian. */
     private void showHidden() {
-        Set<String> hidden = csvSet("hidden");
-        if (hidden.isEmpty()) {
-            Toast.makeText(this, "Tidak ada aplikasi tersembunyi", Toast.LENGTH_SHORT).show();
+        if (allApps.isEmpty()) {
+            toast("Daftar aplikasi belum termuat");
             return;
         }
-        List<AppEntry> entries = entriesFor(hidden);
+        List<AppEntry> entries = new ArrayList<>(allApps);
+        Collections.sort(entries,
+                (a, b) -> a.label.compareToIgnoreCase(b.label));
+        Set<String> hidden = csvSet("hidden");
         String[] labels = new String[entries.size()];
-        for (int i = 0; i < entries.size(); i++) labels[i] = entries.get(i).label;
+        boolean[] checked = new boolean[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            labels[i] = entries.get(i).label;
+            checked[i] = hidden.contains(entries.get(i).pkg);
+        }
         new AlertDialog.Builder(this)
-                .setTitle("Ketuk untuk menampilkan lagi")
-                .setItems(labels, (d, which) -> {
-                    hidden.remove(entries.get(which).pkg);
-                    putCsv("hidden", hidden);
-                    filterDirty = true; applyFilter();
-                }).show();
+                .setTitle("Aplikasi tersembunyi (" + hidden.size() + ")")
+                .setMultiChoiceItems(labels, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    Set<String> next = new LinkedHashSet<>();
+                    for (int i = 0; i < entries.size(); i++) {
+                        if (checked[i]) next.add(entries.get(i).pkg);
+                    }
+                    putCsv("hidden", next);
+                    filterDirty = true;
+                    applyFilter();
+                    refreshHome();
+                    toast(next.size() + " aplikasi disembunyikan");
+                    if (settingsOpen && "drawer".equals(settingsCategory)) {
+                        showSettingsCategory("drawer");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .setNeutralButton("Tampilkan semua", (d, w) -> {
+                    putCsv("hidden", new LinkedHashSet<>());
+                    filterDirty = true;
+                    applyFilter();
+                    refreshHome();
+                    toast("Semua aplikasi ditampilkan");
+                })
+                .show();
     }
 
     // ---------- Settings ala Lawnchair ----------
@@ -2501,8 +2833,18 @@ public class MainActivity extends Activity {
                 toggleRow(card, "Tema ikon GrapheneOS",
                         "Nyala: mono hitam-putih. Mati: ikon asli",
                         "monoIcons", true, this::applyIconTheme);
+                toggleRow(card, "Posisi bebas (drag & drop)",
+                        "Tekan lama ikon beranda lalu geser ke mana pun",
+                        "freePos", true, this::rebuildHomeCanvas);
+                valueRow(card, "Atur ulang posisi ikon",
+                        "Kembali ke susunan grid", () -> {
+                            prefs.edit().remove("homePos").apply();
+                            rebuildHomeCanvas();
+                            toast("Posisi ikon diatur ulang");
+                        });
                 valueRow(card, "Reset beranda & dock", null, () -> {
-                    prefs.edit().remove("pinned").remove("dock").apply();
+                    prefs.edit().remove("pinned").remove("dock")
+                            .remove("homePos").apply();
                     ensureDefaults(); refreshHome(); toast("Beranda direset");
                 });
                 break;
@@ -2540,7 +2882,9 @@ public class MainActivity extends Activity {
                 settingsHeader("App drawer");
                 LinearLayout card = settingCard();
                 valueRow(card, "Aplikasi tersembunyi",
-                        csvSet("hidden").size() + " aplikasi", this::showHidden);
+                        csvSet("hidden").size()
+                                + " disembunyikan · ketuk untuk kelola",
+                        this::showHidden);
                 valueRow(card, "Kolom drawer", String.valueOf(drawerCols()),
                         () -> chooseInt("Kolom drawer", new int[]{4, 5}, drawerCols(), v -> {
                             prefs.edit().putInt("drawerCols", v).apply();
@@ -2563,6 +2907,11 @@ public class MainActivity extends Activity {
                 LinearLayout card = settingCard();
                 toggleRow(card, "Search bar Fennec", "Di bawah dock",
                         "dockSearch", true, this::applyDockSearchVisibility);
+                toggleRow(card, "Pencarian pintar",
+                        "Alias wa/ig/tt, inisial, fuzzy, aplikasi tersering naik",
+                        "smartSearch", true, () -> {
+                            filterDirty = true; applyFilter();
+                        });
                 toggleRow(card, "Web suggestions",
                         "Saran pencarian web di drawer (DuckDuckGo)",
                         "webSuggestions", true, null);
@@ -2585,8 +2934,25 @@ public class MainActivity extends Activity {
                         "gestureSwipeUp", true, null);
                 toggleRow(card, "Geser bawah", "Panel notifikasi dari area atas",
                         "gestureSwipeDown", true, null);
-                toggleRow(card, "Ketuk dua kali", "Tidur (bila ROM mengizinkan)",
+                toggleRow(card, "Ketuk dua kali", "Aksi di beranda",
                         "gestureDoubleTap", true, null);
+                valueRow(card, "Aksi ketuk dua kali",
+                        gestureActionLabel(prefs.getString(
+                                "gestureDoubleTapAction", "sleep")),
+                        () -> chooseGestureAction("Aksi ketuk dua kali",
+                                "gestureDoubleTapAction", "sleep"));
+                toggleRow(card, "Geser kanan", "Aksi dari beranda",
+                        "gestureSwipeRight", true, null);
+                valueRow(card, "Aksi geser kanan",
+                        gestureActionLabel(prefs.getString(
+                                "gestureSwipeRightAction", "search")),
+                        () -> chooseGestureAction("Aksi geser kanan",
+                                "gestureSwipeRightAction", "search"));
+                valueRow(card, "Aksi geser kiri",
+                        gestureActionLabel(prefs.getString(
+                                "gestureSwipeLeftAction", "stats")),
+                        () -> chooseGestureAction("Aksi geser kiri",
+                                "gestureSwipeLeftAction", "stats"));
                 toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
                         "gestureLongPress", true, null);
                 valueRow(card, "Durasi tekan lama",
@@ -2602,14 +2968,20 @@ public class MainActivity extends Activity {
             case "backup": {
                 settingsHeader("Backup and restore");
                 LinearLayout card = settingCard();
-                valueRow(card, "Backup pengaturan", "Simpan ke file", this::exportSettings);
-                valueRow(card, "Restore pengaturan", "Pilih file backup", this::importSettings);
+                valueRow(card, "Backup layout + pengaturan",
+                        csvSet("pinned").size() + " pin beranda · "
+                                + csvSet("dock").size() + " dock · "
+                                + csvSet("hidden").size() + " tersembunyi · "
+                                + "posisi ikon, tema, gestur ikut tersimpan",
+                        this::exportSettings);
+                valueRow(card, "Restore layout + pengaturan",
+                        "Pilih file backup Mora Launcher", this::importSettings);
                 break;
             }
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.13 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.16 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -2693,6 +3065,12 @@ public class MainActivity extends Activity {
                 .putBoolean("gestureSwipeDown", true)
                 .putBoolean("gestureDoubleTap", true)
                 .putBoolean("gestureLongPress", true)
+                .putBoolean("gestureSwipeRight", true)
+                .putString("gestureSwipeRightAction", "search")
+                .putString("gestureSwipeLeftAction", "stats")
+                .putString("gestureDoubleTapAction", "sleep")
+                .putBoolean("freePos", true)
+                .putBoolean("smartSearch", true)
                 .putInt("longPressMs", 650)
                 .apply();
         applyRefreshRate();
@@ -2707,7 +3085,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TITLE, "mora-launcher-backup.txt");
+        intent.putExtra(Intent.EXTRA_TITLE, "mora-launcher-layout-backup.txt");
         try { startActivityForResult(intent, 41); }
         catch (Exception e) { toast("Tidak bisa membuka penyimpanan"); }
     }
@@ -2726,6 +3104,9 @@ public class MainActivity extends Activity {
         try {
             if (requestCode == 41) {
                 StringBuilder sb = new StringBuilder();
+                sb.append("# Mora Launcher backup v2: layout + pengaturan\n");
+                sb.append("# Berisi pin beranda, posisi bebas ikon, dock, ")
+                        .append("aplikasi tersembunyi, tema, dan gestur.\n");
                 for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                     Object v = e.getValue();
                     String type = v instanceof Boolean ? "b"
@@ -2737,7 +3118,7 @@ public class MainActivity extends Activity {
                              getContentResolver().openOutputStream(data.getData())) {
                     out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
-                toast("Backup tersimpan");
+                toast("Backup layout + pengaturan tersimpan");
             } else if (requestCode == 42) {
                 SharedPreferences.Editor editor = prefs.edit();
                 try (java.io.BufferedReader reader = new java.io.BufferedReader(
@@ -2746,6 +3127,7 @@ public class MainActivity extends Activity {
                                 java.nio.charset.StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
+                        if (line.startsWith("#") || line.trim().isEmpty()) continue;
                         int eq = line.indexOf('=');
                         if (eq < 2 || line.length() < eq + 3) continue;
                         String key = line.substring(0, eq);
@@ -2757,11 +3139,14 @@ public class MainActivity extends Activity {
                     }
                 }
                 editor.apply();
+                frequentCache = null;
+                filterDirty = true;
                 applyRefreshRate();
                 applyGlanceVisibility();
                 applyDockSearchVisibility();
+                applyIconTheme();
                 refreshAdapters();
-                toast("Pengaturan dipulihkan");
+                toast("Layout + pengaturan dipulihkan");
                 showSettingsList();
             }
         } catch (Exception e) {
@@ -2872,7 +3257,7 @@ public class MainActivity extends Activity {
                 home.setAlpha(1f);
             }
             if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
-            if (favAdapter != null) favAdapter.notifyDataSetChanged();
+            rebuildHomeCanvas();
             rebindDockInPlace();
         }
     }
@@ -2947,7 +3332,7 @@ public class MainActivity extends Activity {
             if (x >= loc[0] && x < loc[0] + webSearchBar.getWidth()
                     && y >= loc[1] && y < loc[1] + webSearchBar.getHeight()) return true;
         }
-        ViewGroup[] groups = {favGrid, dockRow, suggestionsRow};
+        ViewGroup[] groups = {homeCanvas, dockRow, suggestionsRow};
         for (ViewGroup g : groups) {
             if (g == null || g.getVisibility() != View.VISIBLE) continue;
             for (int i = 0; i < g.getChildCount(); i++) {
@@ -2962,7 +3347,9 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (settingsOpen || homeMenuOpen) return super.dispatchTouchEvent(ev);
+        if (settingsOpen || homeMenuOpen || draggingIcon) {
+            return super.dispatchTouchEvent(ev);
+        }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 // Pemulihan: drag lama yang UP-nya hilang (gesture sistem)
@@ -3020,8 +3407,30 @@ public class MainActivity extends Activity {
                 // Geser kiri dari beranda = halaman statistik,
                 // geser kanan di statistik = kembali, mengikuti jari.
                 boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
+                // Geser kanan dari beranda: aksi pilihan user
+                // (default pencarian aplikasi).
+                if (horizontal && !drawerOpen && !statsOpen && dx > dp(56)
+                        && pref("gestureSwipeRight", true)) {
+                    performGestureAction(prefs.getString(
+                            "gestureSwipeRightAction", "search"));
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
+                // Geser kiri selain Statistik: tunggu ambang, lalu aksi.
+                if (horizontal && !drawerOpen && !statsOpen && dx < -dp(56)
+                        && !"stats".equals(prefs.getString(
+                                "gestureSwipeLeftAction", "stats"))) {
+                    performGestureAction(prefs.getString(
+                            "gestureSwipeLeftAction", "stats"));
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
                 if (horizontal && !drawerOpen && pref("drawerAnim", true)) {
-                    if (!statsOpen && dx < -dp(10)) {
+                    if (!statsOpen && dx < -dp(10)
+                            && "stats".equals(prefs.getString(
+                                    "gestureSwipeLeftAction", "stats"))) {
                         beginStatsDrag(dx);
                         dragStatsTo(dx);
                         swipeHandled = true;

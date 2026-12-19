@@ -91,3 +91,19 @@ hasil load ikon tema lama tidak mengotori cache. Animasi tekan lama
 dipoles 120fps: hardware layer selama animasi, durasi lebih pendek,
 stagger baris 14ms, animator lama dibatalkan sebelum mulai; sel
 drawer tidak lagi membaca pref di onDraw.
+
+v1.16: semua update yang dipilih user. Posisi bebas beranda
+(drag & drop: tekan lama ikon lalu geser ke mana pun, posisi
+tersimpan per aplikasi, lepas tanpa geser membuka menu aplikasi,
+bisa dimatikan/diatur ulang di Settings > Home screen).
+Aplikasi tersembunyi dikelola rapi lewat checklist semua aplikasi
+(centang = sembunyi dari drawer, beranda, dock, saran, pencarian;
+tombol tampilkan semua). Gestur khusus yang bisa dipilih aksinya:
+ketuk dua kali, geser kanan (default pencarian), geser kiri
+(default Statistik); pilihan tidur/drawer/pencarian/notifikasi/
+pengaturan/statistik/tersembunyi/tidak ada. Backup/restore layout
++ pengaturan (pin, posisi bebas, dock, tersembunyi, tema, gestur)
+ke file teks v2, restore langsung menerapkan. Pencarian pintar:
+alias wa/ig/tt/yt/tele, inisial, fuzzy subsequence, tanpa aksen,
+aplikasi tersering/pin/dock naik; bisa dimatikan di
+Settings > Search bar.
