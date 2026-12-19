@@ -175,3 +175,11 @@ padding bawah drawer/konten dinaikkan secukupnya. Menu tekan lama
 antar baris tidak tembus ikon. Smooth: bitmap ikon di-cache di sel
 drawer (onDraw tanpa lookup LruCache), listener drag dipasang sekali
 per sel recycle, feedback tekan ikon mengecil halus.
+
+v1.25: perbaikan audit v1.24. Listener drag sel drawer yang
+dipasang sekali per recycle masih menangkap aplikasi pertama
+sel itu pada ketuk/tekan lama, jadi setelah scroll drawer bisa
+membuka aplikasi/menu yang salah; kini entry dibaca dari sel
+saat jari lepas (seperti jalur drag). Skala feedback tekan
+direset saat sel di-bind ulang, dan menu aplikasi ikut tertutup
+saat tombol Home ditekan (tidak nyangkut di atas beranda).

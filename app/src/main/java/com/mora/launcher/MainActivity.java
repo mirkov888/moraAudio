@@ -2580,6 +2580,12 @@ public class MainActivity extends Activity {
             badgeColor = accentColor();
             cachedIcon = null;
             cachedGen = -1;
+            // Sel recycle bisa masih berskala feedback tekan/tekan lama
+            // (animasi batal saat detach/launch): reset supaya ikon
+            // aplikasi berikutnya tidak tampil mengecil/membesar.
+            animate().cancel();
+            setScaleX(1f);
+            setScaleY(1f);
             sizePx = dp(sizeDp);
             topPx = dp(6);
             setContentDescription(e.label);
@@ -3290,8 +3296,15 @@ public class MainActivity extends Activity {
                         external[0] = false;
                     } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
                             && totalMoved < dp(12)) {
-                        if (longPressed[0]) showAppMenu(e, cell);
-                        else launch(e, cell);
+                        // Entry dibaca dari sel sekarang, bukan closure
+                        // e: sel recycle sudah bind aplikasi lain, e lama
+                        // membuat ketuk/tekan lama membuka aplikasi salah.
+                        AppEntry cur = cell instanceof IconCellView
+                                ? ((IconCellView) cell).entry : e;
+                        if (cur != null) {
+                            if (longPressed[0]) showAppMenu(cur, cell);
+                            else launch(cur, cell);
+                        }
                     }
                     return true;
                 default:
@@ -5246,6 +5259,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (appMenuOpen) closeAppMenu();
         if (homeMenuOpen) closeHomeMenu();
         closeStats();
         closeDrawer();
