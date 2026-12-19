@@ -56,6 +56,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Mora Launcher - lightweight Lawnchair-style launcher tuned for
@@ -83,6 +85,20 @@ public class MainActivity extends Activity {
     private AppAdapter favAdapter, drawerAdapter;
     private boolean drawerOpen = false;
     private BroadcastReceiver pkgReceiver;
+    private boolean filterDirty = true;
+    private boolean refreshScheduled = false;
+    private boolean iconRefreshScheduled = false;
+    private float downX, downY;
+    private boolean swipeHandled = false;
+    private Drawable placeholderIcon;
+    private final Set<String> pendingIcons =
+            Collections.synchronizedSet(new HashSet<>());
+    private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "mora-icons");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Runnable tickRunnable = this::tickClock;
 
     private int cols() { return prefs.getInt("cols", 5); }
     private int iconDp() { return prefs.getInt("iconDp", 56); }
@@ -107,7 +123,14 @@ public class MainActivity extends Activity {
         buildUi();
         loadAppsAsync();
         registerPkgReceiver();
-        DotService.listener = () -> handler.post(this::refreshAdapters);
+        DotService.listener = () -> {
+            if (refreshScheduled) return;
+            refreshScheduled = true;
+            handler.postDelayed(() -> {
+                refreshScheduled = false;
+                refreshAdapters();
+            }, 400);
+        };
         tickClock();
     }
 
@@ -224,7 +247,7 @@ public class MainActivity extends Activity {
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchBox.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { applyFilter(); }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilter(); }
             public void afterTextChanged(Editable s) { }
         });
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
@@ -250,18 +273,12 @@ public class MainActivity extends Activity {
         root.addView(drawer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Swipe drawer/notifikasi ditangani di dispatchTouchEvent supaya
+        // tetap jalan walau swipe mulai di atas grid/dock (sebelumnya
+        // listener hanya di latar beranda, jadi ketutup grid = tidak bisa).
         GestureDetector gestures = new GestureDetector(this,
                 new GestureDetector.SimpleOnGestureListener() {
-                    @Override public boolean onFling(MotionEvent e1, MotionEvent e2,
-                                                     float vx, float vy) {
-                        if (e1 == null || e2 == null) return false;
-                        float dy = e2.getY() - e1.getY();
-                        if (Math.abs(dy) < dp(70)) return false;
-                        if (dy < 0 && !drawerOpen) { openDrawer(false); return true; }
-                        if (dy > 0 && !drawerOpen) { expandNotifications(); return true; }
-                        if (dy > 0 && drawerOpen) { closeDrawer(); return true; }
-                        return false;
-                    }
+                    @Override public boolean onDown(MotionEvent e) { return true; }
                     @Override public boolean onDoubleTap(MotionEvent e) {
                         if (!drawerOpen) { doubleTapSleep(); return true; }
                         return false;
@@ -271,18 +288,18 @@ public class MainActivity extends Activity {
                     }
                 });
         home.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
-        drawer.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
 
         setContentView(root);
     }
 
     private void tickClock() {
+        handler.removeCallbacks(tickRunnable);
         SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.getDefault());
         SimpleDateFormat date = new SimpleDateFormat("EEEE, d MMMM", new Locale("id", "ID"));
         clockView.setText(time.format(new Date()));
         dateView.setText(date.format(new Date()));
         glanceView.setText(glanceText());
-        handler.postDelayed(this::tickClock, 20000);
+        handler.postDelayed(tickRunnable, 20000);
     }
 
     private String glanceText() {
@@ -305,10 +322,19 @@ public class MainActivity extends Activity {
     private void loadAppsAsync() {
         new Thread(() -> {
             List<AppEntry> loaded = queryApps();
+            Set<String> warm = csvSet("pinned");
+            warm.addAll(csvSet("dock"));
+            for (AppEntry e : loaded) {
+                if (warm.contains(e.pkg) && iconCache.get(e.pkg) == null) {
+                    Drawable d = loadIconSync(e.pkg);
+                    if (d != null) iconCache.put(e.pkg, d);
+                }
+            }
             handler.post(() -> {
                 allApps.clear();
                 allApps.addAll(loaded);
                 ensureDefaults();
+                filterDirty = true;
                 applyFilter();
                 refreshHome();
             });
@@ -384,12 +410,71 @@ public class MainActivity extends Activity {
     private void refreshHome() {
         favGrid.setNumColumns(cols());
         favAdapter.setItems(entriesFor(csvSet("pinned")));
+        refreshDock();
+    }
+
+    private void refreshDock() {
         dockRow.removeAllViews();
-        for (AppEntry e : entriesFor(csvSet("dock"))) {
-            View cell = makeCell(e, false);
-            dockRow.addView(cell, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        List<AppEntry> dock = entriesFor(csvSet("dock"));
+        int insertAt = Math.min(2, dock.size());
+        for (int i = 0; i <= dock.size(); i++) {
+            if (i == insertAt) {
+                dockRow.addView(makeDrawerButton(), new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            if (i < dock.size()) {
+                dockRow.addView(makeCell(dock.get(i), false),
+                        new LinearLayout.LayoutParams(0,
+                                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
         }
+    }
+
+    /** Tombol tengah dock: cara pasti buka drawer tanpa swipe. */
+    private View makeDrawerButton() {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+        cell.setContentDescription("Buka daftar aplikasi");
+
+        int size = dp(iconDp());
+        FrameLayout circle = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.argb(235, 255, 92, 138));
+        bg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
+        circle.setBackground(bg);
+
+        LinearLayout dots = new LinearLayout(this);
+        dots.setOrientation(LinearLayout.VERTICAL);
+        dots.setGravity(Gravity.CENTER);
+        for (int row = 0; row < 3; row++) {
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER);
+            for (int col = 0; col < 3; col++) {
+                View dot = new View(this);
+                GradientDrawable dg = new GradientDrawable();
+                dg.setShape(GradientDrawable.OVAL);
+                dg.setColor(Color.WHITE);
+                dot.setBackground(dg);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(5), dp(5));
+                dlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                r.addView(dot, dlp);
+            }
+            dots.addView(r);
+        }
+        FrameLayout.LayoutParams dotsLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dotsLp.gravity = Gravity.CENTER;
+        circle.addView(dots, dotsLp);
+        cell.addView(circle, new LinearLayout.LayoutParams(size, size));
+        cell.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            openDrawer(false);
+        });
+        return cell;
     }
 
     private void refreshAdapters() {
@@ -399,6 +484,8 @@ public class MainActivity extends Activity {
     }
 
     private void applyFilter() {
+        if (!filterDirty && drawerAdapter != null) return;
+        filterDirty = false;
         String q = searchBox == null ? "" : searchBox.getText().toString().trim().toLowerCase(Locale.ROOT);
         Set<String> hidden = csvSet("hidden");
         filtered.clear();
@@ -410,52 +497,114 @@ public class MainActivity extends Activity {
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
     }
 
-    private Drawable iconFor(AppEntry e) {
-        Drawable d = iconCache.get(e.pkg);
-        if (d == null) {
-            try { d = getPackageManager().getApplicationIcon(e.pkg); }
-            catch (Exception ex) { d = getDrawable(android.R.drawable.sym_def_app_icon); }
-            if (d != null) iconCache.put(e.pkg, d);
-        }
-        return d;
+    private Drawable loadIconSync(String pkg) {
+        try { return getPackageManager().getApplicationIcon(pkg); }
+        catch (Exception ex) { return null; }
     }
 
-    private View makeCell(AppEntry e, boolean withLabel) {
+    /** Ikon dimuat di background: bind sel tidak lagi blokir thread utama. */
+    private Drawable iconFor(AppEntry e) {
+        Drawable d = iconCache.get(e.pkg);
+        if (d != null) return d;
+        if (pendingIcons.add(e.pkg)) {
+            iconExecutor.execute(() -> {
+                Drawable loaded = loadIconSync(e.pkg);
+                handler.post(() -> {
+                    pendingIcons.remove(e.pkg);
+                    if (loaded != null) iconCache.put(e.pkg, loaded);
+                    scheduleIconRefresh();
+                });
+            });
+        }
+        if (placeholderIcon == null) {
+            placeholderIcon = getDrawable(android.R.drawable.sym_def_app_icon);
+        }
+        return placeholderIcon;
+    }
+
+    private void scheduleIconRefresh() {
+        if (iconRefreshScheduled) return;
+        iconRefreshScheduled = true;
+        handler.postDelayed(() -> {
+            iconRefreshScheduled = false;
+            if (favAdapter != null) favAdapter.notifyDataSetChanged();
+            if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+            if (!drawerOpen) refreshDock();
+        }, 120);
+    }
+
+    private static class Holder {
+        AppEntry entry;
+        ImageView icon;
+        TextView label;
+        View dot;
+    }
+
+    private View createCell() {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
         cell.setPadding(dp(2), dp(6), dp(2), dp(6));
 
+        Holder h = new Holder();
         FrameLayout iconWrap = new FrameLayout(this);
-        ImageView icon = new ImageView(this);
-        icon.setImageDrawable(iconFor(e));
+        h.icon = new ImageView(this);
         int size = dp(iconDp());
-        iconWrap.addView(icon, new FrameLayout.LayoutParams(size, size));
-        if (DotService.hasDot(e.pkg)) {
-            View dot = new View(this);
-            GradientDrawable dg = new GradientDrawable();
-            dg.setShape(GradientDrawable.OVAL);
-            dg.setColor(Color.rgb(255, 92, 138));
-            dot.setBackground(dg);
-            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(12), dp(12));
-            dlp.gravity = Gravity.TOP | Gravity.END;
-            iconWrap.addView(dot, dlp);
-        }
+        iconWrap.addView(h.icon, new FrameLayout.LayoutParams(size, size));
+        h.dot = new View(this);
+        GradientDrawable dg = new GradientDrawable();
+        dg.setShape(GradientDrawable.OVAL);
+        dg.setColor(Color.rgb(255, 92, 138));
+        h.dot.setBackground(dg);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(12), dp(12));
+        dlp.gravity = Gravity.TOP | Gravity.END;
+        iconWrap.addView(h.dot, dlp);
         cell.addView(iconWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        if (withLabel && showLabels()) {
-            TextView label = text(e.label, 11, Color.WHITE, false);
-            label.setGravity(Gravity.CENTER);
-            label.setMaxLines(1);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            llp.topMargin = dp(3);
-            cell.addView(label, llp);
+        h.label = text("", 11, Color.WHITE, false);
+        h.label.setShadowLayer(0, 0, 0, 0); // shadow per label = lag di grid
+        h.label.setGravity(Gravity.CENTER);
+        h.label.setMaxLines(1);
+        h.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(3);
+        cell.addView(h.label, llp);
+
+        cell.setTag(h);
+        cell.setOnClickListener(v -> { if (h.entry != null) launch(h.entry, v); });
+        cell.setOnLongClickListener(v -> {
+            if (h.entry == null) return false;
+            showAppMenu(h.entry);
+            return true;
+        });
+        return cell;
+    }
+
+    private void bindCell(View cell, AppEntry e, boolean withLabel) {
+        Holder h = (Holder) cell.getTag();
+        h.entry = e;
+        int size = dp(iconDp());
+        ViewGroup.LayoutParams lp = h.icon.getLayoutParams();
+        if (lp.width != size || lp.height != size) {
+            lp.width = size;
+            lp.height = size;
+            h.icon.setLayoutParams(lp);
         }
-        cell.setOnClickListener(v -> launch(e, v));
-        cell.setOnLongClickListener(v -> { showAppMenu(e); return true; });
+        h.icon.setImageDrawable(iconFor(e));
+        h.dot.setVisibility(DotService.hasDot(e.pkg) ? View.VISIBLE : View.GONE);
+        if (withLabel && showLabels()) {
+            h.label.setText(e.label);
+            h.label.setVisibility(View.VISIBLE);
+        } else {
+            h.label.setVisibility(View.GONE);
+        }
+    }
+
+    private View makeCell(AppEntry e, boolean withLabel) {
+        View cell = createCell();
+        bindCell(cell, e, withLabel);
         return cell;
     }
 
@@ -467,7 +616,9 @@ public class MainActivity extends Activity {
         public Object getItem(int i) { return items.get(i); }
         public long getItemId(int i) { return i; }
         public View getView(int i, View convert, ViewGroup parent) {
-            return makeCell(items.get(i), true);
+            View cell = convert != null ? convert : createCell(); // recycle
+            bindCell(cell, items.get(i), true);
+            return cell;
         }
     }
 
@@ -511,12 +662,12 @@ public class MainActivity extends Activity {
                             putCsv("pinned", pinned); refreshHome(); break;
                         case 2:
                             if (dock.contains(e.pkg)) dock.remove(e.pkg);
-                            else { if (dock.size() >= 5) dock.remove(dock.iterator().next()); dock.add(e.pkg); }
+                            else { if (dock.size() >= 4) dock.remove(dock.iterator().next()); dock.add(e.pkg); }
                             putCsv("dock", dock); refreshHome(); break;
                         case 3: {
                             Set<String> hidden = csvSet("hidden");
                             hidden.add(e.pkg); putCsv("hidden", hidden);
-                            applyFilter(); refreshHome(); break;
+                            filterDirty = true; applyFilter(); refreshHome(); break;
                         }
                         case 4:
                             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -578,7 +729,7 @@ public class MainActivity extends Activity {
                 .setItems(labels, (d, which) -> {
                     hidden.remove(entries.get(which).pkg);
                     putCsv("hidden", hidden);
-                    applyFilter();
+                    filterDirty = true; applyFilter();
                 }).show();
     }
 
@@ -639,23 +790,83 @@ public class MainActivity extends Activity {
     }
 
     private void openDrawer(boolean focusSearch) {
+        if (drawerOpen) return;
         drawerOpen = true;
-        drawer.setVisibility(View.VISIBLE);
-        drawer.setAlpha(0f);
-        drawer.setTranslationY(dp(36));
-        drawer.animate().alpha(1f).translationY(0).setDuration(180).start();
         applyFilter();
+        drawer.animate().cancel();
+        drawer.setVisibility(View.VISIBLE);
+        drawer.setTranslationY(dp(24));
+        drawer.animate().translationY(0).setDuration(140).start();
         if (focusSearch) searchBox.requestFocus();
     }
 
     private void closeDrawer() {
         if (!drawerOpen) return;
         drawerOpen = false;
-        drawer.animate().alpha(0f).translationY(dp(36)).setDuration(150)
+        drawer.animate().cancel();
+        drawer.animate().translationY(dp(24)).setDuration(120)
                 .withEndAction(() -> {
                     drawer.setVisibility(View.GONE);
-                    searchBox.setText("");
+                    drawer.setTranslationY(0);
+                    if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
                 }).start();
+    }
+
+    private boolean drawerAtTop() {
+        if (drawerGrid.getFirstVisiblePosition() != 0) return false;
+        View first = drawerGrid.getChildAt(0);
+        return first == null || first.getTop() >= -dp(4);
+    }
+
+    /**
+     * Swipe vertikal dideteksi di level Activity, jadi jalan dari mana pun
+     * (grid beranda, dock, latar). Ambang 56dp + dominan vertikal supaya
+     * ketuk dan scroll drawer tidak ikut terpicu.
+     */
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = ev.getX();
+                downY = ev.getY();
+                swipeHandled = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!swipeHandled) {
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+                    if (Math.abs(dy) > dp(56) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                        boolean act = false;
+                        if (dy < 0 && !drawerOpen) {
+                            openDrawer(false);
+                            act = true;
+                        } else if (dy > 0 && !drawerOpen
+                                && downY < home.getHeight() * 0.4f) {
+                            expandNotifications();
+                            act = true;
+                        } else if (dy > 0 && drawerOpen && drawerAtTop()) {
+                            closeDrawer();
+                            act = true;
+                        }
+                        if (act) {
+                            swipeHandled = true;
+                            MotionEvent cancel = MotionEvent.obtain(ev);
+                            cancel.setAction(MotionEvent.ACTION_CANCEL);
+                            super.dispatchTouchEvent(cancel);
+                            cancel.recycle();
+                            return true;
+                        }
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (swipeHandled) {
+                    swipeHandled = false;
+                    return true;
+                }
+                break;
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     private void expandNotifications() {

@@ -12,14 +12,16 @@ GitHub di sini (fork ditolak 403, source melebihi batas snapshot push).
 Fitur:
 - Beranda: jam, tanggal, kartu baterai/storage, pencarian, pin aplikasi, dock
 - Drawer aplikasi dengan pencarian, grid/daftar, fast scroll
-- Gestur: geser atas drawer, geser bawah panel notifikasi, ketuk dua kali
-  tidur (bila ROM mengizinkan), tekan lama menu
+- Gestur: geser atas drawer (dari mana pun), geser bawah dari area atas
+  panel notifikasi, ketuk dua kali tidur (bila ROM mengizinkan),
+  tekan lama menu; tombol Apps di tengah dock juga membuka drawer
 - Pin/lepas beranda & dock, sembunyikan aplikasi, info/copot aplikasi
 - Dot notifikasi (aktifkan akses listener di pengaturan)
 - Pengaturan: kolom grid 4/5/6, ukuran ikon, label, drawer grid/daftar,
   refresh 120Hz, reset beranda
-- Optimasi sweet2: mode layar 120Hz, cache ikon, muat aplikasi async,
-  tanpa blur, animasi pendek, hardware acceleration
+- Optimasi sweet2: mode layar 120Hz, cache ikon + muat ikon background,
+  sel grid di-recycle, muat aplikasi async, tanpa blur, animasi pendek,
+  hardware acceleration
 
 Build: GitHub Actions (branch mora-launcher di repo moraAudio,
 workflow CI yang sudah ada), `./gradlew assembleDebug` setara lokal.
