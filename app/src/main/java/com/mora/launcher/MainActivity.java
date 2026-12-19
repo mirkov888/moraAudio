@@ -40,6 +40,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -103,6 +104,9 @@ public class MainActivity extends Activity {
     private EditText searchBox;
     private AppAdapter favAdapter, drawerAdapter;
     private boolean drawerOpen = false;
+    private int statusInset = 0;
+    private int navInset = 0;
+    private int imeInset = 0;
     private BroadcastReceiver pkgReceiver;
     private boolean filterDirty = true;
     private boolean refreshScheduled = false;
@@ -149,6 +153,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         prefs = getSharedPreferences("mora_launcher", MODE_PRIVATE);
+        applyEdgeToEdge();
         applyRefreshRate();
         buildUi();
         applyGlanceVisibility();
@@ -164,6 +169,53 @@ public class MainActivity extends Activity {
             }, 400);
         };
         tickClock();
+    }
+
+    /**
+     * Edge-to-edge seperti Lawnchair: background drawer (dark teal)
+     * memanjang sampai ke belakang gesture/navigation bar, tanpa strip
+     * hitam. Scrim kontras sistem dimatikan, warna bar transparan;
+     * isi tetap aman lewat padding inset di applyInsets().
+     */
+    private void applyEdgeToEdge() {
+        try {
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                    | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 29) {
+                w.setStatusBarContrastEnforced(false);
+                w.setNavigationBarContrastEnforced(false);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+            } else {
+                w.getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /** Padding dari inset sistem: isi tidak ketutup status/gesture bar/keyboard. */
+    private void applyInsets() {
+        int bottom = Math.max(navInset, imeInset);
+        if (home != null) {
+            home.setPadding(dp(18), statusInset + dp(44), dp(18),
+                    bottom + dp(14));
+        }
+        if (drawer != null) {
+            // Background teal tetap penuh sampai bawah (di belakang
+            // gesture bar), area scroll berhenti di atasnya.
+            drawer.setPadding(dp(14), statusInset + dp(10), dp(14), bottom);
+        }
+        if (settingsContent != null) {
+            settingsContent.setPadding(dp(18), statusInset + dp(48), dp(18),
+                    bottom + dp(28));
+        }
     }
 
     /** sweet2 panel is 120Hz: ask SurfaceFlinger for the 120Hz mode. */
@@ -211,6 +263,21 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars =
+                        insets.getInsets(WindowInsets.Type.systemBars());
+                statusInset = bars.top;
+                navInset = bars.bottom;
+                imeInset = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            } else {
+                statusInset = insets.getSystemWindowInsetTop();
+                navInset = insets.getSystemWindowInsetBottom();
+                imeInset = 0;
+            }
+            applyInsets();
+            return insets;
+        });
 
         home = new LinearLayout(this);
         home.setOrientation(LinearLayout.VERTICAL);
@@ -314,15 +381,17 @@ public class MainActivity extends Activity {
         FrameLayout searchWrap = new FrameLayout(this);
         searchBox = new EditText(this);
         searchBox.setHint("Search web and more");
-        searchBox.setTextSize(15);
-        searchBox.setMinHeight(0);
+        // Sebesar search bar Lawnchair: pill 64dp, teks 18sp.
+        searchBox.setTextSize(18);
+        searchBox.setMinHeight(dp(64));
+        searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
         GradientDrawable searchBg = new GradientDrawable();
         searchBg.setColor(Color.rgb(43, 47, 49));
         searchBg.setCornerRadius(dp(999));
         searchBox.setBackground(searchBg);
-        searchBox.setPadding(dp(46), dp(8), dp(16), dp(8));
+        searchBox.setPadding(dp(62), dp(14), dp(22), dp(14));
         searchBox.setSingleLine(true);
         searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -342,13 +411,13 @@ public class MainActivity extends Activity {
             return true;
         });
         searchWrap.addView(searchBox, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(Color.rgb(143, 216, 232));
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(22), dp(22));
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(28), dp(28));
         iconLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
-        iconLp.leftMargin = dp(15);
+        iconLp.leftMargin = dp(22);
         searchWrap.addView(searchIcon, iconLp);
         drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -832,7 +901,7 @@ public class MainActivity extends Activity {
                         (java.net.HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2500);
                 conn.setReadTimeout(2500);
-                conn.setRequestProperty("User-Agent", "MoraLauncher/1.5");
+                conn.setRequestProperty("User-Agent", "MoraLauncher/1.6");
                 StringBuilder sb = new StringBuilder();
                 try (java.io.BufferedReader reader = new java.io.BufferedReader(
                         new java.io.InputStreamReader(conn.getInputStream(),
@@ -1600,7 +1669,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.5 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.6 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }

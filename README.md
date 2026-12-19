@@ -12,7 +12,9 @@ GitHub di sini (fork ditolak 403, source melebihi batas snapshot push).
 Fitur:
 - Beranda: jam, tanggal, kartu baterai/storage, pencarian, pin aplikasi,
   dock, search bar Fennec (ikon Fennec asli) di bawah dock
-- Drawer dark-teal seperti screenshot: handle, search pill kecil, lalu satu
+- Drawer dark-teal seperti screenshot: handle, search pill besar 64dp
+  sebesar Lawnchair, background memanjang edge-to-edge ke belakang
+  gesture/navigation bar transparan (tanpa strip hitam), lalu satu
   area scroll (baris saran 4 ikon, "All apps", grid 4 kolom ikon 62dp spacing ala Lawnchair tanpa label)
   dengan cut tepat di bawah search bar seperti Lawnchair; tanpa scrollbar;
   semua ikon dinormalkan bulat konsisten
