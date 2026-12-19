@@ -145,3 +145,11 @@ selain toggle di Settings > Home screen. Saat mati, ikon snap ke
 grid simetris: kolom sama lebar, sel di tengah kolom, baris terakhir
 tidak penuh dipusatkan, margin kiri/kanan sama; transisi dianimasikan
 dari posisi lama. Saat nyala lagi, posisi bebas tersimpan kembali.
+
+v1.22: animasi drag ikon ala video Lawnchair/iPhone. Tekan lama
+ikon beranda (drag bebas nyala): ikon membesar spring, grid titik
+simetris muncul, ikon lain meredup, zona "Lepas dari beranda" dan
+"Copot pemasangan" meluncur masuk di atas. Seret ke zona: zona
+membesar + berubah warna + haptic, lepas untuk unpin/uninstall.
+Magnet grid ringan saat dekat titik grid. Transform GPU + hardware
+layer, target smooth 120fps.

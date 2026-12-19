@@ -117,6 +117,9 @@ public class MainActivity extends Activity {
     private AppEntry dragEntry;
     private boolean draggingIcon = false;
     private boolean snapAnimate = false;
+    private FrameLayout dragOverlay;
+    private TextView dragRemoveZone, dragUninstallZone;
+    private int dragHoverZone = 0; // 0 tidak ada, 1 lepas, 2 copot
     private float dragOffX, dragOffY;
     private TextView clockView, dateView, glanceView;
     private EditText searchBox;
@@ -1538,6 +1541,168 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Grid titik simetris yang muncul saat drag ikon (v1.22). */
+    private class DragGridView extends View {
+        private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        DragGridView(Context c) {
+            super(c);
+            dot.setColor(Color.argb(110, 255, 255, 255));
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            int cols = Math.max(1, cols());
+            int slotW = getWidth() / cols;
+            int cellH = dp(showLabels() ? 94 : 78);
+            int rowH = cellH + dp(12);
+            float r = dp(3);
+            for (int row = 0; row * rowH < getHeight(); row++) {
+                for (int col = 0; col < cols; col++) {
+                    float cx = col * slotW + slotW / 2f;
+                    float cy = row * rowH + dp(39);
+                    canvas.drawCircle(cx, cy, r, dot);
+                }
+            }
+        }
+    }
+
+    private TextView dragZone(String label) {
+        TextView t = text(label, 14, Color.WHITE, true);
+        t.setShadowLayer(0, 0, 0, 0);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(225, 43, 47, 49));
+        bg.setCornerRadius(dp(999));
+        bg.setStroke(dp(1), Color.argb(90, 255, 255, 255));
+        t.setBackground(bg);
+        t.setPadding(dp(14), dp(12), dp(14), dp(12));
+        return t;
+    }
+
+    private void styleDragZone(TextView zone, boolean hot, boolean danger) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(hot ? (danger ? Color.rgb(198, 40, 40)
+                : Color.rgb(0, 121, 107))
+                : Color.argb(225, 43, 47, 49));
+        bg.setCornerRadius(dp(999));
+        bg.setStroke(dp(1), Color.argb(hot ? 200 : 90, 255, 255, 255));
+        zone.setBackground(bg);
+        zone.animate().scaleX(hot ? 1.08f : 1f).scaleY(hot ? 1.08f : 1f)
+                .setDuration(130)
+                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                .start();
+    }
+
+    /** Overlay drag ala video: grid titik + zona Lepas/Copot di atas,
+     *  masuk fade + slide, transform GPU saja (120fps). */
+    private void showDragOverlay() {
+        if (rootView == null || dragOverlay != null) return;
+        dragHoverZone = 0;
+        dragOverlay = new FrameLayout(this);
+        dragOverlay.setAlpha(0f);
+        if (homeCanvas != null) {
+            int[] loc = new int[2];
+            homeCanvas.getLocationOnScreen(loc);
+            DragGridView grid = new DragGridView(this);
+            FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(
+                    homeCanvas.getWidth(), homeCanvas.getHeight());
+            glp.leftMargin = loc[0];
+            glp.topMargin = loc[1];
+            dragOverlay.addView(grid, glp);
+            for (int i = 0; i < homeCanvas.getChildCount(); i++) {
+                View child = homeCanvas.getChildAt(i);
+                if (child != dragView) child.animate().alpha(0.82f)
+                        .setDuration(150).start();
+            }
+        }
+        LinearLayout zones = new LinearLayout(this);
+        zones.setOrientation(LinearLayout.HORIZONTAL);
+        zones.setGravity(Gravity.CENTER);
+        dragRemoveZone = dragZone("✕  Lepas dari beranda");
+        dragUninstallZone = dragZone("🗑  Copot pemasangan");
+        LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        zlp.rightMargin = dp(10);
+        zones.addView(dragRemoveZone, zlp);
+        zones.addView(dragUninstallZone, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        FrameLayout.LayoutParams zonesLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        zonesLp.leftMargin = dp(18);
+        zonesLp.rightMargin = dp(18);
+        zonesLp.topMargin = statusInset + dp(14);
+        dragOverlay.addView(zones, zonesLp);
+        zones.setTranslationY(-dp(18));
+        zones.animate().translationY(0f).setDuration(220)
+                .setInterpolator(new android.view.animation
+                        .OvershootInterpolator(1.05f)).start();
+        rootView.addView(dragOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        dragOverlay.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        dragOverlay.animate().alpha(1f).setDuration(160).start();
+    }
+
+    private void hideDragOverlay() {
+        if (homeCanvas != null) {
+            for (int i = 0; i < homeCanvas.getChildCount(); i++) {
+                homeCanvas.getChildAt(i).animate().alpha(1f)
+                        .setDuration(150).start();
+            }
+        }
+        final FrameLayout overlay = dragOverlay;
+        dragOverlay = null;
+        dragRemoveZone = null;
+        dragUninstallZone = null;
+        dragHoverZone = 0;
+        if (overlay == null) return;
+        overlay.animate().cancel();
+        overlay.animate().alpha(0f).setDuration(140)
+                .withEndAction(() -> {
+                    if (rootView != null) rootView.removeView(overlay);
+                }).start();
+    }
+
+    private boolean zoneHit(TextView zone, float rawX, float rawY) {
+        if (zone == null) return false;
+        int[] loc = new int[2];
+        zone.getLocationOnScreen(loc);
+        int pad = dp(10);
+        return rawX >= loc[0] - pad && rawX <= loc[0] + zone.getWidth() + pad
+                && rawY >= loc[1] - pad
+                && rawY <= loc[1] + zone.getHeight() + pad;
+    }
+
+    private void updateDragHover(float rawX, float rawY, View cell) {
+        int zone = zoneHit(dragUninstallZone, rawX, rawY) ? 2
+                : zoneHit(dragRemoveZone, rawX, rawY) ? 1 : 0;
+        if (zone == dragHoverZone) return;
+        dragHoverZone = zone;
+        if (dragRemoveZone != null)
+            styleDragZone(dragRemoveZone, zone == 1, false);
+        if (dragUninstallZone != null)
+            styleDragZone(dragUninstallZone, zone == 2, true);
+        if (zone != 0) cell.performHapticFeedback(
+                android.view.HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    /** Magnet grid ringan: dekat titik grid simetris, ikon menempel. */
+    private int magnetSnap(int value, int canvasSize, int cellSize,
+                           boolean horizontal) {
+        int cols = Math.max(1, cols());
+        int slot = horizontal ? canvasSize / cols : dp(106);
+        if (slot <= 0) return value;
+        int best = value;
+        int bestDist = dp(18);
+        for (int i = 0; i < (horizontal ? cols : 12); i++) {
+            int target = horizontal
+                    ? i * slot + (slot - cellSize) / 2
+                    : i * slot;
+            int dist = Math.abs(target - value);
+            if (dist < bestDist) { bestDist = dist; best = target; }
+        }
+        return best;
+    }
+
     /** Tekan lama ikon beranda = drag bebas; lepas tanpa geser = menu.
      *  Posisi bebas mati: tekan lama tetap membuka menu aplikasi. */
     private void attachHomeDrag(View cell, AppEntry e) {
@@ -1557,7 +1722,11 @@ public class MainActivity extends Activity {
             dragEntry = e;
             cell.bringToFront();
             cell.setElevation(dp(12));
-            cell.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120).start();
+            cell.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            cell.animate().scaleX(1.15f).scaleY(1.15f).setDuration(170)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(1.6f)).start();
+            showDragOverlay();
             cell.performHapticFeedback(
                     android.view.HapticFeedbackConstants.LONG_PRESS);
             if (homeCanvas != null && homeCanvas.getParent() != null) {
@@ -1588,11 +1757,16 @@ public class MainActivity extends Activity {
                                 (FrameLayout.LayoutParams) cell.getLayoutParams();
                         int maxX = Math.max(0, homeCanvas.getWidth() - lp.width);
                         int maxY = Math.max(0, homeCanvas.getHeight() - lp.height);
-                        lp.leftMargin = Math.max(0, Math.min(maxX,
+                        int nx = Math.max(0, Math.min(maxX,
                                 Math.round(ev.getRawX() - dragOffX)));
-                        lp.topMargin = Math.max(0, Math.min(maxY,
+                        int ny = Math.max(0, Math.min(maxY,
                                 Math.round(ev.getRawY() - dragOffY)));
+                        lp.leftMargin = magnetSnap(nx,
+                                homeCanvas.getWidth(), lp.width, true);
+                        lp.topMargin = magnetSnap(ny,
+                                homeCanvas.getHeight(), lp.height, false);
                         cell.setLayoutParams(lp);
+                        updateDragHover(ev.getRawX(), ev.getRawY(), cell);
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -1602,27 +1776,57 @@ public class MainActivity extends Activity {
                             Math.abs(ev.getRawX() - downRaw[0]),
                             Math.abs(ev.getRawY() - downRaw[1]));
                     if (dragStarted[0]) {
+                        int dropZone = ev.getActionMasked()
+                                == MotionEvent.ACTION_UP ? dragHoverZone : 0;
                         draggingIcon = false;
                         dragView = null;
                         dragEntry = null;
+                        hideDragOverlay();
                         cell.setElevation(0f);
                         cell.animate().scaleX(1f).scaleY(1f)
-                                .setDuration(120).start();
-                        FrameLayout.LayoutParams lp =
-                                (FrameLayout.LayoutParams) cell.getLayoutParams();
-                        if (totalMoved >= dp(12)) {
-                            nudgeIfStacked(cell, lp);
-                            cell.setLayoutParams(lp);
-                        }
-                        if (homeCanvas != null && homeCanvas.getWidth() > 0
-                                && homeCanvas.getHeight() > 0) {
-                            saveHomePosition(e.pkg,
-                                    lp.leftMargin * 1000f / homeCanvas.getWidth(),
-                                    lp.topMargin * 1000f / homeCanvas.getHeight());
-                        }
-                        if (totalMoved < dp(12)
-                                && ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                            showAppMenu(e);
+                                .setDuration(170)
+                                .setInterpolator(new PathInterpolator(
+                                        0.05f, 0.7f, 0.1f, 1f))
+                                .withEndAction(() -> cell.setLayerType(
+                                        View.LAYER_TYPE_NONE, null))
+                                .start();
+                        if (dropZone == 1) {
+                            // Drop ke zona Lepas: unpin dari beranda.
+                            Set<String> pinned = csvSet("pinned");
+                            pinned.remove(e.pkg);
+                            putCsv("pinned", pinned);
+                            cell.animate().alpha(0f).scaleX(0.6f)
+                                    .scaleY(0.6f).setDuration(180)
+                                    .withEndAction(this::refreshHome)
+                                    .start();
+                            toast(e.label + " dilepas dari beranda");
+                        } else if (dropZone == 2) {
+                            // Drop ke zona Copot: uninstall sistem.
+                            startActivity(new Intent(Intent.ACTION_DELETE,
+                                    Uri.parse("package:" + e.pkg))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        } else {
+                            FrameLayout.LayoutParams lp =
+                                    (FrameLayout.LayoutParams)
+                                            cell.getLayoutParams();
+                            if (totalMoved >= dp(12)) {
+                                nudgeIfStacked(cell, lp);
+                                cell.setLayoutParams(lp);
+                            }
+                            if (homeCanvas != null
+                                    && homeCanvas.getWidth() > 0
+                                    && homeCanvas.getHeight() > 0) {
+                                saveHomePosition(e.pkg,
+                                        lp.leftMargin * 1000f
+                                                / homeCanvas.getWidth(),
+                                        lp.topMargin * 1000f
+                                                / homeCanvas.getHeight());
+                            }
+                            if (totalMoved < dp(12)
+                                    && ev.getActionMasked()
+                                            == MotionEvent.ACTION_UP) {
+                                showAppMenu(e);
+                            }
                         }
                     } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
                             && totalMoved < dp(12)) {
@@ -3231,7 +3435,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.21 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.22 · dibuat oleh Mora", null);
                 valueRow(card, "Native core", NativeCore.version()
                         + " · pencarian, ikon, statistik, backup", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);

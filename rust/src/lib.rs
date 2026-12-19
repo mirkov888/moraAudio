@@ -590,7 +590,7 @@ fn to_jstring(env: &mut JNIEnv, s: &str) -> jstring {
 #[no_mangle]
 pub extern "system" fn Java_com_mora_launcher_NativeCore_nativeVersion(
     mut env: JNIEnv, _class: JClass) -> jstring {
-    to_jstring(&mut env, "mora-native 1.21 (Rust)")
+    to_jstring(&mut env, "mora-native 1.22 (Rust)")
 }
 
 #[no_mangle]
