@@ -60,6 +60,7 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.InputStreamReader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -106,6 +107,9 @@ public class MainActivity extends Activity {
     private LinearLayout settingsPage, settingsContent;
     private boolean settingsOpen = false;
     private String settingsCategory = null;
+    private boolean rootGranted = false;
+    private String rootStatus = "Belum diminta · ketuk untuk minta akses root";
+    private final List<String[]> moraModules = new ArrayList<>();
     private ImageView webSearchIcon;
     private GridView drawerGrid;
     private FrameLayout homeCanvas;
@@ -2780,6 +2784,7 @@ public class MainActivity extends Activity {
         titleLp.bottomMargin = dp(18);
         settingsContent.addView(title, titleLp);
         categoryRow("✦", "Sweet2 Tweaks", "Preset optimal Redmi Note 12 Pro 4G", "sweet2");
+        categoryRow("⬢", "Ekosistem Mora", "Root KazeSU · modul Mora", "ecosystem");
         categoryRow("⚙", "General", "Colors, icon packs, notification dots", "general");
         categoryRow("⌂", "Home screen", "Feed, grid, icons", "home");
         categoryRow("◉", "At a Glance", "What to show", "glance");
@@ -2881,6 +2886,30 @@ public class MainActivity extends Activity {
                         () -> { loadAppsAsync(); toast("Memuat ulang aplikasi"); });
                 valueRow(card, "Perangkat", Build.MODEL + " · Android "
                         + Build.VERSION.RELEASE, null);
+                break;
+            }
+            case "ecosystem": {
+                settingsHeader("Ekosistem Mora");
+                LinearLayout card = settingCard();
+                valueRow(card, "Akses root (KazeSU)", rootStatus, this::requestRootEcosystem);
+                valueRow(card, rootGranted ? "Muat ulang modul Mora" : "Minta akses root",
+                        "Root hanya diminta saat kamu mengetuk ini",
+                        this::requestRootEcosystem);
+                valueRow(card, "Buka KazeSU Manager", "Kelola modul, WebUI, dan izin root",
+                        this::openKazeSu);
+                valueRow(card, "Reboot perangkat",
+                        "Perlu setelah mengaktifkan/menonaktifkan modul",
+                        this::confirmRebootRoot);
+                LinearLayout mods = settingCard();
+                if (!rootGranted) {
+                    valueRow(mods, "Modul Mora",
+                            "Minta akses root dulu untuk melihat modul terpasang", null);
+                } else if (moraModules.isEmpty()) {
+                    valueRow(mods, "Modul Mora",
+                            "Tidak ada modul Mora terdeteksi di /data/adb/modules", null);
+                } else {
+                    for (String[] m : moraModules) moduleRow(mods, m);
+                }
                 break;
             }
             case "general": {
@@ -3065,7 +3094,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.17 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.18 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -3074,6 +3103,134 @@ public class MainActivity extends Activity {
                 break;
             }
         }
+    }
+
+
+    // ---------- Ekosistem Mora: root KazeSU + modul ----------
+    private interface RootCallback { void done(boolean ok, String out); }
+
+    private void runRoot(String cmd, RootCallback cb) {
+        new Thread(() -> {
+            StringBuilder out = new StringBuilder();
+            boolean ok = false;
+            try {
+                Process proc = new ProcessBuilder("su", "-c", cmd)
+                        .redirectErrorStream(true).start();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) out.append(line).append('\n');
+                }
+                ok = proc.waitFor() == 0;
+            } catch (Exception e) {
+                out.append(String.valueOf(e.getMessage()));
+            }
+            boolean fOk = ok;
+            String fOut = out.toString();
+            handler.post(() -> cb.done(fOk, fOut));
+        }, "mora-root").start();
+    }
+
+    private void requestRootEcosystem() {
+        rootStatus = "Meminta akses root ke KazeSU…";
+        if ("ecosystem".equals(settingsCategory)) showSettingsCategory("ecosystem");
+        String script = "id; echo __MORA_MODULES__; "
+                + "for d in /data/adb/modules/*/; do "
+                + "[ -f \"$d/module.prop\" ] || continue; "
+                + "mid=$(basename \"$d\"); "
+                + "name=$(grep -m1 '^name=' \"$d/module.prop\" | cut -d= -f2-); "
+                + "ver=$(grep -m1 '^version=' \"$d/module.prop\" | cut -d= -f2-); "
+                + "author=$(grep -m1 '^author=' \"$d/module.prop\" | cut -d= -f2-); "
+                + "dis=0; [ -e \"$d/disable\" ] && dis=1; "
+                + "rem=0; [ -e \"$d/remove\" ] && rem=1; "
+                + "printf '%s\t%s\t%s\t%s\t%s\t%s\n' \"$mid\" \"$name\" \"$ver\" \"$author\" \"$dis\" \"$rem\"; "
+                + "done";
+        runRoot(script, (ok, out) -> {
+            rootGranted = ok && out.contains("uid=0");
+            moraModules.clear();
+            if (rootGranted) {
+                boolean inMods = false;
+                for (String line : out.split("\n")) {
+                    if (line.contains("__MORA_MODULES__")) { inMods = true; continue; }
+                    if (!inMods || line.trim().isEmpty()) continue;
+                    String[] f = line.split("\t", -1);
+                    if (f.length < 6) continue;
+                    String id = f[0].trim(), name = f[1].trim(), author = f[3].trim();
+                    boolean mora = "Mora".equalsIgnoreCase(author)
+                            || name.toLowerCase(Locale.ROOT).contains("mora")
+                            || id.startsWith("mora_") || id.equals("bindhosts")
+                            || id.equals("hybrid_mount") || id.equals("zygisksu")
+                            || id.equals("privacy_shield");
+                    if (mora) moraModules.add(f);
+                }
+                Collections.sort(moraModules,
+                        (a, b) -> a[1].compareToIgnoreCase(b[1]));
+                rootStatus = "Root aktif · " + moraModules.size() + " modul Mora terdeteksi";
+                toast("Root aktif, " + moraModules.size() + " modul Mora");
+            } else {
+                rootStatus = "Root ditolak/tidak tersedia · cek izin di KazeSU";
+                toast("Akses root ditolak");
+            }
+            if (settingsOpen && "ecosystem".equals(settingsCategory)) {
+                showSettingsCategory("ecosystem");
+            }
+        });
+    }
+
+    private void moduleRow(LinearLayout card, String[] m) {
+        String id = m[0].trim(), name = m[1].trim(), ver = m[2].trim();
+        boolean disabled = "1".equals(m[4].trim());
+        boolean remove = "1".equals(m[5].trim());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(name.isEmpty() ? id : name, 16, Color.WHITE, false));
+        texts.addView(sText(id + (ver.isEmpty() ? "" : " · " + ver)
+                        + (remove ? " · akan dihapus saat reboot"
+                        : disabled ? " · nonaktif" : " · aktif"),
+                13, Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(!disabled && !remove);
+        sw.setEnabled(!remove);
+        sw.setOnCheckedChangeListener((b, checked) -> toggleModule(id, checked));
+        row.addView(sw);
+        card.addView(row);
+    }
+
+    private void toggleModule(String id, boolean enable) {
+        if (!id.matches("[A-Za-z0-9_.-]+")) { toast("ID modul tidak valid"); return; }
+        String cmd = enable
+                ? "rm -f /data/adb/modules/" + id + "/disable"
+                : "touch /data/adb/modules/" + id + "/disable";
+        runRoot(cmd, (ok, out) -> {
+            toast(ok ? (enable ? "Modul diaktifkan, reboot untuk menerapkan"
+                    : "Modul dinonaktifkan, reboot untuk menerapkan")
+                    : "Gagal mengubah modul");
+            requestRootEcosystem();
+        });
+    }
+
+    private void openKazeSu() {
+        Intent i = getPackageManager().getLaunchIntentForPackage("com.kazesu.manager");
+        if (i != null) startActivity(i);
+        else toast("KazeSU Manager tidak ditemukan");
+    }
+
+    private void confirmRebootRoot() {
+        new AlertDialog.Builder(this)
+                .setTitle("Reboot perangkat?")
+                .setMessage("Perubahan modul Mora diterapkan setelah reboot.")
+                .setPositiveButton("Reboot", (d, w) ->
+                        runRoot("reboot", (ok, out) -> {
+                            if (!ok) toast("Reboot gagal, cek izin root");
+                        }))
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     private void toast(String s) {

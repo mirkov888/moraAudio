@@ -116,3 +116,10 @@ juga saat posisi bebas mati. Rotasi membangun ulang canvas beranda.
 Cache ikon tidak lagi tercampur saat tema diganti di tengah warm-up.
 Ikon bertumpuk digeser ke offset bebas terdekat. Checklist aplikasi
 tersembunyi satu baris per paket.
+
+v1.18: integrasi ekosistem Mora. Settings > Ekosistem Mora:
+akses root KazeSU hanya diminta saat diketuk, daftar modul Mora
+dari /data/adb/modules (nama, versi, status aktif/nonaktif),
+toggle aktif/nonaktif modul (file disable, reboot untuk menerapkan),
+tombol buka KazeSU Manager dan reboot. ID modul divalidasi sebelum
+masuk perintah shell.
