@@ -81,6 +81,9 @@ public class MainActivity extends Activity {
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private TextView allAppsLabel;
     private LinearLayout webSearchBar;
+    private LinearLayout settingsPage, settingsContent;
+    private boolean settingsOpen = false;
+    private String settingsCategory = null;
     private ImageView webSearchIcon;
     private GridView favGrid, drawerGrid;
     private TextView clockView, dateView, glanceView;
@@ -114,6 +117,10 @@ public class MainActivity extends Activity {
     private int iconDp() { return prefs.getInt("iconDp", 56); }
     private boolean showLabels() { return prefs.getBoolean("labels", true); }
     private boolean drawerAsGrid() { return prefs.getBoolean("drawerGrid", true); }
+    private int drawerCols() { return prefs.getInt("drawerCols", 4); }
+    private int drawerIconDp() { return prefs.getInt("drawerIconDp", 64); }
+    private int accentColor() { return prefs.getInt("accent", Color.rgb(255, 92, 138)); }
+    private boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private Set<String> csvSet(String key) {
@@ -131,6 +138,8 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("mora_launcher", MODE_PRIVATE);
         applyRefreshRate();
         buildUi();
+        applyGlanceVisibility();
+        applyDockSearchVisibility();
         loadAppsAsync();
         registerPkgReceiver();
         DotService.listener = () -> {
@@ -360,11 +369,25 @@ public class MainActivity extends Activity {
                 new GestureDetector.SimpleOnGestureListener() {
                     @Override public boolean onDown(MotionEvent e) { return true; }
                     @Override public boolean onDoubleTap(MotionEvent e) {
-                        if (!drawerOpen) { doubleTapSleep(); return true; }
+                        if (!drawerOpen && pref("gestureDoubleTap", true)) { doubleTapSleep(); return true; }
                         return false;
                     }
                 });
         home.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
+
+        settingsPage = new LinearLayout(this);
+        settingsPage.setOrientation(LinearLayout.VERTICAL);
+        settingsPage.setBackgroundColor(Color.rgb(13, 21, 18));
+        settingsPage.setVisibility(View.GONE);
+        ScrollView settingsScroll = new ScrollView(this);
+        settingsContent = new LinearLayout(this);
+        settingsContent.setOrientation(LinearLayout.VERTICAL);
+        settingsContent.setPadding(dp(18), dp(48), dp(18), dp(28));
+        settingsScroll.addView(settingsContent);
+        settingsPage.addView(settingsScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(settingsPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
     }
@@ -383,14 +406,16 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder("Mora Launcher  ·  sweet2 120Hz");
         try {
             Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (bat != null) {
+            if (bat != null && pref("glanceBattery", true)) {
                 int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
                 int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
                 if (level >= 0) sb.append("  ·  Baterai ").append(level * 100 / scale).append("%");
             }
-            StatFs fs = new StatFs(new File("/data").getPath());
-            long freeGb = fs.getAvailableBytes() / (1024L * 1024L * 1024L);
-            sb.append("  ·  Sisa ").append(freeGb).append(" GB");
+            if (pref("glanceStorage", true)) {
+                StatFs fs = new StatFs(new File("/data").getPath());
+                long freeGb = fs.getAvailableBytes() / (1024L * 1024L * 1024L);
+                sb.append("  ·  Sisa ").append(freeGb).append(" GB");
+            }
         } catch (Exception ignored) { }
         sb.append("\nKetuk untuk pengaturan launcher");
         return sb.toString();
@@ -523,7 +548,9 @@ public class MainActivity extends Activity {
     private void refreshDock() {
         dockRow.removeAllViews();
         List<AppEntry> dock = entriesFor(csvSet("dock"));
-        int insertAt = Math.min(2, dock.size());
+        int dockMax = prefs.getInt("dockMax", 4);
+        if (dock.size() > dockMax) dock = dock.subList(0, dockMax);
+        int insertAt = pref("dockButton", true) ? Math.min(2, dock.size()) : -1;
         for (int i = 0; i <= dock.size(); i++) {
             if (i == insertAt) {
                 dockRow.addView(makeDrawerButton(), new LinearLayout.LayoutParams(0,
@@ -549,7 +576,8 @@ public class MainActivity extends Activity {
         FrameLayout circle = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.argb(235, 255, 92, 138));
+        int ac = accentColor();
+        bg.setColor(Color.argb(235, Color.red(ac), Color.green(ac), Color.blue(ac)));
         bg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
         circle.setBackground(bg);
 
@@ -604,7 +632,8 @@ public class MainActivity extends Activity {
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
-            suggestionsRow.setVisibility(searching ? View.GONE : View.VISIBLE);
+            suggestionsRow.setVisibility(!searching && pref("suggestions", true)
+                    ? View.VISIBLE : View.GONE);
             allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
         }
     }
@@ -666,7 +695,7 @@ public class MainActivity extends Activity {
         h.dot = new View(this);
         GradientDrawable dg = new GradientDrawable();
         dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(Color.rgb(255, 92, 138));
+        dg.setColor(accentColor());
         h.dot.setBackground(dg);
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(12), dp(12));
         dlp.gravity = Gravity.TOP | Gravity.END;
@@ -727,7 +756,7 @@ public class MainActivity extends Activity {
     private class AppAdapter extends BaseAdapter {
         private List<AppEntry> items;
         private final boolean withLabel;
-        private final int iconSizeDp;
+        private int iconSizeDp;
         AppAdapter(List<AppEntry> items, boolean withLabel, int iconSizeDp) {
             this.items = items;
             this.withLabel = withLabel;
@@ -867,7 +896,7 @@ public class MainActivity extends Activity {
                             putCsv("pinned", pinned); refreshHome(); break;
                         case 2:
                             if (dock.contains(e.pkg)) dock.remove(e.pkg);
-                            else { if (dock.size() >= 4) dock.remove(dock.iterator().next()); dock.add(e.pkg); }
+                            else { int max = prefs.getInt("dockMax", 4); while (dock.size() >= max) dock.remove(dock.iterator().next()); dock.add(e.pkg); }
                             putCsv("dock", dock); refreshHome(); break;
                         case 3: {
                             Set<String> hidden = csvSet("hidden");
@@ -937,45 +966,459 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
+    // ---------- Settings ala Lawnchair ----------
     private void openSettings() {
-        String[] items = {
-                "Kolom grid: " + cols(),
-                "Ukuran ikon: " + iconDp() + "dp",
-                "Label ikon: " + (showLabels() ? "nyala" : "mati"),
-                "Refresh 120Hz: " + (prefs.getBoolean("hz120", true) ? "nyala" : "mati"),
-                "Dot notifikasi",
-                "Reset beranda & dock"
-        };
-        prettyMenu("Pengaturan Mora Launcher", null, items,
-                new String[]{"▦", "◎", "Aa", "☀", "●", "↺"}, which -> {
-                    switch (which) {
-                        case 0: chooseInt("Kolom grid", new int[]{4, 5, 6}, cols(), v -> {
-                            prefs.edit().putInt("cols", v).apply();
-                            drawerGrid.setNumColumns(drawerAsGrid() ? v : 1);
-                            refreshHome(); openSettings();
-                        }); break;
-                        case 1: chooseInt("Ukuran ikon (dp)", new int[]{48, 56, 64}, iconDp(), v -> {
-                            prefs.edit().putInt("iconDp", v).apply();
-                            refreshAdapters(); openSettings();
-                        }); break;
-                        case 2:
-                            prefs.edit().putBoolean("labels", !showLabels()).apply();
-                            refreshAdapters(); openSettings(); break;
-                        case 3:
-                            prefs.edit().putBoolean("hz120",
-                                    !prefs.getBoolean("hz120", true)).apply();
-                            applyRefreshRate(); openSettings(); break;
-                        case 4:
-                            startActivity(new Intent(
-                                    "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                            break;
-                        case 5:
-                            prefs.edit().remove("pinned").remove("dock").apply();
-                            ensureDefaults(); refreshHome();
-                            Toast.makeText(this, "Beranda direset", Toast.LENGTH_SHORT).show();
-                            break;
-                    }
+        settingsOpen = true;
+        settingsPage.setVisibility(View.VISIBLE);
+        showSettingsList();
+    }
+
+    private void closeSettings() {
+        settingsOpen = false;
+        settingsCategory = null;
+        settingsPage.setVisibility(View.GONE);
+        refreshHome();
+        tickClock();
+    }
+
+    private TextView sText(String s, float sp, int color, boolean bold) {
+        TextView t = text(s, sp, color, bold);
+        t.setShadowLayer(0, 0, 0, 0);
+        return t;
+    }
+
+    private LinearLayout settingCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(28, 33, 32));
+        bg.setCornerRadius(dp(18));
+        card.setBackground(bg);
+        card.setPadding(dp(18), dp(6), dp(18), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(4);
+        settingsContent.addView(card, lp);
+        return card;
+    }
+
+    private void categoryRow(String icon, String title, String subtitle, String category) {
+        LinearLayout card = settingCard();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+        TextView ic = sText(icon, 20, Color.argb(220, 255, 255, 255), false);
+        ic.setGravity(Gravity.CENTER);
+        row.addView(ic, new LinearLayout.LayoutParams(dp(44),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(title, 18, Color.WHITE, false));
+        texts.addView(sText(subtitle, 14, Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.setOnClickListener(v -> showSettingsCategory(category));
+        card.addView(row);
+    }
+
+    private void showSettingsList() {
+        settingsCategory = null;
+        settingsContent.removeAllViews();
+        TextView title = sText("Settings", 34, Color.WHITE, false);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(18);
+        settingsContent.addView(title, titleLp);
+        categoryRow("✦", "Sweet2 Tweaks", "Preset optimal Redmi Note 12 Pro 4G", "sweet2");
+        categoryRow("⚙", "General", "Colors, icon packs, notification dots", "general");
+        categoryRow("⌂", "Home screen", "Feed, grid, icons", "home");
+        categoryRow("◉", "At a Glance", "What to show", "glance");
+        categoryRow("☆", "Dock", "Search bar, icon count", "dock");
+        categoryRow("▦", "App drawer", "Hidden apps, column count, icons", "drawer");
+        categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
+        categoryRow("▭", "Folders", "Row and column count", "folders");
+        categoryRow("∿", "Gestures", "Taps and swipes", "gestures");
+        categoryRow("↺", "Backup and restore", "Save current setup, restore backups", "backup");
+        categoryRow("ⓘ", "About", "Mora Launcher", "about");
+    }
+
+    private void settingsHeader(String title) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = sText("‹", 34, Color.WHITE, false);
+        back.setPadding(0, 0, dp(14), 0);
+        back.setOnClickListener(v -> showSettingsList());
+        header.addView(back);
+        header.addView(sText(title, 26, Color.WHITE, false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(14);
+        settingsContent.addView(header, lp);
+    }
+
+    private interface RowAction { void run(); }
+
+    private void valueRow(LinearLayout card, String title, String value, RowAction action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(title, 16, Color.WHITE, false));
+        if (value != null) texts.addView(sText(value, 13,
+                Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(sText("›", 20, Color.argb(150, 255, 255, 255), false));
+        if (action != null) row.setOnClickListener(v -> action.run());
+        card.addView(row);
+    }
+
+    private void toggleRow(LinearLayout card, String title, String subtitle,
+                           String key, boolean def, RowAction after) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(title, 16, Color.WHITE, false));
+        if (subtitle != null) texts.addView(sText(subtitle, 13,
+                Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(pref(key, def));
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            prefs.edit().putBoolean(key, checked).apply();
+            if (after != null) after.run();
         });
+        row.addView(sw);
+        card.addView(row);
+    }
+
+    private void showSettingsCategory(String category) {
+        settingsCategory = category;
+        settingsContent.removeAllViews();
+        switch (category) {
+            case "sweet2": {
+                settingsHeader("Sweet2 Tweaks");
+                LinearLayout card = settingCard();
+                valueRow(card, "Terapkan preset optimal sweet2",
+                        "120Hz, grid 5, ikon 56dp, drawer 4 kolom 64dp, gestur nyala",
+                        this::applySweet2Preset);
+                toggleRow(card, "Refresh 120Hz", "Panel AMOLED sweet2",
+                        "hz120", true, this::applyRefreshRate);
+                toggleRow(card, "Animasi drawer", "Matikan untuk rasa paling ringan",
+                        "drawerAnim", true, null);
+                toggleRow(card, "Mode hemat", "60Hz + animasi drawer mati",
+                        "batterySaver", false, () -> {
+                            boolean saver = pref("batterySaver", false);
+                            prefs.edit().putBoolean("hz120", !saver)
+                                    .putBoolean("drawerAnim", !saver).apply();
+                            applyRefreshRate();
+                            showSettingsCategory("sweet2");
+                        });
+                valueRow(card, "Bersihkan cache ikon", iconCache.size() + " ikon tersimpan",
+                        () -> {
+                            iconCache.evictAll();
+                            refreshAdapters();
+                            showSettingsCategory("sweet2");
+                        });
+                valueRow(card, "Muat ulang daftar aplikasi", allApps.size() + " aplikasi",
+                        () -> { loadAppsAsync(); toast("Memuat ulang aplikasi"); });
+                valueRow(card, "Perangkat", Build.MODEL + " · Android "
+                        + Build.VERSION.RELEASE, null);
+                break;
+            }
+            case "general": {
+                settingsHeader("General");
+                LinearLayout card = settingCard();
+                valueRow(card, "Warna aksen", accentName(), () -> chooseAccent());
+                toggleRow(card, "Label ikon", "Nama aplikasi di beranda",
+                        "labels", true, this::refreshAdapters);
+                valueRow(card, "Notification dots", "Aktifkan akses listener",
+                        () -> startActivity(new Intent(
+                                "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
+                valueRow(card, "Icon packs", "Belum didukung di Mora Launcher",
+                        () -> toast("Icon pack belum didukung"));
+                break;
+            }
+            case "home": {
+                settingsHeader("Home screen");
+                LinearLayout card = settingCard();
+                valueRow(card, "Kolom grid", String.valueOf(cols()),
+                        () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, cols(), v -> {
+                            prefs.edit().putInt("cols", v).apply();
+                            refreshHome(); showSettingsCategory("home");
+                        }));
+                valueRow(card, "Ukuran ikon", iconDp() + "dp",
+                        () -> chooseInt("Ukuran ikon (dp)", new int[]{48, 56, 64}, iconDp(), v -> {
+                            prefs.edit().putInt("iconDp", v).apply();
+                            refreshAdapters(); showSettingsCategory("home");
+                        }));
+                toggleRow(card, "Label ikon", null, "labels", true, this::refreshAdapters);
+                valueRow(card, "Reset beranda & dock", null, () -> {
+                    prefs.edit().remove("pinned").remove("dock").apply();
+                    ensureDefaults(); refreshHome(); toast("Beranda direset");
+                });
+                break;
+            }
+            case "glance": {
+                settingsHeader("At a Glance");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Tampilkan kartu At a Glance", null,
+                        "glanceShow", true, this::applyGlanceVisibility);
+                toggleRow(card, "Baterai", null, "glanceBattery", true, this::tickClock);
+                toggleRow(card, "Sisa storage", null, "glanceStorage", true, this::tickClock);
+                break;
+            }
+            case "dock": {
+                settingsHeader("Dock");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Search bar Fennec", "Di bawah dock",
+                        "dockSearch", true, this::applyDockSearchVisibility);
+                toggleRow(card, "Tombol Apps", "Tombol tengah dock membuka drawer",
+                        "dockButton", true, this::refreshDock);
+                valueRow(card, "Jumlah ikon dock",
+                        String.valueOf(prefs.getInt("dockMax", 4)),
+                        () -> chooseInt("Jumlah ikon dock", new int[]{3, 4, 5},
+                                prefs.getInt("dockMax", 4), v -> {
+                                    prefs.edit().putInt("dockMax", v).apply();
+                                    refreshDock(); showSettingsCategory("dock");
+                                }));
+                break;
+            }
+            case "drawer": {
+                settingsHeader("App drawer");
+                LinearLayout card = settingCard();
+                valueRow(card, "Aplikasi tersembunyi",
+                        csvSet("hidden").size() + " aplikasi", this::showHidden);
+                valueRow(card, "Kolom drawer", String.valueOf(drawerCols()),
+                        () -> chooseInt("Kolom drawer", new int[]{4, 5}, drawerCols(), v -> {
+                            prefs.edit().putInt("drawerCols", v).apply();
+                            showSettingsCategory("drawer");
+                        }));
+                valueRow(card, "Ukuran ikon drawer", drawerIconDp() + "dp",
+                        () -> chooseInt("Ukuran ikon drawer", new int[]{56, 64, 72},
+                                drawerIconDp(), v -> {
+                                    prefs.edit().putInt("drawerIconDp", v).apply();
+                                    showSettingsCategory("drawer");
+                                }));
+                toggleRow(card, "Baris saran", "4 ikon di atas All apps",
+                        "suggestions", true, null);
+                break;
+            }
+            case "search": {
+                settingsHeader("Search bar");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Search bar Fennec", "Di bawah dock",
+                        "dockSearch", true, this::applyDockSearchVisibility);
+                valueRow(card, "Mesin pencari", searchEngineName(), this::chooseSearchEngine);
+                valueRow(card, "Cari aplikasi", "Buka drawer dengan pencarian",
+                        () -> { closeSettings(); openDrawer(true); });
+                break;
+            }
+            case "folders": {
+                settingsHeader("Folders");
+                LinearLayout card = settingCard();
+                valueRow(card, "Folder", "Belum didukung di Mora Launcher",
+                        () -> toast("Folder belum didukung"));
+                break;
+            }
+            case "gestures": {
+                settingsHeader("Gestures");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Geser atas", "Buka app drawer",
+                        "gestureSwipeUp", true, null);
+                toggleRow(card, "Geser bawah", "Panel notifikasi dari area atas",
+                        "gestureSwipeDown", true, null);
+                toggleRow(card, "Ketuk dua kali", "Tidur (bila ROM mengizinkan)",
+                        "gestureDoubleTap", true, null);
+                toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
+                        "gestureLongPress", true, null);
+                valueRow(card, "Durasi tekan lama",
+                        prefs.getInt("longPressMs", 650) + "ms",
+                        () -> chooseInt("Durasi tekan lama (ms)",
+                                new int[]{400, 650, 1000},
+                                prefs.getInt("longPressMs", 650), v -> {
+                                    prefs.edit().putInt("longPressMs", v).apply();
+                                    showSettingsCategory("gestures");
+                                }));
+                break;
+            }
+            case "backup": {
+                settingsHeader("Backup and restore");
+                LinearLayout card = settingCard();
+                valueRow(card, "Backup pengaturan", "Simpan ke file", this::exportSettings);
+                valueRow(card, "Restore pengaturan", "Pilih file backup", this::importSettings);
+                break;
+            }
+            default: {
+                settingsHeader("About");
+                LinearLayout card = settingCard();
+                valueRow(card, "Mora Launcher", "v1.4 · dibuat oleh Mora", null);
+                valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
+                valueRow(card, "Jadikan launcher bawaan", null, () -> {
+                    try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
+                    catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+                });
+                break;
+            }
+        }
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    private String accentName() {
+        int a = accentColor();
+        if (a == Color.rgb(143, 216, 232)) return "Cyan";
+        if (a == Color.rgb(64, 200, 180)) return "Teal";
+        if (a == Color.rgb(255, 200, 90)) return "Emas";
+        return "Pink";
+    }
+
+    private void chooseAccent() {
+        String[] names = {"Pink", "Cyan", "Teal", "Emas"};
+        int[] colors = {Color.rgb(255, 92, 138), Color.rgb(143, 216, 232),
+                Color.rgb(64, 200, 180), Color.rgb(255, 200, 90)};
+        prettyMenu("Warna aksen", null, names,
+                new String[]{"●", "●", "●", "●"}, which -> {
+                    prefs.edit().putInt("accent", colors[which]).apply();
+                    refreshAdapters();
+                    showSettingsCategory("general");
+                });
+    }
+
+    private String searchEngineName() {
+        String url = prefs.getString("searchUrl", "https://duckduckgo.com/");
+        if (url.contains("google")) return "Google";
+        if (url.contains("bing")) return "Bing";
+        return "DuckDuckGo";
+    }
+
+    private void chooseSearchEngine() {
+        String[] names = {"DuckDuckGo", "Google", "Bing"};
+        String[] urls = {"https://duckduckgo.com/", "https://www.google.com/",
+                "https://www.bing.com/"};
+        prettyMenu("Mesin pencari", null, names,
+                new String[]{"⌕", "⌕", "⌕"}, which -> {
+                    prefs.edit().putString("searchUrl", urls[which]).apply();
+                    showSettingsCategory("search");
+                });
+    }
+
+    private void applyGlanceVisibility() {
+        if (glanceView != null) {
+            glanceView.setVisibility(pref("glanceShow", true) ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void applyDockSearchVisibility() {
+        if (webSearchBar != null) {
+            webSearchBar.setVisibility(pref("dockSearch", true) ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void applySweet2Preset() {
+        prefs.edit()
+                .putBoolean("hz120", true)
+                .putBoolean("drawerAnim", true)
+                .putBoolean("batterySaver", false)
+                .putInt("cols", 5)
+                .putInt("iconDp", 56)
+                .putBoolean("labels", true)
+                .putInt("drawerCols", 4)
+                .putInt("drawerIconDp", 64)
+                .putBoolean("suggestions", true)
+                .putBoolean("dockSearch", true)
+                .putBoolean("dockButton", true)
+                .putInt("dockMax", 4)
+                .putBoolean("glanceShow", true)
+                .putBoolean("gestureSwipeUp", true)
+                .putBoolean("gestureSwipeDown", true)
+                .putBoolean("gestureDoubleTap", true)
+                .putBoolean("gestureLongPress", true)
+                .putInt("longPressMs", 650)
+                .apply();
+        applyRefreshRate();
+        applyGlanceVisibility();
+        applyDockSearchVisibility();
+        refreshAdapters();
+        toast("Preset optimal sweet2 diterapkan");
+        showSettingsCategory("sweet2");
+    }
+
+    private void exportSettings() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "mora-launcher-backup.txt");
+        try { startActivityForResult(intent, 41); }
+        catch (Exception e) { toast("Tidak bisa membuka penyimpanan"); }
+    }
+
+    private void importSettings() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        try { startActivityForResult(intent, 42); }
+        catch (Exception e) { toast("Tidak bisa membuka file"); }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            if (requestCode == 41) {
+                StringBuilder sb = new StringBuilder();
+                for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+                    Object v = e.getValue();
+                    String type = v instanceof Boolean ? "b"
+                            : v instanceof Integer ? "i" : "s";
+                    sb.append(e.getKey()).append('=').append(type)
+                            .append(':').append(v).append('\n');
+                }
+                try (java.io.OutputStream out =
+                             getContentResolver().openOutputStream(data.getData())) {
+                    out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                toast("Backup tersimpan");
+            } else if (requestCode == 42) {
+                SharedPreferences.Editor editor = prefs.edit();
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(
+                                getContentResolver().openInputStream(data.getData()),
+                                java.nio.charset.StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        int eq = line.indexOf('=');
+                        if (eq < 2 || line.length() < eq + 3) continue;
+                        String key = line.substring(0, eq);
+                        char type = line.charAt(eq + 1);
+                        String value = line.substring(eq + 3);
+                        if (type == 'b') editor.putBoolean(key, Boolean.parseBoolean(value));
+                        else if (type == 'i') editor.putInt(key, Integer.parseInt(value));
+                        else editor.putString(key, value);
+                    }
+                }
+                editor.apply();
+                applyRefreshRate();
+                applyGlanceVisibility();
+                applyDockSearchVisibility();
+                refreshAdapters();
+                toast("Pengaturan dipulihkan");
+                showSettingsList();
+            }
+        } catch (Exception e) {
+            toast("Gagal: " + e.getMessage());
+        }
     }
 
     private interface IntChoice { void pick(int v); }
@@ -990,11 +1433,15 @@ public class MainActivity extends Activity {
     private void openDrawer(boolean focusSearch) {
         if (drawerOpen) return;
         drawerOpen = true;
+        drawerGrid.setNumColumns(drawerCols());
+        drawerAdapter.iconSizeDp = drawerIconDp();
+        suggestionsRow.setVisibility(pref("suggestions", true)
+                && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
         applyFilter();
         drawer.animate().cancel();
         drawer.setVisibility(View.VISIBLE);
         drawer.setTranslationY(dp(24));
-        drawer.animate().translationY(0).setDuration(140).start();
+        drawer.animate().translationY(0).setDuration(pref("drawerAnim", true) ? 140 : 0).start();
         if (focusSearch) searchBox.requestFocus();
     }
 
@@ -1002,7 +1449,7 @@ public class MainActivity extends Activity {
         if (!drawerOpen) return;
         drawerOpen = false;
         drawer.animate().cancel();
-        drawer.animate().translationY(dp(24)).setDuration(120)
+        drawer.animate().translationY(dp(24)).setDuration(pref("drawerAnim", true) ? 120 : 0)
                 .withEndAction(() -> {
                     drawer.setVisibility(View.GONE);
                     drawer.setTranslationY(0);
@@ -1044,6 +1491,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (settingsOpen) return super.dispatchTouchEvent(ev);
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
@@ -1051,8 +1499,10 @@ public class MainActivity extends Activity {
                 swipeHandled = false;
                 longPressFired = false;
                 handler.removeCallbacks(longPressRunnable);
-                if (!drawerOpen && !hitsAppCell(ev)) {
-                    handler.postDelayed(longPressRunnable, 650);
+                if (!drawerOpen && !settingsOpen && pref("gestureLongPress", true)
+                        && !hitsAppCell(ev)) {
+                    handler.postDelayed(longPressRunnable,
+                            prefs.getInt("longPressMs", 650));
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -1066,10 +1516,10 @@ public class MainActivity extends Activity {
                     float dy = ev.getY() - downY;
                     if (Math.abs(dy) > dp(56) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
                         boolean act = false;
-                        if (dy < 0 && !drawerOpen) {
+                        if (dy < 0 && !drawerOpen && pref("gestureSwipeUp", true)) {
                             openDrawer(false);
                             act = true;
-                        } else if (dy > 0 && !drawerOpen
+                        } else if (dy > 0 && !drawerOpen && pref("gestureSwipeDown", true)
                                 && downY < home.getHeight() * 0.4f) {
                             expandNotifications();
                             act = true;
@@ -1107,7 +1557,7 @@ public class MainActivity extends Activity {
         tries[0] = new Intent(Intent.ACTION_WEB_SEARCH);
         tries[0].setPackage(fennec);
         tries[0].putExtra(android.app.SearchManager.QUERY, "");
-        tries[1] = new Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/"));
+        tries[1] = new Intent(Intent.ACTION_VIEW, Uri.parse(prefs.getString("searchUrl", "https://duckduckgo.com/")));
         tries[1].setPackage(fennec);
         tries[2] = getPackageManager().getLaunchIntentForPackage(fennec);
         for (Intent intent : tries) {
@@ -1169,7 +1619,10 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (drawerOpen) closeDrawer();
+        if (settingsOpen) {
+            if (settingsCategory != null) showSettingsList();
+            else closeSettings();
+        } else if (drawerOpen) closeDrawer();
     }
 
     @Override protected void onDestroy() {

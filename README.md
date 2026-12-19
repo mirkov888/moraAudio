@@ -21,8 +21,9 @@ Fitur:
 - Menu tekan lama beranda: kartu bawah dark-teal membulat, aktif setelah
   tekan lama ±0,65 detik di area kosong beranda
 - Dot notifikasi (aktifkan akses listener di pengaturan)
-- Pengaturan: kolom grid 4/5/6, ukuran ikon, label, drawer grid/daftar,
-  refresh 120Hz, reset beranda
+- Pengaturan halaman penuh ala Lawnchair: Sweet2 Tweaks (preset optimal),
+  General, Home screen, At a Glance, Dock, App drawer, Search bar,
+  Folders, Gestures, Backup and restore, About
 - Optimasi sweet2: mode layar 120Hz, cache ikon + muat ikon background,
   sel grid di-recycle, muat aplikasi async, tanpa blur, animasi pendek,
   hardware acceleration
