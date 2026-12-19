@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
     private boolean showLabels() { return prefs.getBoolean("labels", true); }
     private boolean drawerAsGrid() { return prefs.getBoolean("drawerGrid", true); }
     private int drawerCols() { return prefs.getInt("drawerCols", 4); }
-    private int drawerIconDp() { return prefs.getInt("drawerIconDp", 64); }
+    private int drawerIconDp() { return prefs.getInt("drawerIconDp", 62); }
     private int accentColor() { return prefs.getInt("accent", Color.rgb(255, 92, 138)); }
     private boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -242,8 +242,8 @@ public class MainActivity extends Activity {
 
         favGrid = new GridView(this);
         favGrid.setNumColumns(cols());
-        favGrid.setVerticalSpacing(dp(10));
-        favGrid.setHorizontalSpacing(dp(4));
+        favGrid.setVerticalSpacing(dp(14));
+        favGrid.setHorizontalSpacing(dp(2));
         favGrid.setSelector(android.R.color.transparent);
         favGrid.setVerticalScrollBarEnabled(false);
         favGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -294,7 +294,7 @@ public class MainActivity extends Activity {
 
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
-        drawer.setPadding(dp(18), dp(10), dp(18), 0);
+        drawer.setPadding(dp(14), dp(10), dp(14), 0);
         GradientDrawable drawerBg = new GradientDrawable();
         drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
         drawerBg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
@@ -406,15 +406,15 @@ public class MainActivity extends Activity {
 
         drawerGrid = new GridView(this);
         drawerGrid.setNumColumns(4);
-        drawerGrid.setVerticalSpacing(dp(22));
-        drawerGrid.setHorizontalSpacing(dp(8));
+        drawerGrid.setVerticalSpacing(dp(26));
+        drawerGrid.setHorizontalSpacing(dp(4));
         drawerGrid.setSelector(android.R.color.transparent);
         drawerGrid.setFastScrollEnabled(false);
         drawerGrid.setVerticalScrollBarEnabled(false);
         drawerGrid.setHorizontalScrollBarEnabled(false);
         drawerGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
         drawerGrid.setNestedScrollingEnabled(false);
-        drawerAdapter = new AppAdapter(filtered, false, 64);
+        drawerAdapter = new AppAdapter(filtered, false, 62);
         drawerGrid.setAdapter(drawerAdapter);
         LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -983,7 +983,7 @@ public class MainActivity extends Activity {
         int cols = Math.max(1, drawerCols());
         int rows = (filtered.size() + cols - 1) / cols;
         int cellH = drawerIconDp() + 12;
-        int heightDp = rows == 0 ? 0 : rows * cellH + (rows - 1) * 22;
+        int heightDp = rows == 0 ? 0 : rows * cellH + (rows - 1) * 26;
         ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
         int heightPx = dp(heightDp);
         if (lp.height != heightPx) {
@@ -1445,7 +1445,7 @@ public class MainActivity extends Activity {
                 settingsHeader("Sweet2 Tweaks");
                 LinearLayout card = settingCard();
                 valueRow(card, "Terapkan preset optimal sweet2",
-                        "120Hz, grid 5, ikon 56dp, drawer 4 kolom 64dp, gestur nyala",
+                        "120Hz, grid 5, ikon 56dp, drawer 4 kolom 62dp spacing Lawnchair, gestur nyala",
                         this::applySweet2Preset);
                 toggleRow(card, "Refresh 120Hz", "Panel AMOLED sweet2",
                         "hz120", true, this::applyRefreshRate);
@@ -1539,7 +1539,7 @@ public class MainActivity extends Activity {
                             showSettingsCategory("drawer");
                         }));
                 valueRow(card, "Ukuran ikon drawer", drawerIconDp() + "dp",
-                        () -> chooseInt("Ukuran ikon drawer", new int[]{56, 64, 72},
+                        () -> chooseInt("Ukuran ikon drawer", new int[]{56, 62, 64, 72},
                                 drawerIconDp(), v -> {
                                     prefs.edit().putInt("drawerIconDp", v).apply();
                                     applyDrawerLayout();
@@ -1674,7 +1674,7 @@ public class MainActivity extends Activity {
                 .putInt("iconDp", 56)
                 .putBoolean("labels", true)
                 .putInt("drawerCols", 4)
-                .putInt("drawerIconDp", 64)
+                .putInt("drawerIconDp", 62)
                 .putBoolean("suggestions", true)
                 .putBoolean("dockSearch", true)
                 .putBoolean("dockButton", false)
