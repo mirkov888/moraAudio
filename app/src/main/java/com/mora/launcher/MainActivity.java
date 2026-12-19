@@ -91,6 +91,9 @@ public class MainActivity extends Activity {
     private final LruCache<String, Bitmap> iconCache = new LruCache<>(384);
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    private FrameLayout rootView;
+    private FrameLayout homeMenuOverlay;
+    private boolean homeMenuOpen = false;
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private ScrollView drawerScroll;
     private LinearLayout webSuggestBox;
@@ -147,7 +150,7 @@ public class MainActivity extends Activity {
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
         if (swipeHandled || drawerDragging || statsDragging
-                || drawerOpen || statsOpen) return;
+                || drawerOpen || statsOpen || homeMenuOpen) return;
         longPressFired = true;
         if (home != null) home.performHapticFeedback(
                 android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -326,6 +329,7 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars =
@@ -1097,7 +1101,7 @@ public class MainActivity extends Activity {
             warm.addAll(csvSet("dock"));
             for (AppEntry e : loaded) {
                 if (warm.contains(e.pkg) && iconCache.get(e.pkg) == null) {
-                    Bitmap d = loadIconSync(e.pkg);
+                    Bitmap d = loadIconSync(e);
                     if (d != null) iconCache.put(e.pkg, d);
                 }
             }
@@ -1114,7 +1118,7 @@ public class MainActivity extends Activity {
             int warmed = 0;
             for (AppEntry e : loaded) {
                 if (iconCache.get(e.pkg) != null) continue;
-                Bitmap d = loadIconSync(e.pkg);
+                Bitmap d = loadIconSync(e);
                 if (d != null) iconCache.put(e.pkg, d);
                 if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
             }
@@ -1195,7 +1199,7 @@ public class MainActivity extends Activity {
             if (e.pkg.equals("org.mozilla.fennec_fdroid")) {
                 Bitmap bmp = iconCache.get(e.pkg);
                 if (bmp == null) {
-                    bmp = loadIconSync(e.pkg);
+                    bmp = loadIconSync(e);
                     if (bmp != null) iconCache.put(e.pkg, bmp);
                 }
                 if (bmp != null) {
@@ -1622,8 +1626,13 @@ public class MainActivity extends Activity {
         return bmp;
     }
 
-    private Bitmap loadIconSync(String pkg) {
-        try { return makeCircular(getPackageManager().getApplicationIcon(pkg)); }
+    private boolean monoIcons() { return pref("monoIcons", true); }
+
+    private Bitmap loadIconSync(AppEntry e) {
+        // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
+        // bisa dimatikan di Settings > General).
+        if (monoIcons()) return MonoIcons.render(e.pkg, e.label);
+        try { return makeCircular(getPackageManager().getApplicationIcon(e.pkg)); }
         catch (Exception ex) { return null; }
     }
 
@@ -1633,7 +1642,7 @@ public class MainActivity extends Activity {
         if (bmp != null) return bmp;
         if (pendingIcons.add(e.pkg)) {
             iconExecutor.execute(() -> {
-                Bitmap loaded = loadIconSync(e.pkg);
+                Bitmap loaded = loadIconSync(e);
                 handler.post(() -> {
                     pendingIcons.remove(e.pkg);
                     if (loaded != null) iconCache.put(e.pkg, loaded);
@@ -1642,8 +1651,9 @@ public class MainActivity extends Activity {
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = makeCircular(
-                    getDrawable(android.R.drawable.sym_def_app_icon));
+            placeholderIcon = monoIcons()
+                    ? MonoIcons.render("", "")
+                    : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon));
         }
         return placeholderIcon;
     }
@@ -2066,35 +2076,152 @@ public class MainActivity extends Activity {
         });
     }
 
+    /**
+     * Menu tekan lama ala video Lawnchair: baris segmented gelap
+     * muncul di titik sentuh dengan fade + scale spring cepat,
+     * beranda mengecil sedikit dan meredup di belakangnya.
+     */
     private void showHomeMenu() {
-        String[] items = {"Pengaturan Mora Launcher", "Wallpaper",
-                "Aplikasi tersembunyi", "Jadikan launcher bawaan", "Dot notifikasi"};
-        prettyMenu("Mora Launcher", "Tekan lama beranda untuk menu ini", items,
-                new String[]{"⚙", "▦", "◐", "⌂", "●"}, which -> {
-                    switch (which) {
-                        case 0: openSettings(); break;
-                        case 1:
-                            try {
-                                startActivity(Intent.createChooser(
-                                        new Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"));
-                            } catch (Exception ex) {
-                                Toast.makeText(this, "Wallpaper tidak tersedia", Toast.LENGTH_SHORT).show();
-                            }
-                            break;
-                        case 2: showHidden(); break;
-                        case 3:
-                            try {
-                                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-                            } catch (Exception ex) {
-                                startActivity(new Intent(Settings.ACTION_SETTINGS));
-                            }
-                            break;
-                        case 4:
-                            startActivity(new Intent(
-                                    "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                            break;
-                    }
-        });
+        if (homeMenuOpen || rootView == null) return;
+        homeMenuOpen = true;
+        String[] items = {"Wallpapers", "Apps list", "Aplikasi tersembunyi",
+                "Home settings", "Dot notifikasi"};
+        String[] icons = {"▦", "⠿", "◐", "⌂", "●"};
+
+        homeMenuOverlay = new FrameLayout(this);
+        homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
+        homeMenuOverlay.setAlpha(0f);
+        homeMenuOverlay.setOnClickListener(v -> closeHomeMenu());
+
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        int menuW = dp(236);
+        for (int i = 0; i < items.length; i++) {
+            final int which = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16), 0, dp(16), 0);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.rgb(43, 47, 49));
+            float rBig = dp(18), rSmall = dp(5);
+            float top = i == 0 ? rBig : rSmall;
+            float bottom = i == items.length - 1 ? rBig : rSmall;
+            bg.setCornerRadii(new float[]{top, top, top, top,
+                    bottom, bottom, bottom, bottom});
+            row.setBackground(bg);
+            TextView ic = text(icons[i], 15, Color.argb(230, 255, 255, 255), false);
+            ic.setShadowLayer(0, 0, 0, 0);
+            ic.setGravity(Gravity.CENTER);
+            row.addView(ic, new LinearLayout.LayoutParams(dp(26),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView label = text(items[i], 15, Color.WHITE, false);
+            label.setShadowLayer(0, 0, 0, 0);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            labelLp.leftMargin = dp(10);
+            row.addView(label, labelLp);
+            row.setOnClickListener(v -> {
+                closeHomeMenu();
+                handler.postDelayed(() -> homeMenuPick(which), 120);
+            });
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    menuW, dp(52));
+            if (i > 0) rowLp.topMargin = dp(2);
+            menu.addView(row, rowLp);
+            // Baris masuk bergiliran halus seperti Lawnchair.
+            row.setAlpha(0f);
+            row.setTranslationY(dp(10));
+            row.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(24L * i).setDuration(200)
+                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .start();
+        }
+
+        int menuH = items.length * dp(52) + (items.length - 1) * dp(2);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        // Menu menempel di titik tekan lama, dijepit ke layar.
+        int left = Math.round(Math.max(dp(14),
+                Math.min(downX - menuW / 2f, screenW - menuW - dp(14))));
+        boolean below = downY + menuH + dp(28) < screenH - navInset;
+        int top = Math.round(below ? downY + dp(14)
+                : Math.max(statusInset + dp(14), downY - menuH - dp(14)));
+        FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(menuW, menuH);
+        menuLp.leftMargin = left;
+        menuLp.topMargin = top;
+        homeMenuOverlay.addView(menu, menuLp);
+        rootView.addView(homeMenuOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Pivot di titik sentuh: menu membesar dari jari, bukan dari tengah.
+        menu.setPivotX(Math.max(0, Math.min(menuW, downX - left)));
+        menu.setPivotY(below ? 0 : menuH);
+        menu.setScaleX(0.82f);
+        menu.setScaleY(0.82f);
+        menu.setAlpha(0f);
+        menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        homeMenuOverlay.animate().alpha(1f).setDuration(180).start();
+        menu.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(260)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.15f))
+                .withEndAction(() -> menu.setLayerType(View.LAYER_TYPE_NONE, null))
+                .start();
+        if (home != null) {
+            home.animate().scaleX(0.965f).scaleY(0.965f).alpha(0.82f)
+                    .setDuration(240)
+                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .start();
+        }
+    }
+
+    private void closeHomeMenu() {
+        if (!homeMenuOpen) return;
+        homeMenuOpen = false;
+        final FrameLayout overlay = homeMenuOverlay;
+        homeMenuOverlay = null;
+        if (home != null) {
+            home.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(200)
+                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .start();
+        }
+        if (overlay == null) return;
+        View menu = overlay.getChildCount() > 0 ? overlay.getChildAt(0) : null;
+        overlay.animate().alpha(0f).setDuration(160).start();
+        if (menu != null) {
+            menu.animate().alpha(0f).scaleX(0.88f).scaleY(0.88f)
+                    .setDuration(170)
+                    .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                    .withEndAction(() -> {
+                        if (rootView != null) rootView.removeView(overlay);
+                    })
+                    .start();
+        } else if (rootView != null) {
+            rootView.removeView(overlay);
+        }
+    }
+
+    private void homeMenuPick(int which) {
+        switch (which) {
+            case 0:
+                try {
+                    startActivity(Intent.createChooser(
+                            new Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"));
+                } catch (Exception ex) {
+                    Toast.makeText(this, "Wallpaper tidak tersedia",
+                            Toast.LENGTH_SHORT).show();
+                }
+                break;
+            case 1: openDrawer(false); break;
+            case 2: showHidden(); break;
+            case 3: openSettings(); break;
+            case 4:
+                startActivity(new Intent(
+                        "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                break;
+        }
     }
 
     private void showHidden() {
@@ -2296,8 +2423,14 @@ public class MainActivity extends Activity {
                 valueRow(card, "Akses notification dots", "Aktifkan akses listener",
                         () -> startActivity(new Intent(
                                 "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
-                valueRow(card, "Icon packs", "Belum didukung di Mora Launcher",
-                        () -> toast("Icon pack belum didukung"));
+                toggleRow(card, "Ikon mono GrapheneOS",
+                        "Semua aplikasi hitam-putih ala GrapheneOS",
+                        "monoIcons", true, () -> {
+                            iconCache.evictAll();
+                            placeholderIcon = null;
+                            refreshAdapters();
+                            refreshHome();
+                        });
                 break;
             }
             case "home": {
@@ -2775,7 +2908,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (settingsOpen) return super.dispatchTouchEvent(ev);
+        if (settingsOpen || homeMenuOpen) return super.dispatchTouchEvent(ev);
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 // Pemulihan: drag lama yang UP-nya hilang (gesture sistem)
@@ -3055,12 +3188,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (homeMenuOpen) closeHomeMenu();
         closeStats();
         closeDrawer();
     }
 
     @Override public void onBackPressed() {
-        if (settingsOpen) {
+        if (homeMenuOpen) closeHomeMenu();
+        else if (settingsOpen) {
             if (settingsCategory != null) showSettingsList();
             else closeSettings();
         } else if (statsOpen) closeStats();

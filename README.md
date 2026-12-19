@@ -74,3 +74,11 @@ Accessibility snapshot, izin PACKAGE_USAGE_STATS). Data lama Recent
 (riwayat + snapshot lokal di filesDir/recents + pref terkait)
 dibersihkan sekali saat aplikasi dibuka. Fitur lain tidak berubah:
 drawer, Statistik geser kiri, dock otomatis tersering, badge notifikasi.
+
+v1.14: menu tekan lama beranda ala video Lawnchair (baris segmented
+gelap di titik sentuh, fade + scale spring dari jari, baris masuk
+bergiliran, beranda mengecil/meredup, ketuk luar/Back menutup) dan
+ikon monokrom GrapheneOS diterapkan ke semua aplikasi (lingkaran
+putih, glyph hitam satu stroke, pemetaan per paket + kata kunci,
+inisial untuk yang tidak dikenal; bisa dimatikan di
+Settings > General > Ikon mono GrapheneOS).
