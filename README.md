@@ -78,3 +78,15 @@ mengganti recents sistem (Quickstep priv-app) dan tidak punya akses
 snapshot task, jadi kartu memakai ikon + nama + waktu terakhir,
 bukan screenshot aplikasi. Contoh ikon ala GrapheneOS hanya preview,
 belum diterapkan/dicommit.
+
+v1.12: Recent dibuat persis kartu recents sistem (background slate,
+kartu besar berjajar terbaru fokus + lama mengintip kiri, header pill
+ikon+nama+chevron yang bisa diketuk untuk menu, pill Screenshot di
+bawah untuk menyimpan snapshot kartu fokus ke Pictures/MoraLauncher;
+tanpa judul/dots/hint). Snapshot asli opsional lewat Accessibility
+"Mora Launcher snapshot Recent" (Settings > Gestures > Snapshot Recent
+asli): pratinjau aplikasi yang dibuka disimpan lokal saja di
+filesDir/recents, tidak dikirim ke mana pun; FLAG_SECURE tidak bisa
+ditangkap. Tanpa akses itu kartu fallback ikon+nama, bukan screenshot
+palsu. Batasan tetap: launcher tidak mengganti overview sistem
+(Quickstep priv-app), ini halaman Recent di dalam Mora Launcher.

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="snapshot_service_desc">Menyimpan pratinjau aplikasi yang dibuka secara lokal di HP untuk kartu Recent Mora Launcher. Data tidak dikirim ke mana pun.</string>
+</resources>

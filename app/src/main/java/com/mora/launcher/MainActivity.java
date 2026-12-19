@@ -11,11 +11,13 @@ import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ContentValues;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -33,6 +35,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -64,6 +67,7 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -2423,7 +2427,7 @@ public class MainActivity extends Activity {
                         "gestureDoubleTap", true, null);
                 toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
                         "gestureLongPress", true, null);
-                toggleRow(card, "Geser kanan", "Recent ala iPhone (kartu bertumpuk)",
+                toggleRow(card, "Geser kanan", "Recent kartu sistem (snapshot asli opsional)",
                         "gestureSwipeRightRecents", true, null);
                 toggleRow(card, "Recent dari UsageStats",
                         "Perlu akses Usage access, data tetap di HP",
@@ -2436,6 +2440,18 @@ public class MainActivity extends Activity {
                         toast("Pengaturan Usage access tidak tersedia");
                     }
                 });
+                valueRow(card, "Snapshot Recent asli",
+                        snapshotServiceEnabled()
+                                ? "Aktif · pratinjau aplikasi tersimpan lokal saja"
+                                : "Aktifkan Accessibility Mora agar kartu Recent berisi screenshot asli aplikasi",
+                        () -> {
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                            } catch (Exception e) {
+                                toast("Pengaturan Accessibility tidak tersedia");
+                            }
+                        });
                 valueRow(card, "Durasi tekan lama",
                         prefs.getInt("longPressMs", 650) + "ms",
                         () -> chooseInt("Durasi tekan lama (ms)",
@@ -2456,7 +2472,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.11 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.12 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -3068,46 +3084,44 @@ public class MainActivity extends Activity {
     }
 
 
-    // ---------- Recent ala iPhone (kartu bertumpuk) ----------
+    // ---------- Recent kartu sistem ----------
     // Catatan jujur: launcher biasa tidak bisa mengganti recents sistem
-    // (tombol/gesture overview itu milik Quickstep priv-app). Ini halaman
-    // Recent di dalam Mora Launcher: geser kanan dari beranda / menu tekan
-    // lama. Kartu dirender sekali jadi bitmap, animasi hanya transform
-    // (translate/scale/alpha) jadi ringan di 120Hz, tanpa blur.
+    // (overview milik Quickstep priv-app) dan tidak punya akses snapshot
+    // task. Tampilan dibuat persis kartu sistem (background slate, kartu
+    // besar berjajar, header pill ikon+nama+chevron, pill Screenshot).
+    // Snapshot asli hanya bila user mengaktifkan Accessibility Mora:
+    // pratinjau aplikasi yang dibuka disimpan lokal di filesDir/recents,
+    // tidak dikirim ke mana pun. Tanpa itu kartu memakai fallback ikon.
+    private boolean snapshotServiceEnabled() {
+        try {
+            String enabled = Settings.Secure.getString(getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            return enabled != null && enabled.contains(
+                    getPackageName() + "/" + getPackageName()
+                            + ".SnapshotService");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private File recentSnapshotFile(String pkg) {
+        return new File(new File(getFilesDir(), "recents"), pkg + ".jpg");
+    }
+
+    private void clearRecentSnapshots() {
+        File dir = new File(getFilesDir(), "recents");
+        File[] files = dir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+    }
+
     private void buildRecentsPage(FrameLayout root) {
         recentsPage = new FrameLayout(this);
-        recentsPage.setBackgroundColor(Color.argb(242, 9, 23, 27));
+        recentsPage.setBackgroundColor(Color.rgb(84, 97, 104));
         recentsPage.setVisibility(View.GONE);
         recentsView = new RecentsView(this);
         recentsPage.addView(recentsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView title = sText("Recent", 26, Color.WHITE, true);
-        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.leftMargin = dp(22);
-        titleLp.topMargin = dp(52);
-        recentsPage.addView(title, titleLp);
-        TextView clear = sText("Hapus semua", 13,
-                Color.rgb(143, 216, 232), true);
-        clear.setPadding(dp(14), dp(10), dp(14), dp(10));
-        clear.setBackground(glass(70, 999));
-        FrameLayout.LayoutParams clearLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        clearLp.gravity = Gravity.TOP | Gravity.END;
-        clearLp.rightMargin = dp(18);
-        clearLp.topMargin = dp(48);
-        clear.setOnClickListener(v -> {
-            Set<String> dismissed = csvSet("recentDismissed");
-            for (AppEntry e : recentsView.entries) dismissed.add(e.pkg);
-            putCsv("recentDismissed", dismissed);
-            prefs.edit().remove("recentPkgs").apply();
-            closeRecents();
-            toast("Recent dibersihkan");
-        });
-        recentsPage.addView(clear, clearLp);
         root.addView(recentsPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -3230,25 +3244,112 @@ public class MainActivity extends Activity {
         recent.remove(pkg);
         prefs.edit().putString("recentPkgs", String.join(",", recent))
                 .apply();
+        try { recentSnapshotFile(pkg).delete(); } catch (Exception ignored) { }
     }
 
+    private void showRecentCardMenu(AppEntry e) {
+        String[] items = {"Buka aplikasi", "Info aplikasi",
+                "Hapus dari Recent", "Hapus semua Recent"};
+        prettyMenu(e.label, recentTimeLabel(e.pkg), items,
+                new String[]{"▸", "ⓘ", "✕", "⌫"}, which -> {
+                    switch (which) {
+                        case 0: launch(e, recentsView); break;
+                        case 1:
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:" + e.pkg))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            } catch (Exception ex) {
+                                toast("Info aplikasi tidak tersedia");
+                            }
+                            break;
+                        case 2: {
+                            int idx = recentsView.entries.indexOf(e);
+                            dismissRecent(e.pkg);
+                            if (idx >= 0) {
+                                recentsView.entries.remove(idx);
+                                if (idx < recentsView.cards.size()) {
+                                    recentsView.cards.remove(idx);
+                                }
+                            }
+                            if (recentsView.entries.isEmpty()) closeRecents();
+                            else {
+                                recentsView.scroll = Math.min(recentsView.scroll,
+                                        recentsView.entries.size() - 1);
+                                recentsView.invalidate();
+                            }
+                            break;
+                        }
+                        case 3: {
+                            Set<String> dismissed = csvSet("recentDismissed");
+                            for (AppEntry r : recentsView.entries) {
+                                dismissed.add(r.pkg);
+                            }
+                            putCsv("recentDismissed", dismissed);
+                            prefs.edit().remove("recentPkgs").apply();
+                            clearRecentSnapshots();
+                            closeRecents();
+                            toast("Recent dibersihkan");
+                            break;
+                        }
+                    }
+                });
+    }
+
+    /** Pill Screenshot: simpan snapshot kartu fokus ke Pictures. */
+    private void saveRecentScreenshot() {
+        if (recentsView.entries.isEmpty()) return;
+        AppEntry e = recentsView.entries.get(recentsView.focused());
+        File snap = recentSnapshotFile(e.pkg);
+        if (!snap.exists()) {
+            toast(snapshotServiceEnabled()
+                    ? "Buka aplikasinya dulu agar snapshot tersimpan"
+                    : "Aktifkan Snapshot Recent asli di Settings > Gestures");
+            return;
+        }
+        try {
+            Bitmap bmp = BitmapFactory.decodeFile(snap.getAbsolutePath());
+            if (bmp == null) throw new Exception("decode");
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.Images.Media.DISPLAY_NAME,
+                    "MoraRecent-" + e.label + "-"
+                            + System.currentTimeMillis() + ".jpg");
+            cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            if (Build.VERSION.SDK_INT >= 29) {
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH,
+                        "Pictures/MoraLauncher");
+            }
+            Uri uri = getContentResolver().insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) throw new Exception("insert");
+            try (OutputStream out = getContentResolver()
+                    .openOutputStream(uri)) {
+                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out);
+            }
+            toast("Screenshot tersimpan di Pictures/MoraLauncher");
+        } catch (Exception ex) {
+            toast("Gagal menyimpan screenshot");
+        }
+    }
+
+
     /**
-     * Kartu bertumpuk ala iPhone: kartu tengah fokus, kartu lain
-     * mengintip di kiri/kanan dengan skala + alpha lebih kecil.
-     * Geser kiri/kanan pindah kartu (mengikuti jari, fling + snap),
-     * geser atas kartu fokus = tutup, ketuk kartu fokus = buka,
-     * ketuk kartu samping = fokus, ketuk area kosong = kembali.
+     * Kartu Recent persis recents sistem: background slate, kartu besar
+     * berjajar (terbaru fokus, yang lebih lama mengintip di kiri),
+     * header pill ikon + nama + chevron, pill Screenshot di bawah.
+     * Geser kanan/kiri pindah kartu mengikuti jari (fling + snap),
+     * geser atas kartu fokus = tutup, ketuk kartu = buka/fokus,
+     * ketuk header pill = menu, ketuk area kosong = kembali.
+     * Kartu dirender sekali jadi bitmap; animasi transform saja.
      */
     private class RecentsView extends View {
         final List<AppEntry> entries = new ArrayList<>();
-        private final List<Bitmap> cards = new ArrayList<>();
+        final List<Bitmap> cards = new ArrayList<>();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
                 | Paint.FILTER_BITMAP_FLAG);
         private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF shadowRect = new RectF();
-        private float scroll = 0f;      // dalam satuan kartu
+        private float scroll = 0f;      // dalam satuan kartu, 0 = terbaru
         private float dismissY = 0f;
         private int cardW = 0, cardH = 0;
         private float downX, downY, lastX, lastY, velX, velY;
@@ -3256,13 +3357,12 @@ public class MainActivity extends Activity {
         private boolean dragging = false;
         private boolean dismissDrag = false;
         private ValueAnimator animator;
+        private float scrollStartX = 0f;
 
         RecentsView(Context c) {
             super(c);
             setWillNotDraw(false);
-            shadowPaint.setColor(Color.argb(110, 0, 0, 0));
-            hintPaint.setColor(Color.argb(190, 210, 235, 240));
-            hintPaint.setTextAlign(Paint.Align.CENTER);
+            shadowPaint.setColor(Color.argb(90, 0, 0, 0));
         }
 
         void setEntries(List<AppEntry> list) {
@@ -3277,8 +3377,8 @@ public class MainActivity extends Activity {
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             super.onSizeChanged(w, h, ow, oh);
-            cardW = Math.min((int) (w * 0.74f), dp(330));
-            cardH = Math.min((int) (h * 0.66f), (int) (cardW * 2.02f));
+            cardW = Math.min((int) (w * 0.68f), dp(320));
+            cardH = Math.min((int) (h * 0.68f), (int) (cardW * 2.08f));
             if (!entries.isEmpty()) renderCards();
         }
 
@@ -3287,150 +3387,196 @@ public class MainActivity extends Activity {
             for (AppEntry e : entries) cards.add(renderCard(e));
         }
 
+        private Bitmap loadSnapshot(String pkg) {
+            File f = recentSnapshotFile(pkg);
+            if (!f.exists()) return null;
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                int sample = 1;
+                while (opts.outWidth / (sample * 2) >= cardW) sample *= 2;
+                opts.inJustDecodeBounds = false;
+                opts.inSampleSize = sample;
+                return BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
         private Bitmap renderCard(AppEntry e) {
             Bitmap bmp = Bitmap.createBitmap(cardW, cardH,
                     Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(bmp);
-            int[][] palettes = {
-                    {Color.rgb(23, 58, 66), Color.rgb(13, 34, 40)},
-                    {Color.rgb(38, 48, 84), Color.rgb(18, 24, 48)},
-                    {Color.rgb(64, 40, 72), Color.rgb(34, 22, 44)},
-                    {Color.rgb(30, 66, 54), Color.rgb(15, 38, 32)},
-                    {Color.rgb(72, 52, 36), Color.rgb(42, 30, 20)},
-                    {Color.rgb(52, 52, 58), Color.rgb(28, 28, 34)},
-            };
-            int[] pal = palettes[Math.abs(e.pkg.hashCode())
-                    % palettes.length];
-            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bg.setShader(new LinearGradient(0, 0, 0, cardH,
-                    pal[0], pal[1], Shader.TileMode.CLAMP));
             RectF rect = new RectF(0, 0, cardW, cardH);
-            c.drawRoundRect(rect, dp(30), dp(30), bg);
-            Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(dp(1));
-            stroke.setColor(Color.argb(70, 255, 255, 255));
-            c.drawRoundRect(new RectF(dp(1), dp(1), cardW - dp(1),
-                    cardH - dp(1)), dp(30), dp(30), stroke);
+            float radius = dp(34);
+            Path clip = new Path();
+            clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
+            c.save();
+            c.clipPath(clip);
 
+            Bitmap snap = loadSnapshot(e.pkg);
+            if (snap != null) {
+                // Snapshot asli aplikasi, crop-fill seperti kartu sistem
+                float scale = Math.max(cardW / (float) snap.getWidth(),
+                        cardH / (float) snap.getHeight());
+                float dw = snap.getWidth() * scale;
+                float dh = snap.getHeight() * scale;
+                c.drawBitmap(snap, null, new RectF((cardW - dw) / 2f, 0,
+                        (cardW + dw) / 2f, dh), paint);
+            } else {
+                // Fallback jujur tanpa snapshot: latar gelap netral,
+                // ikon + nama di tengah, bukan screenshot palsu.
+                Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bg.setShader(new LinearGradient(0, 0, 0, cardH,
+                        Color.rgb(32, 40, 46), Color.rgb(16, 22, 27),
+                        Shader.TileMode.CLAMP));
+                c.drawRect(rect, bg);
+                Bitmap icon = iconFor(e);
+                int big = dp(104);
+                int cx = cardW / 2;
+                int cy = (int) (cardH * 0.44f);
+                c.drawBitmap(icon, null, new RectF(cx - big / 2,
+                        cy - big / 2, cx + big / 2, cy + big / 2), paint);
+                Paint nm = new Paint(Paint.ANTI_ALIAS_FLAG);
+                nm.setColor(Color.WHITE);
+                nm.setTextSize(dp(17));
+                nm.setTypeface(Typeface.DEFAULT_BOLD);
+                nm.setTextAlign(Paint.Align.CENTER);
+                c.drawText(e.label, cx, cy + big / 2 + dp(34), nm);
+                Paint tm = new Paint(Paint.ANTI_ALIAS_FLAG);
+                tm.setColor(Color.argb(180, 220, 232, 236));
+                tm.setTextSize(dp(13));
+                tm.setTextAlign(Paint.Align.CENTER);
+                c.drawText(recentTimeLabel(e.pkg), cx,
+                        cy + big / 2 + dp(58), tm);
+                Paint hint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                hint.setColor(Color.argb(150, 210, 226, 232));
+                hint.setTextSize(dp(12));
+                hint.setTextAlign(Paint.Align.CENTER);
+                c.drawText(snapshotServiceEnabled()
+                        ? "Buka aplikasi ini untuk snapshot asli"
+                        : "Aktifkan Snapshot Recent asli di Settings",
+                        cx, cardH - dp(28), hint);
+            }
+            c.restore();
+
+            // Header pill seperti sistem: ikon + nama + chevron
+            float pillH = dp(52);
+            RectF pill = new RectF(dp(14), dp(14), cardW - dp(14),
+                    dp(14) + pillH);
+            Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pillBg.setColor(Color.argb(215, 36, 46, 52));
+            c.drawRoundRect(pill, pillH / 2f, pillH / 2f, pillBg);
             Bitmap icon = iconFor(e);
-            // Header: ikon + nama + waktu
-            int hs = dp(46);
+            int hs = dp(34);
+            float iy = dp(14) + (pillH - hs) / 2f;
             c.drawBitmap(icon, null,
-                    new RectF(dp(20), dp(20), dp(20) + hs, dp(20) + hs),
-                    paint);
+                    new RectF(dp(26), iy, dp(26) + hs, iy + hs), paint);
             Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
             label.setColor(Color.WHITE);
-            label.setTextSize(dp(18));
+            label.setTextSize(dp(17));
             label.setTypeface(Typeface.DEFAULT_BOLD);
             String name = e.label;
             while (name.length() > 4
-                    && label.measureText(name) > cardW - dp(96)) {
+                    && label.measureText(name) > cardW - dp(128)) {
                 name = name.substring(0, name.length() - 1);
             }
             if (!name.equals(e.label)) name = name + "…";
-            c.drawText(name, dp(20) + hs + dp(14), dp(42), label);
-            Paint time = new Paint(Paint.ANTI_ALIAS_FLAG);
-            time.setColor(Color.argb(190, 220, 240, 242));
-            time.setTextSize(dp(13));
-            c.drawText(recentTimeLabel(e.pkg),
-                    dp(20) + hs + dp(14), dp(64), time);
-
-            // Tengah: ikon besar di lingkaran lembut
-            int big = dp(128);
-            int cx = cardW / 2;
-            int cy = (int) (cardH * 0.42f);
-            Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
-            halo.setColor(Color.argb(36, 255, 255, 255));
-            c.drawCircle(cx, cy, big * 0.72f, halo);
-            halo.setColor(Color.argb(26, 255, 255, 255));
-            c.drawCircle(cx, cy, big * 0.92f, halo);
-            c.drawBitmap(icon, null, new RectF(cx - big / 2, cy - big / 2,
-                    cx + big / 2, cy + big / 2), paint);
-
-            // Garis pratinjau samar (bukan screenshot asli: launcher
-            // biasa tidak punya akses snapshot task sistem)
-            Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
-            line.setColor(Color.argb(52, 255, 255, 255));
-            float ly = cardH * 0.62f;
-            float[] widths = {0.72f, 0.58f, 0.66f, 0.44f};
-            for (float wf : widths) {
-                float lw = cardW * wf;
-                c.drawRoundRect(new RectF((cardW - lw) / 2f, ly,
-                        (cardW + lw) / 2f, ly + dp(12)), dp(6), dp(6), line);
-                ly += dp(26);
-            }
-            // Pill bawah
-            Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
-            pill.setColor(Color.argb(70, 0, 0, 0));
-            float pw = cardW * 0.78f;
-            float py = cardH - dp(58);
-            c.drawRoundRect(new RectF((cardW - pw) / 2f, py,
-                    (cardW + pw) / 2f, py + dp(38)), dp(19), dp(19), pill);
-            Paint pillText = new Paint(Paint.ANTI_ALIAS_FLAG);
-            pillText.setColor(Color.argb(225, 255, 255, 255));
-            pillText.setTextSize(dp(13));
-            pillText.setTextAlign(Paint.Align.CENTER);
-            c.drawText("Ketuk untuk buka · Geser atas untuk tutup",
-                    cx, py + dp(25), pillText);
+            Paint.FontMetrics fm = label.getFontMetrics();
+            float baseline = dp(14) + pillH / 2f
+                    - (fm.ascent + fm.descent) / 2f;
+            c.drawText(name, dp(26) + hs + dp(12), baseline, label);
+            // Chevron turun
+            Paint chev = new Paint(Paint.ANTI_ALIAS_FLAG);
+            chev.setColor(Color.WHITE);
+            chev.setStyle(Paint.Style.STROKE);
+            chev.setStrokeWidth(dp(2.4f));
+            chev.setStrokeCap(Paint.Cap.ROUND);
+            float chx = cardW - dp(38);
+            float chy = dp(14) + pillH / 2f;
+            c.drawLine(chx - dp(7), chy - dp(4), chx, chy + dp(4), chev);
+            c.drawLine(chx, chy + dp(4), chx + dp(7), chy - dp(4), chev);
             return bmp;
         }
 
-        private int focused() {
+        int focused() {
             return Math.max(0, Math.min(entries.size() - 1,
                     Math.round(scroll)));
         }
 
+        private float cardCenterY() { return getHeight() * 0.47f; }
+        private float step() { return cardW + dp(18); }
+
+        private RectF screenshotPillRect() {
+            float pw = dp(196), ph = dp(56);
+            float cx = getWidth() / 2f;
+            float top = cardCenterY() + cardH / 2f + dp(34);
+            return new RectF(cx - pw / 2f, top, cx + pw / 2f, top + ph);
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (entries.isEmpty() || cards.size() != entries.size()) return;
             int w = getWidth(), h = getHeight();
+            Paint bg = new Paint();
+            bg.setShader(new LinearGradient(0, 0, 0, h,
+                    Color.rgb(92, 107, 115), Color.rgb(70, 84, 92),
+                    Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, bg);
+            if (entries.isEmpty() || cards.size() != entries.size()) return;
             float cx = w / 2f;
-            float cy = h * 0.52f;
-            float step = cardW * 0.58f;
-            // Gambar dari yang terjauh supaya kartu fokus di paling atas
-            Integer[] order = new Integer[entries.size()];
-            for (int i = 0; i < order.length; i++) order[i] = i;
-            Arrays.sort(order, (a, b) -> Float.compare(
-                    Math.abs(b - scroll), Math.abs(a - scroll)));
-            for (int i : order) {
+            float cy = cardCenterY();
+            // Kartu lama di kiri, terbaru fokus di tengah (seperti sistem)
+            for (int i = entries.size() - 1; i >= 0; i--) {
                 float offset = i - scroll;
-                float abs = Math.abs(offset);
-                if (abs > 2.6f) continue;
-                float scale = 1f - Math.min(0.16f, abs * 0.065f);
-                int alpha = (int) (255 * (1f
-                        - Math.min(0.5f, abs * 0.24f)));
-                float x = cx + offset * step;
-                float y = cy + abs * dp(12)
-                        + (i == focused() ? dismissY : 0f);
+                if (Math.abs(offset) > 2.2f) continue;
+                float x = cx - offset * step();
+                float y = cy + (i == focused() ? dismissY : 0f);
                 canvas.save();
                 canvas.translate(x, y);
-                canvas.scale(scale, scale);
-                shadowRect.set(-cardW / 2f, -cardH / 2f + dp(10),
-                        cardW / 2f, cardH / 2f + dp(10));
-                shadowPaint.setAlpha((int) (alpha * 0.55f));
-                canvas.drawRoundRect(shadowRect, dp(30), dp(30),
+                shadowRectTmp.set(-cardW / 2f, -cardH / 2f + dp(8),
+                        cardW / 2f, cardH / 2f + dp(8));
+                canvas.drawRoundRect(shadowRectTmp, dp(34), dp(34),
                         shadowPaint);
-                paint.setAlpha(alpha);
+                paint.setAlpha(255);
                 canvas.drawBitmap(cards.get(i), -cardW / 2f, -cardH / 2f,
                         paint);
                 canvas.restore();
             }
-            paint.setAlpha(255);
-            // Indikator titik
-            float dotsY = h - dp(64);
-            float dotsW = (entries.size() - 1) * dp(16);
-            for (int i = 0; i < entries.size(); i++) {
-                dotPaint.setColor(i == focused()
-                        ? Color.WHITE : Color.argb(110, 255, 255, 255));
-                canvas.drawCircle(cx - dotsW / 2f + i * dp(16), dotsY,
-                        i == focused() ? dp(4) : dp(3), dotPaint);
-            }
-            hintPaint.setTextSize(dp(13));
-            canvas.drawText("Geser kiri/kanan · Geser atas untuk tutup · "
-                    + "Ketuk area kosong untuk kembali",
-                    cx, h - dp(34), hintPaint);
+            // Pill Screenshot seperti sistem
+            RectF pill = screenshotPillRect();
+            Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pillBg.setColor(Color.argb(215, 52, 63, 69));
+            canvas.drawRoundRect(pill, pill.height() / 2f,
+                    pill.height() / 2f, pillBg);
+            Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+            txt.setColor(Color.rgb(196, 206, 211));
+            txt.setTextSize(dp(17));
+            txt.setTypeface(Typeface.DEFAULT_BOLD);
+            float tw = txt.measureText("Screenshot");
+            float tx = pill.centerX() - tw / 2f + dp(16);
+            Paint.FontMetrics fm = txt.getFontMetrics();
+            canvas.drawText("Screenshot", tx,
+                    pill.centerY() - (fm.ascent + fm.descent) / 2f, txt);
+            // Ikon crop/screenshot sederhana
+            Paint ic = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ic.setColor(Color.rgb(196, 206, 211));
+            ic.setStyle(Paint.Style.STROKE);
+            ic.setStrokeWidth(dp(2.2f));
+            ic.setStrokeCap(Paint.Cap.ROUND);
+            float ix = tx - dp(34), iy = pill.centerY();
+            float r = dp(9);
+            canvas.drawLine(ix - r, iy - dp(3), ix - r, iy - r, ic);
+            canvas.drawLine(ix - r, iy - r, ix - dp(3), iy - r, ic);
+            canvas.drawLine(ix + dp(3), iy - r, ix + r, iy - r, ic);
+            canvas.drawLine(ix + r, iy - r, ix + r, iy - dp(3), ic);
+            canvas.drawLine(ix + r, iy + dp(3), ix + r, iy + r, ic);
+            canvas.drawLine(ix + r, iy + r, ix + dp(3), iy + r, ic);
+            canvas.drawLine(ix - dp(3), iy + r, ix - r, iy + r, ic);
+            canvas.drawLine(ix - r, iy + r, ix - r, iy + dp(3), ic);
         }
+
+        private final RectF shadowRectTmp = new RectF();
 
         private void animateScrollTo(float target, float velocity) {
             if (animator != null) animator.cancel();
@@ -3510,10 +3656,9 @@ public class MainActivity extends Activity {
                         dismissY = Math.min(0f, dy);
                         invalidate();
                     } else if (dragging) {
-                        float step = cardW * 0.58f;
-                        // Delta mentah supaya 1:1 mengikuti jari
-                        float next = scroll - ((ev.getX() - downX)
-                                - scrollStartX) / step;
+                        // Geser kanan = ke kartu lebih lama di kiri (sistem)
+                        float next = scroll + ((ev.getX() - downX)
+                                - scrollStartX) / step();
                         scrollStartX = ev.getX() - downX;
                         float max = entries.size() - 1;
                         if (next < 0) next *= 0.35f;
@@ -3562,7 +3707,7 @@ public class MainActivity extends Activity {
                     if (dragging) {
                         dragging = false;
                         float target = Math.round(
-                                scroll - velX * 0.45f);
+                                scroll + velX * 0.45f);
                         target = Math.max(0, Math.min(
                                 entries.size() - 1, target));
                         animateScrollTo(target,
@@ -3576,24 +3721,34 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        private float scrollStartX = 0f;
-
         private void handleTap(float x, float y) {
-            float cy = getHeight() * 0.52f;
+            if (screenshotPillRect().contains(x, y)) {
+                saveRecentScreenshot();
+                return;
+            }
+            float cy = cardCenterY();
             if (y < cy - cardH / 2f - dp(16)
                     || y > cy + cardH / 2f + dp(16)) {
                 closeRecents();
                 return;
             }
-            float step = cardW * 0.58f;
-            float rel = (x - getWidth() / 2f) / step + scroll;
+            float rel = scroll - (x - getWidth() / 2f) / step();
             int idx = Math.max(0, Math.min(entries.size() - 1,
                     Math.round(rel)));
-            if (idx == focused()) {
-                launch(entries.get(idx), this);
-            } else {
+            if (idx != focused()) {
                 animateScrollTo(idx, 1.6f);
+                return;
             }
+            // Ketuk header pill kartu fokus = menu seperti chevron sistem
+            float cardLeft = getWidth() / 2f - cardW / 2f;
+            float cardTop = cy - cardH / 2f;
+            if (x >= cardLeft + dp(14) && x <= cardLeft + cardW - dp(14)
+                    && y >= cardTop + dp(14)
+                    && y <= cardTop + dp(14) + dp(52)) {
+                showRecentCardMenu(entries.get(idx));
+                return;
+            }
+            launch(entries.get(idx), this);
         }
     }
 
