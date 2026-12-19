@@ -225,6 +225,7 @@ public class MainActivity extends Activity {
         sanitizePrefs();
         cleanupRemovedRecentData();
         migrateV123();
+        migrateV126();
         applyEdgeToEdge();
         applyRefreshRate();
         buildUi();
@@ -272,6 +273,19 @@ public class MainActivity extends Activity {
             ed.putInt("longPressMs", 450);
         }
         ed.apply();
+    }
+
+    /** v1.26: ketuk dua kali di beranda default-nya tidur dan aktif.
+     *  Migrasi sekali supaya instalasi lama yang aksinya sempat
+     *  berubah ikut memakai default baru; setelah itu pilihan user
+     *  di Settings > Gestures tetap dihormati. */
+    private void migrateV126() {
+        if (prefs.getBoolean("v126Migrated", false)) return;
+        prefs.edit()
+                .putBoolean("v126Migrated", true)
+                .putBoolean("gestureDoubleTap", true)
+                .putString("gestureDoubleTapAction", "sleep")
+                .apply();
     }
 
     /**
@@ -5355,8 +5369,23 @@ public class MainActivity extends Activity {
             pm.getClass().getMethod("goToSleep", long.class)
                     .invoke(pm, System.currentTimeMillis());
         } catch (Exception e) {
-            Toast.makeText(this, "Ketuk dua kali untuk tidur butuh izin sistem di ROM ini",
-                    Toast.LENGTH_SHORT).show();
+            // ROM menolak API sistem: bila root launcher sudah pernah
+            // diizinkan (Ekosistem Mora / clear cache), pakai keyevent
+            // sleep lewat root. Tanpa root jangan memunculkan prompt
+            // tiba-tiba hanya karena ketuk dua kali.
+            if (rootGranted) {
+                runRoot("input keyevent 223", (ok, out) -> {
+                    if (!ok) {
+                        Toast.makeText(this,
+                                "Ketuk dua kali untuk tidur gagal",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } else {
+                Toast.makeText(this,
+                        "Ketuk dua kali untuk tidur butuh izin sistem/root di ROM ini",
+                        Toast.LENGTH_SHORT).show();
+            }
         }
     }
 

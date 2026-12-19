@@ -192,3 +192,7 @@ dibersihkan Android, data/login/file pribadi tidak dihapus).
 Status menampilkan proses, hasil ruang bebas yang bertambah
 (diukur sebelum/sesudah), atau root ditolak/gagal; tombol nonaktif
 selama proses supaya tidak dobel.
+Ketuk dua kali di beranda juga dijadikan default tidur dan aktif
+(migrasi sekali untuk instalasi lama; setelah itu bisa diubah lagi
+di Settings > Gestures). Bila API tidur sistem ditolak ROM dan root
+launcher sudah diizinkan, fallback-nya input keyevent 223 via root.
