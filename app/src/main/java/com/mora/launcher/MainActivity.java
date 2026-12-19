@@ -1,6 +1,7 @@
 package com.mora.launcher;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
@@ -55,7 +56,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -124,6 +127,17 @@ public class MainActivity extends Activity {
     private float velocityY = 0f; // px per ms, negatif = ke atas
     private List<String> frequentCache = null;
     private boolean drawerDirty = true;
+    // Halaman statistik (geser kiri dari beranda)
+    private LinearLayout statsPage, statsContent;
+    private boolean statsOpen = false;
+    private boolean statsDragging = false;
+    private float velocityX = 0f;
+    private float lastTouchX = 0f;
+    private float dragStartDx = 0f;
+    private float dragBaseTranslationX = 0f;
+    private long prevCpuTotal = -1L;
+    private long prevCpuIdle = -1L;
+    private final Runnable statsRunnable = this::statsTick;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
         longPressFired = true;
@@ -223,6 +237,10 @@ public class MainActivity extends Activity {
             // Background teal tetap penuh sampai bawah (di belakang
             // gesture bar), area scroll berhenti di atasnya.
             drawer.setPadding(dp(14), statusInset + dp(10), dp(14), bottom);
+        }
+        if (statsContent != null) {
+            statsContent.setPadding(dp(18), statusInset + dp(28), dp(18),
+                    bottom + dp(24));
         }
         if (settingsContent != null) {
             settingsContent.setPadding(dp(18), statusInset + dp(48), dp(18),
@@ -518,6 +536,8 @@ public class MainActivity extends Activity {
                 });
         home.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
 
+        buildStatsPage(root);
+
         settingsPage = new LinearLayout(this);
         settingsPage.setOrientation(LinearLayout.VERTICAL);
         settingsPage.setBackgroundColor(Color.rgb(13, 21, 18));
@@ -533,6 +553,454 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+    }
+
+    // ---------- Halaman statistik (geser kiri dari beranda) ----------
+    private static class StatCard {
+        TextView value;
+        TextView detail;
+        View barFill;
+        View barSpacer;
+    }
+
+    private StatCard cpuCard, gpuCard, tempCard, ramCard, storageCard;
+
+    private StatCard makeStatCard(LinearLayout parent, String title) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(22, 52, 58));
+        bg.setCornerRadius(dp(24));
+        bg.setStroke(dp(1), Color.argb(45, 255, 255, 255));
+        card.setBackground(bg);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        parent.addView(card, lp);
+
+        TextView t = text(title, 12, Color.rgb(143, 216, 232), true);
+        t.setShadowLayer(0, 0, 0, 0);
+        t.setLetterSpacing(0.12f);
+        card.addView(t);
+
+        StatCard sc = new StatCard();
+        sc.value = text("-", 30, Color.WHITE, true);
+        sc.value.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.topMargin = dp(4);
+        card.addView(sc.value, vlp);
+
+        sc.detail = text("", 13, Color.argb(190, 210, 235, 240), false);
+        sc.detail.setShadowLayer(0, 0, 0, 0);
+        card.addView(sc.detail);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(Color.argb(70, 0, 0, 0));
+        barBg.setCornerRadius(dp(999));
+        bar.setBackground(barBg);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        blp.topMargin = dp(12);
+        sc.barFill = new View(this);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setColor(accentColor());
+        fillBg.setCornerRadius(dp(999));
+        sc.barFill.setBackground(fillBg);
+        bar.addView(sc.barFill, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 0f));
+        sc.barSpacer = new View(this);
+        bar.addView(sc.barSpacer, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        card.addView(bar, blp);
+        return sc;
+    }
+
+    private void setStatBar(StatCard sc, float fraction) {
+        float f = Math.max(0f, Math.min(1f, fraction));
+        LinearLayout.LayoutParams a =
+                (LinearLayout.LayoutParams) sc.barFill.getLayoutParams();
+        LinearLayout.LayoutParams b =
+                (LinearLayout.LayoutParams) sc.barSpacer.getLayoutParams();
+        a.weight = f;
+        b.weight = 1f - f;
+        sc.barFill.setLayoutParams(a);
+        sc.barSpacer.setLayoutParams(b);
+    }
+
+    private void buildStatsPage(FrameLayout root) {
+        statsPage = new LinearLayout(this);
+        statsPage.setOrientation(LinearLayout.VERTICAL);
+        statsPage.setBackgroundColor(Color.rgb(19, 47, 53));
+        statsPage.setVisibility(View.GONE);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        statsContent = new LinearLayout(this);
+        statsContent.setOrientation(LinearLayout.VERTICAL);
+        statsContent.setPadding(dp(18), dp(28), dp(18), dp(24));
+        scroll.addView(statsContent);
+        statsPage.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        TextView title = text("Statistik", 30, Color.WHITE, true);
+        title.setShadowLayer(0, 0, 0, 0);
+        statsContent.addView(title);
+        TextView sub = text("Geser kanan untuk kembali · update tiap detik",
+                13, Color.argb(180, 210, 235, 240), false);
+        sub.setShadowLayer(0, 0, 0, 0);
+        statsContent.addView(sub);
+
+        cpuCard = makeStatCard(statsContent, "CPU");
+        gpuCard = makeStatCard(statsContent, "GPU");
+        tempCard = makeStatCard(statsContent, "SUHU");
+        ramCard = makeStatCard(statsContent, "RAM");
+        storageCard = makeStatCard(statsContent, "MEMORY / STORAGE");
+
+        TextView foot = text(Build.MODEL + " · Android " + Build.VERSION.RELEASE
+                + " · geser kiri dari beranda untuk membuka halaman ini",
+                12, Color.argb(150, 210, 235, 240), false);
+        foot.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = dp(16);
+        statsContent.addView(foot, flp);
+
+        root.addView(statsPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private String readFirstLine(String path) {
+        try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+            String line = br.readLine();
+            return line == null ? null : line.trim();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private long readLong(String path, long fallback) {
+        String s = readFirstLine(path);
+        if (s == null) return fallback;
+        try {
+            return Long.parseLong(s.split("\\s+")[0]);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private void statsTick() {
+        if (!statsOpen) return;
+        updateStats();
+        handler.postDelayed(statsRunnable, 1000);
+    }
+
+    private void updateStats() {
+        updateCpuStat();
+        updateGpuStat();
+        updateTempStat();
+        updateRamStat();
+        updateStorageStat();
+    }
+
+    private void updateCpuStat() {
+        String line = readFirstLine("/proc/stat");
+        int usage = -1;
+        if (line != null && line.startsWith("cpu ")) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length >= 5) {
+                try {
+                    long total = 0;
+                    for (int i = 1; i < parts.length; i++) {
+                        total += Long.parseLong(parts[i]);
+                    }
+                    long idle = Long.parseLong(parts[4])
+                            + (parts.length > 5 ? Long.parseLong(parts[5]) : 0);
+                    if (prevCpuTotal > 0 && total > prevCpuTotal) {
+                        long dTotal = total - prevCpuTotal;
+                        long dIdle = idle - prevCpuIdle;
+                        usage = (int) Math.round(
+                                100.0 * (dTotal - dIdle) / dTotal);
+                    }
+                    prevCpuTotal = total;
+                    prevCpuIdle = idle;
+                } catch (Exception ignored) { }
+            }
+        }
+        int cores = 0;
+        long freqSum = 0;
+        long freqMax = 0;
+        for (int i = 0; i < 8; i++) {
+            long khz = readLong("/sys/devices/system/cpu/cpu" + i
+                    + "/cpufreq/scaling_cur_freq", -1);
+            if (khz > 0) {
+                cores++;
+                freqSum += khz;
+                freqMax = Math.max(freqMax, khz);
+            }
+        }
+        String governor = readFirstLine(
+                "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+        cpuCard.value.setText(usage >= 0 ? usage + "%" : "…");
+        StringBuilder detail = new StringBuilder();
+        if (cores > 0) {
+            detail.append(cores).append(" core · rata-rata ")
+                    .append(freqSum / cores / 1000).append(" MHz · maks ")
+                    .append(freqMax / 1000).append(" MHz");
+        }
+        if (governor != null) {
+            if (detail.length() > 0) detail.append(" · ");
+            detail.append(governor);
+        }
+        cpuCard.detail.setText(detail.length() > 0
+                ? detail.toString() : "Data CPU tidak tersedia");
+        setStatBar(cpuCard, usage >= 0 ? usage / 100f : 0f);
+    }
+
+    private void updateGpuStat() {
+        String busyRaw = readFirstLine(
+                "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage");
+        if (busyRaw == null) {
+            busyRaw = readFirstLine("/sys/class/kgsl/kgsl-3d0/gpubusy");
+        }
+        int busy = -1;
+        if (busyRaw != null) {
+            try {
+                busy = Integer.parseInt(
+                        busyRaw.replace("%", "").trim().split("\\s+")[0]);
+            } catch (Exception ignored) { }
+        }
+        long clk = readLong("/sys/class/kgsl/kgsl-3d0/gpuclk", -1);
+        long maxClk = readLong("/sys/class/kgsl/kgsl-3d0/max_gpuclk", -1);
+        gpuCard.value.setText(busy >= 0 ? busy + "%" : "-");
+        StringBuilder detail = new StringBuilder("Adreno");
+        if (clk > 0) {
+            detail.append(" · ").append(clk / 1000000).append(" MHz");
+            if (maxClk > 0) {
+                detail.append(" / ").append(maxClk / 1000000).append(" MHz");
+            }
+        }
+        if (busy < 0 && clk <= 0) detail.append(" · data GPU tidak tersedia");
+        gpuCard.detail.setText(detail.toString());
+        setStatBar(gpuCard, busy >= 0 ? busy / 100f
+                : (clk > 0 && maxClk > 0 ? (float) clk / maxClk : 0f));
+    }
+
+    private float thermalMax(String... keywords) {
+        float best = -1f;
+        for (int i = 0; i < 48; i++) {
+            String base = "/sys/class/thermal/thermal_zone" + i;
+            String type = readFirstLine(base + "/type");
+            if (type == null) continue;
+            String t = type.toLowerCase(Locale.ROOT);
+            boolean match = false;
+            for (String k : keywords) if (t.contains(k)) match = true;
+            if (!match) continue;
+            long raw = readLong(base + "/temp", -1);
+            if (raw <= 0) continue;
+            float celsius = raw > 1000 ? raw / 1000f : raw;
+            if (celsius > 5 && celsius < 130) best = Math.max(best, celsius);
+        }
+        return best;
+    }
+
+    private void updateTempStat() {
+        float cpu = thermalMax("cpu", "soc", "tsens", "cluster");
+        float gpu = thermalMax("gpu");
+        float battery = -1f;
+        int level = -1;
+        try {
+            Intent bat = registerReceiver(null,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bat != null) {
+                int temp = bat.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                if (temp > 0) battery = temp / 10f;
+                int lv = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                if (lv >= 0) level = lv * 100 / scale;
+            }
+        } catch (Exception ignored) { }
+        float main = cpu > 0 ? cpu : battery;
+        tempCard.value.setText(main > 0
+                ? String.format(Locale.ROOT, "%.1f°C", main) : "-");
+        StringBuilder detail = new StringBuilder();
+        if (cpu > 0) detail.append("CPU ").append(
+                String.format(Locale.ROOT, "%.1f°C", cpu));
+        if (gpu > 0) {
+            if (detail.length() > 0) detail.append(" · ");
+            detail.append("GPU ").append(
+                    String.format(Locale.ROOT, "%.1f°C", gpu));
+        }
+        if (battery > 0) {
+            if (detail.length() > 0) detail.append(" · ");
+            detail.append("Baterai ").append(
+                    String.format(Locale.ROOT, "%.1f°C", battery));
+            if (level >= 0) detail.append(" (").append(level).append("%)");
+        }
+        tempCard.detail.setText(detail.length() > 0
+                ? detail.toString() : "Data suhu tidak tersedia");
+        setStatBar(tempCard, main > 0 ? main / 90f : 0f);
+    }
+
+    private String gb(long bytes) {
+        return String.format(Locale.ROOT, "%.1f GB", bytes / 1073741824.0);
+    }
+
+    private void updateRamStat() {
+        try {
+            ActivityManager am = (ActivityManager)
+                    getSystemService(ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            long used = info.totalMem - info.availMem;
+            int pct = info.totalMem > 0
+                    ? (int) Math.round(100.0 * used / info.totalMem) : 0;
+            ramCard.value.setText(pct + "%");
+            ramCard.detail.setText(gb(used) + " terpakai · " + gb(info.availMem)
+                    + " bebas · total " + gb(info.totalMem));
+            setStatBar(ramCard, pct / 100f);
+        } catch (Exception e) {
+            ramCard.value.setText("-");
+            ramCard.detail.setText("Data RAM tidak tersedia");
+            setStatBar(ramCard, 0f);
+        }
+    }
+
+    private void updateStorageStat() {
+        try {
+            StatFs fs = new StatFs(new File("/data").getPath());
+            long total = fs.getTotalBytes();
+            long free = fs.getAvailableBytes();
+            long used = total - free;
+            int pct = total > 0
+                    ? (int) Math.round(100.0 * used / total) : 0;
+            storageCard.value.setText(pct + "%");
+            storageCard.detail.setText(gb(used) + " terpakai · " + gb(free)
+                    + " bebas · total " + gb(total));
+            setStatBar(storageCard, pct / 100f);
+        } catch (Exception e) {
+            storageCard.value.setText("-");
+            storageCard.detail.setText("Data storage tidak tersedia");
+            setStatBar(storageCard, 0f);
+        }
+    }
+
+    private int statsTravel() {
+        int w = home != null && home.getWidth() > 0 ? home.getWidth()
+                : getResources().getDisplayMetrics().widthPixels;
+        return Math.max(1, w);
+    }
+
+    private float statsProgress() {
+        float p = 1f - statsPage.getTranslationX() / statsTravel();
+        return Math.max(0f, Math.min(1f, p));
+    }
+
+    private void applyStatsProgress() {
+        float p = statsProgress();
+        if (home != null && !drawerOpen) {
+            float scale = 1f - 0.04f * p;
+            home.setScaleX(scale);
+            home.setScaleY(scale);
+            home.setAlpha(1f - 0.25f * p);
+            home.setTranslationX(-dp(24) * p);
+        }
+    }
+
+    private void settleStats(boolean open, float velocity) {
+        statsDragging = false;
+        statsOpen = open;
+        float target = open ? 0f : statsTravel();
+        float distance = Math.abs(target - statsPage.getTranslationX());
+        handler.removeCallbacks(statsRunnable);
+        if (!pref("drawerAnim", true) || distance < 1f) {
+            statsPage.animate().cancel();
+            statsPage.setTranslationX(target);
+            finishStatsSettle(open);
+            return;
+        }
+        float speed = Math.max(1.2f, Math.abs(velocity));
+        long duration = (long) Math.max(150,
+                Math.min(340, distance / speed));
+        statsPage.animate().cancel();
+        statsPage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        statsPage.animate().translationX(target)
+                .setDuration(duration)
+                .setInterpolator(open
+                        ? new PathInterpolator(0.2f, 0f, 0f, 1f)
+                        : new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .setUpdateListener(a -> applyStatsProgress())
+                .withEndAction(() -> finishStatsSettle(open))
+                .start();
+    }
+
+    private void finishStatsSettle(boolean open) {
+        statsPage.setLayerType(View.LAYER_TYPE_NONE, null);
+        if (open) {
+            statsPage.setTranslationX(0f);
+            applyStatsProgress();
+            prevCpuTotal = -1L;
+            updateStats();
+            handler.removeCallbacks(statsRunnable);
+            handler.postDelayed(statsRunnable, 1000);
+        } else {
+            statsPage.setVisibility(View.GONE);
+            statsPage.setTranslationX(0f);
+            handler.removeCallbacks(statsRunnable);
+            if (home != null && !drawerOpen) {
+                home.setScaleX(1f);
+                home.setScaleY(1f);
+                home.setAlpha(1f);
+                home.setTranslationX(0f);
+            }
+        }
+    }
+
+    private void openStats() {
+        if (statsOpen && !statsDragging) return;
+        statsOpen = true;
+        statsPage.setVisibility(View.VISIBLE);
+        statsPage.animate().cancel();
+        statsPage.setTranslationX(statsTravel());
+        applyStatsProgress();
+        settleStats(true, 3.2f);
+    }
+
+    private void closeStats() {
+        if (!statsOpen && !statsDragging) return;
+        settleStats(false, 3.6f);
+    }
+
+    private void beginStatsDrag(float dx) {
+        statsPage.animate().cancel();
+        handler.removeCallbacks(statsRunnable);
+        if (!statsOpen) {
+            statsOpen = true;
+            statsPage.setVisibility(View.VISIBLE);
+            statsPage.setTranslationX(statsTravel());
+            prevCpuTotal = -1L;
+            updateStats();
+        }
+        statsPage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        statsDragging = true;
+        dragStartDx = dx;
+        dragBaseTranslationX = statsPage.getTranslationX();
+        applyStatsProgress();
+    }
+
+    private void dragStatsTo(float dx) {
+        float t = dragBaseTranslationX + (dx - dragStartDx);
+        t = Math.max(0f, Math.min(statsTravel(), t));
+        statsPage.setTranslationX(t);
+        applyStatsProgress();
     }
 
     private void tickClock() {
@@ -996,7 +1464,7 @@ public class MainActivity extends Activity {
                         (java.net.HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2500);
                 conn.setReadTimeout(2500);
-                conn.setRequestProperty("User-Agent", "MoraLauncher/1.7");
+                conn.setRequestProperty("User-Agent", "MoraLauncher/1.8");
                 StringBuilder sb = new StringBuilder();
                 try (java.io.BufferedReader reader = new java.io.BufferedReader(
                         new java.io.InputStreamReader(conn.getInputStream(),
@@ -1849,7 +2317,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.7 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.8 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -2194,15 +2662,17 @@ public class MainActivity extends Activity {
                 downX = ev.getX();
                 downY = ev.getY();
                 lastTouchY = ev.getY();
+                lastTouchX = ev.getX();
                 lastTouchTime = ev.getEventTime();
                 velocityY = 0f;
+                velocityX = 0f;
                 swipeHandled = false;
                 longPressFired = false;
                 handler.removeCallbacks(longPressRunnable);
                 // Input tanpa buffering: drag terasa 1:1 di 120Hz.
                 if (drawerOpen && drawer != null) drawer.requestUnbufferedDispatch(ev);
                 else if (home != null) home.requestUnbufferedDispatch(ev);
-                if (!drawerOpen && !settingsOpen && pref("gestureLongPress", true)
+                if (!drawerOpen && !statsOpen && !settingsOpen && pref("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
                     handler.postDelayed(longPressRunnable,
                             prefs.getInt("longPressMs", 650));
@@ -2214,22 +2684,66 @@ public class MainActivity extends Activity {
                 long dt = Math.max(1L, ev.getEventTime() - lastTouchTime);
                 float instVel = (ev.getY() - lastTouchY) / dt;
                 velocityY = velocityY * 0.65f + instVel * 0.35f;
+                float instVelX = (ev.getX() - lastTouchX) / dt;
+                velocityX = velocityX * 0.65f + instVelX * 0.35f;
                 lastTouchY = ev.getY();
+                lastTouchX = ev.getX();
                 lastTouchTime = ev.getEventTime();
                 if (Math.abs(dx) > dp(14) || Math.abs(dy) > dp(14)) {
                     handler.removeCallbacks(longPressRunnable);
                 }
                 if (longPressFired) return true;
+                if (statsDragging) {
+                    dragStatsTo(dx);
+                    return true;
+                }
+                if (statsDragging) {
+                    boolean open;
+                    if (velocityX < -0.55f) open = true;
+                    else if (velocityX > 0.55f) open = false;
+                    else open = statsProgress() > 0.35f;
+                    settleStats(open, Math.abs(velocityX) + 0.9f);
+                    swipeHandled = false;
+                    longPressFired = false;
+                    return true;
+                }
                 if (drawerDragging) {
                     dragDrawerTo(dy);
                     return true;
                 }
                 if (swipeHandled) return true;
+                // Geser kiri dari beranda = halaman statistik,
+                // geser kanan di statistik = kembali, mengikuti jari.
+                boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.4f;
+                if (horizontal && !drawerOpen && pref("drawerAnim", true)) {
+                    if (!statsOpen && dx < -dp(14)) {
+                        beginStatsDrag(dx);
+                        dragStatsTo(dx);
+                        swipeHandled = true;
+                        sendCancel(ev);
+                        return true;
+                    }
+                    if (statsOpen && dx > dp(14)) {
+                        beginStatsDrag(dx);
+                        dragStatsTo(dx);
+                        swipeHandled = true;
+                        sendCancel(ev);
+                        return true;
+                    }
+                }
+                if (horizontal && !drawerOpen && !pref("drawerAnim", true)
+                        && Math.abs(dx) > dp(56)) {
+                    if (!statsOpen && dx < 0) openStats();
+                    else if (statsOpen && dx > 0) closeStats();
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
                 boolean vertical = Math.abs(dy) > Math.abs(dx) * 1.4f;
                 if (!vertical) break;
                 // Buka drawer: drag mengikuti jari sejak slop kecil,
                 // seperti Lawnchair, bukan menunggu ambang besar.
-                if (!drawerOpen && dy < -dp(12)
+                if (!drawerOpen && !statsOpen && dy < -dp(12)
                         && pref("gestureSwipeUp", true)
                         && pref("drawerAnim", true)) {
                     beginDrawerDrag(dy);
@@ -2238,7 +2752,7 @@ public class MainActivity extends Activity {
                     sendCancel(ev);
                     return true;
                 }
-                if (!drawerOpen && dy < -dp(48)
+                if (!drawerOpen && !statsOpen && dy < -dp(48)
                         && pref("gestureSwipeUp", true)) {
                     openDrawer(false);
                     swipeHandled = true;
@@ -2265,7 +2779,7 @@ public class MainActivity extends Activity {
                         return true;
                     }
                 }
-                if (!drawerOpen && dy > dp(48)
+                if (!drawerOpen && !statsOpen && dy > dp(48)
                         && pref("gestureSwipeDown", true)
                         && downY < home.getHeight() * 0.4f) {
                     expandNotifications();
@@ -2378,6 +2892,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        closeStats();
         closeDrawer();
     }
 
@@ -2385,7 +2900,8 @@ public class MainActivity extends Activity {
         if (settingsOpen) {
             if (settingsCategory != null) showSettingsList();
             else closeSettings();
-        } else if (drawerOpen && searchActive()) cancelSearch();
+        } else if (statsOpen) closeStats();
+        else if (drawerOpen && searchActive()) cancelSearch();
         else if (drawerOpen) closeDrawer();
     }
 

@@ -11,6 +11,10 @@ GitHub di sini (fork ditolak 403, source melebihi batas snapshot push).
 
 Fitur:
 - Beranda: jam, tanggal, kartu baterai/storage, pencarian, pin aplikasi,
+  geser kiri membuka halaman Statistik (CPU %, frekuensi/governor, GPU
+  Adreno busy/clock, suhu CPU/GPU/baterai, RAM, memory/storage) dengan
+  data real dari /proc, sysfs kgsl/thermal, dan ActivityManager, update
+  tiap detik hanya saat halaman terbuka, geser kanan/Back untuk kembali,
   dock, search bar Fennec (ikon Fennec asli) di bawah dock
 - Drawer dark-teal seperti screenshot: handle, search pill besar 64dp
   sebesar Lawnchair, background memanjang edge-to-edge ke belakang
