@@ -58,3 +58,9 @@ saran web, saran + All apps tetap tampil saat query kosong; keyboard hanya muncu
 
 Build: GitHub Actions (branch mora-launcher di repo moraAudio,
 workflow CI yang sudah ada), `./gradlew assembleDebug` setara lokal.
+
+v1.9: perbaiki halaman Statistik stuck setengah saat swipe kiri
+(handler lepas jari hilang), swipe drawer yang kadang gagal
+(animasi yang disela drag tidak lagi menyembunyikan drawer,
+ambang arah lebih longgar, pemulihan drag yang UP-nya hilang),
+dan poles animasi settle emphasized + sudut membulat Statistik.

@@ -120,6 +120,9 @@ public class MainActivity extends Activity {
     // Drag drawer mengikuti jari (ala Lawnchair): posisi, kecepatan,
     // dan titik mulai drag untuk hitung progress 0..1.
     private boolean drawerDragging = false;
+    private boolean drawerDragWasOpen = false;
+    private boolean drawerSettling = false;
+    private int drawerAnimGen = 0;
     private float dragStartDy = 0f;
     private float dragBaseTranslation = 0f;
     private float lastTouchY = 0f;
@@ -131,6 +134,9 @@ public class MainActivity extends Activity {
     private LinearLayout statsPage, statsContent;
     private boolean statsOpen = false;
     private boolean statsDragging = false;
+    private boolean statsDragWasOpen = false;
+    private boolean statsSettling = false;
+    private int statsAnimGen = 0;
     private float velocityX = 0f;
     private float lastTouchX = 0f;
     private float dragStartDx = 0f;
@@ -140,6 +146,8 @@ public class MainActivity extends Activity {
     private final Runnable statsRunnable = this::statsTick;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
+        if (swipeHandled || drawerDragging || statsDragging
+                || drawerOpen || statsOpen) return;
         longPressFired = true;
         if (home != null) home.performHapticFeedback(
                 android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -636,7 +644,12 @@ public class MainActivity extends Activity {
     private void buildStatsPage(FrameLayout root) {
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
-        statsPage.setBackgroundColor(Color.rgb(19, 47, 53));
+        GradientDrawable statsBg = new GradientDrawable();
+        statsBg.setColor(Color.rgb(19, 47, 53));
+        float r = dp(28);
+        statsBg.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
+        statsPage.setBackground(statsBg);
+        statsPage.setElevation(dp(16));
         statsPage.setVisibility(View.GONE);
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -918,27 +931,35 @@ public class MainActivity extends Activity {
     private void settleStats(boolean open, float velocity) {
         statsDragging = false;
         statsOpen = open;
+        final int gen = ++statsAnimGen;
+        statsSettling = true;
         float target = open ? 0f : statsTravel();
         float distance = Math.abs(target - statsPage.getTranslationX());
         handler.removeCallbacks(statsRunnable);
         if (!pref("drawerAnim", true) || distance < 1f) {
             statsPage.animate().cancel();
             statsPage.setTranslationX(target);
+            statsSettling = false;
             finishStatsSettle(open);
             return;
         }
-        float speed = Math.max(1.2f, Math.abs(velocity));
-        long duration = (long) Math.max(150,
-                Math.min(340, distance / speed));
+        float speed = Math.max(1.6f, Math.abs(velocity));
+        long duration = (long) Math.max(180,
+                Math.min(360, distance / speed));
         statsPage.animate().cancel();
         statsPage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         statsPage.animate().translationX(target)
                 .setDuration(duration)
-                .setInterpolator(open
-                        ? new PathInterpolator(0.2f, 0f, 0f, 1f)
-                        : new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
                 .setUpdateListener(a -> applyStatsProgress())
-                .withEndAction(() -> finishStatsSettle(open))
+                // Cancel (drag baru menyela) juga memicu end action:
+                // generasi lama tidak boleh menyembunyikan halaman.
+                .withEndAction(() -> {
+                    if (gen == statsAnimGen && !statsDragging) {
+                        statsSettling = false;
+                        finishStatsSettle(open);
+                    }
+                })
                 .start();
     }
 
@@ -965,30 +986,42 @@ public class MainActivity extends Activity {
     }
 
     private void openStats() {
-        if (statsOpen && !statsDragging) return;
+        if (statsOpen && !statsDragging && !statsSettling) return;
+        boolean wasGone = statsPage.getVisibility() != View.VISIBLE;
         statsOpen = true;
         statsPage.setVisibility(View.VISIBLE);
-        statsPage.animate().cancel();
-        statsPage.setTranslationX(statsTravel());
+        if (wasGone) statsPage.setTranslationX(statsTravel());
         applyStatsProgress();
         settleStats(true, 3.2f);
     }
 
     private void closeStats() {
-        if (!statsOpen && !statsDragging) return;
+        if (statsPage.getVisibility() != View.VISIBLE) {
+            statsOpen = false;
+            statsDragging = false;
+            return;
+        }
         settleStats(false, 3.6f);
     }
 
     private void beginStatsDrag(float dx) {
+        statsAnimGen++;
+        statsSettling = false;
         statsPage.animate().cancel();
         handler.removeCallbacks(statsRunnable);
-        if (!statsOpen) {
-            statsOpen = true;
+        statsDragWasOpen = statsPage.getVisibility() == View.VISIBLE
+                && statsProgress() > 0.85f;
+        if (statsPage.getVisibility() != View.VISIBLE) {
             statsPage.setVisibility(View.VISIBLE);
             statsPage.setTranslationX(statsTravel());
             prevCpuTotal = -1L;
-            updateStats();
+            // Baca /proc+sysfs ditunda sebentar: frame drag pertama
+            // tidak boleh hitch gara-gara update statistik.
+            handler.postDelayed(() -> {
+                if (statsOpen) updateStats();
+            }, 90);
         }
+        statsOpen = true;
         statsPage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         statsDragging = true;
         dragStartDx = dx;
@@ -2534,27 +2567,33 @@ public class MainActivity extends Activity {
     private void settleDrawer(boolean open, float velocity) {
         drawerDragging = false;
         drawerOpen = open;
+        final int gen = ++drawerAnimGen;
+        drawerSettling = true;
         float target = open ? 0f : drawerTravel();
         float distance = Math.abs(target - drawer.getTranslationY());
         if (!pref("drawerAnim", true) || distance < 1f) {
             drawer.animate().cancel();
             drawer.setTranslationY(target);
             applyDrawerProgress();
+            drawerSettling = false;
             finishSettle(open);
             return;
         }
-        float speed = Math.max(0.9f, Math.abs(velocity)); // px/ms
-        long duration = (long) Math.max(160,
-                Math.min(360, distance / speed));
+        float speed = Math.max(1.4f, Math.abs(velocity)); // px/ms
+        long duration = (long) Math.max(180,
+                Math.min(380, distance / speed));
         drawer.animate().cancel();
         drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         drawer.animate().translationY(target)
                 .setDuration(duration)
-                .setInterpolator(open
-                        ? new PathInterpolator(0.2f, 0f, 0f, 1f)
-                        : new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
                 .setUpdateListener(a -> applyDrawerProgress())
-                .withEndAction(() -> finishSettle(open))
+                .withEndAction(() -> {
+                    if (gen == drawerAnimGen && !drawerDragging) {
+                        drawerSettling = false;
+                        finishSettle(open);
+                    }
+                })
                 .start();
     }
 
@@ -2580,12 +2619,12 @@ public class MainActivity extends Activity {
     }
 
     private void openDrawer(boolean focusSearch) {
-        if (drawerOpen && !drawerDragging) return;
+        if (drawerOpen && !drawerDragging && !drawerSettling) return;
+        boolean wasGone = drawer.getVisibility() != View.VISIBLE;
         drawerOpen = true;
-        prepareDrawerOpen();
+        if (wasGone) prepareDrawerOpen();
         if (pref("drawerAnim", true)) {
-            drawer.animate().cancel();
-            drawer.setTranslationY(drawerTravel());
+            if (wasGone) drawer.setTranslationY(drawerTravel());
             applyDrawerProgress();
             settleDrawer(true, 3.2f);
         } else {
@@ -2597,7 +2636,11 @@ public class MainActivity extends Activity {
     }
 
     private void closeDrawer() {
-        if (!drawerOpen && !drawerDragging) return;
+        if (drawer.getVisibility() != View.VISIBLE) {
+            drawerOpen = false;
+            drawerDragging = false;
+            return;
+        }
         hideKeyboard();
         if (webSuggestBox != null) webSuggestBox.setVisibility(View.GONE);
         settleDrawer(false, 3.6f);
@@ -2605,12 +2648,16 @@ public class MainActivity extends Activity {
 
     /** Mulai drag drawer mengikuti jari dari posisi saat ini. */
     private void beginDrawerDrag(float dy) {
+        drawerAnimGen++;
+        drawerSettling = false;
         drawer.animate().cancel();
-        if (!drawerOpen) {
-            drawerOpen = true;
+        drawerDragWasOpen = drawer.getVisibility() == View.VISIBLE
+                && drawerProgress() > 0.85f;
+        if (drawer.getVisibility() != View.VISIBLE) {
             prepareDrawerOpen();
             drawer.setTranslationY(drawerTravel());
         }
+        drawerOpen = true;
         drawerDragging = true;
         dragStartDy = dy;
         dragBaseTranslation = drawer.getTranslationY();
@@ -2659,6 +2706,14 @@ public class MainActivity extends Activity {
         if (settingsOpen) return super.dispatchTouchEvent(ev);
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                // Pemulihan: drag lama yang UP-nya hilang (gesture sistem)
+                // jangan sampai mengunci swipe berikutnya.
+                if (statsDragging) {
+                    settleStats(statsProgress() > 0.35f, 2.2f);
+                }
+                if (drawerDragging) {
+                    settleDrawer(drawerProgress() > 0.35f, 2.2f);
+                }
                 downX = ev.getX();
                 downY = ev.getY();
                 lastTouchY = ev.getY();
@@ -2671,6 +2726,7 @@ public class MainActivity extends Activity {
                 handler.removeCallbacks(longPressRunnable);
                 // Input tanpa buffering: drag terasa 1:1 di 120Hz.
                 if (drawerOpen && drawer != null) drawer.requestUnbufferedDispatch(ev);
+                else if (statsOpen && statsPage != null) statsPage.requestUnbufferedDispatch(ev);
                 else if (home != null) home.requestUnbufferedDispatch(ev);
                 if (!drawerOpen && !statsOpen && !settingsOpen && pref("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
@@ -2689,22 +2745,12 @@ public class MainActivity extends Activity {
                 lastTouchY = ev.getY();
                 lastTouchX = ev.getX();
                 lastTouchTime = ev.getEventTime();
-                if (Math.abs(dx) > dp(14) || Math.abs(dy) > dp(14)) {
+                if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) {
                     handler.removeCallbacks(longPressRunnable);
                 }
                 if (longPressFired) return true;
                 if (statsDragging) {
                     dragStatsTo(dx);
-                    return true;
-                }
-                if (statsDragging) {
-                    boolean open;
-                    if (velocityX < -0.55f) open = true;
-                    else if (velocityX > 0.55f) open = false;
-                    else open = statsProgress() > 0.35f;
-                    settleStats(open, Math.abs(velocityX) + 0.9f);
-                    swipeHandled = false;
-                    longPressFired = false;
                     return true;
                 }
                 if (drawerDragging) {
@@ -2714,16 +2760,16 @@ public class MainActivity extends Activity {
                 if (swipeHandled) return true;
                 // Geser kiri dari beranda = halaman statistik,
                 // geser kanan di statistik = kembali, mengikuti jari.
-                boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.4f;
+                boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
                 if (horizontal && !drawerOpen && pref("drawerAnim", true)) {
-                    if (!statsOpen && dx < -dp(14)) {
+                    if (!statsOpen && dx < -dp(10)) {
                         beginStatsDrag(dx);
                         dragStatsTo(dx);
                         swipeHandled = true;
                         sendCancel(ev);
                         return true;
                     }
-                    if (statsOpen && dx > dp(14)) {
+                    if (statsOpen && dx > dp(10)) {
                         beginStatsDrag(dx);
                         dragStatsTo(dx);
                         swipeHandled = true;
@@ -2739,11 +2785,11 @@ public class MainActivity extends Activity {
                     sendCancel(ev);
                     return true;
                 }
-                boolean vertical = Math.abs(dy) > Math.abs(dx) * 1.4f;
+                boolean vertical = Math.abs(dy) > Math.abs(dx) * 1.15f;
                 if (!vertical) break;
                 // Buka drawer: drag mengikuti jari sejak slop kecil,
                 // seperti Lawnchair, bukan menunggu ambang besar.
-                if (!drawerOpen && !statsOpen && dy < -dp(12)
+                if (!drawerOpen && !statsOpen && dy < -dp(10)
                         && pref("gestureSwipeUp", true)
                         && pref("drawerAnim", true)) {
                     beginDrawerDrag(dy);
@@ -2762,7 +2808,7 @@ public class MainActivity extends Activity {
                 // Tutup drawer: tarik ke bawah saat di paling atas.
                 // Tarikan kecil lalu lepas = kembali terbuka (settle),
                 // jadi tidak sensitif seperti keluhan sebelumnya.
-                if (drawerOpen && dy > dp(12) && drawerAtTop()
+                if (drawerOpen && dy > dp(10) && drawerAtTop()
                         && pref("drawerAnim", true)) {
                     if (searchActive()) {
                         if (dy > dp(24)) {
@@ -2789,23 +2835,60 @@ public class MainActivity extends Activity {
                 }
                 break;
             }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                // Jari kedua: akhiri drag dengan settle, jangan stuck.
                 handler.removeCallbacks(longPressRunnable);
+                if (statsDragging) {
+                    settleStats(statsProgress()
+                            > (statsDragWasOpen ? 0.65f : 0.28f), 2.2f);
+                    swipeHandled = false;
+                    return true;
+                }
+                if (drawerDragging) {
+                    settleDrawer(drawerProgress()
+                            > (drawerDragWasOpen ? 0.65f : 0.28f), 2.2f);
+                    swipeHandled = false;
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                handler.removeCallbacks(longPressRunnable);
+                boolean cancelled =
+                        ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                // Jari berhenti sebelum lepas: kecepatan lama tidak
+                // boleh melempar halaman sendiri.
+                if (cancelled
+                        || ev.getEventTime() - lastTouchTime > 90L) {
+                    velocityX = 0f;
+                    velocityY = 0f;
+                }
+                if (statsDragging) {
+                    boolean open;
+                    if (velocityX < -0.35f) open = true;
+                    else if (velocityX > 0.35f) open = false;
+                    else open = statsProgress()
+                            > (statsDragWasOpen ? 0.65f : 0.28f);
+                    settleStats(open, Math.abs(velocityX) + 1.2f);
+                    swipeHandled = false;
+                    longPressFired = false;
+                    return true;
+                }
                 if (drawerDragging) {
                     // Keputusan dari kecepatan lemparan + progress,
                     // sama seperti fling Lawnchair.
                     boolean open;
-                    if (velocityY < -0.55f) open = true;
-                    else if (velocityY > 0.55f) open = false;
-                    else open = drawerProgress() > 0.35f;
+                    if (velocityY < -0.35f) open = true;
+                    else if (velocityY > 0.35f) open = false;
+                    else open = drawerProgress()
+                            > (drawerDragWasOpen ? 0.65f : 0.28f);
                     if (!open) {
                         hideKeyboard();
                         if (webSuggestBox != null) {
                             webSuggestBox.setVisibility(View.GONE);
                         }
                     }
-                    settleDrawer(open, Math.abs(velocityY) + 0.9f);
+                    settleDrawer(open, Math.abs(velocityY) + 1.2f);
                     swipeHandled = false;
                     longPressFired = false;
                     return true;
@@ -2816,6 +2899,7 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 break;
+            }
         }
         return super.dispatchTouchEvent(ev);
     }
