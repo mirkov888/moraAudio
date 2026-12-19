@@ -138,3 +138,10 @@ layar/gesture bar. Padding bawah drawer kini inset gesture (fallback
 24dp bila ROM melaporkan 0) + 28dp, padding bawah konten scroll
 48dp, dan tinggi grid diberi ruang aman 16dp, jadi baris terakhir
 bisa scroll sampai utuh di atas gesture bar.
+
+v1.21: tombol on/off drag bebas ikon beranda di menu tekan lama
+("Drag bebas: Nyala/Mati", ketuk langsung ganti tanpa menutup menu)
+selain toggle di Settings > Home screen. Saat mati, ikon snap ke
+grid simetris: kolom sama lebar, sel di tengah kolom, baris terakhir
+tidak penuh dipusatkan, margin kiri/kanan sama; transisi dianimasikan
+dari posisi lama. Saat nyala lagi, posisi bebas tersimpan kembali.

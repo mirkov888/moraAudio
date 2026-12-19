@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
     private View dragView;
     private AppEntry dragEntry;
     private boolean draggingIcon = false;
+    private boolean snapAnimate = false;
     private float dragOffX, dragOffY;
     private TextView clockView, dateView, glanceView;
     private EditText searchBox;
@@ -1398,11 +1399,43 @@ public class MainActivity extends Activity {
         prefs.edit().putString("homePos", sb.toString()).apply();
     }
 
+    private boolean freeDrag() { return pref("freePos", true); }
+
+    private String freeDragLabel() {
+        return freeDrag() ? "Drag bebas: Nyala" : "Drag bebas: Mati";
+    }
+
+    /** Tombol on/off drag bebas (menu tekan lama + Settings).
+     *  Mati: ikon snap ke grid simetris. Nyala: posisi bebas
+     *  tersimpan kembali. Transisi dianimasikan dari posisi lama. */
+    private void setFreeDrag(boolean on) {
+        if (freeDrag() == on) return;
+        prefs.edit().putBoolean("freePos", on).apply();
+        snapAnimate = true;
+        rebuildHomeCanvas();
+        toast(on ? "Drag bebas nyala, tekan lama ikon lalu geser"
+                : "Drag bebas mati, ikon snap ke grid simetris");
+    }
+
     private void rebuildHomeCanvas() {
         if (homeCanvas == null || draggingIcon) return;
         if (homeCanvas.getWidth() == 0) {
             homeCanvas.post(this::rebuildHomeCanvas);
             return;
+        }
+        // Posisi lama per paket untuk animasi snap saat toggle.
+        java.util.Map<String, int[]> oldPos = new java.util.HashMap<>();
+        if (snapAnimate) {
+            for (int i = 0; i < homeCanvas.getChildCount(); i++) {
+                View child = homeCanvas.getChildAt(i);
+                Object tag = child.getTag();
+                if (tag instanceof Holder && ((Holder) tag).entry != null) {
+                    FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams)
+                            child.getLayoutParams();
+                    oldPos.put(((Holder) tag).entry.pkg,
+                            new int[]{olp.leftMargin, olp.topMargin});
+                }
+            }
         }
         homeCanvas.removeAllViews();
         Set<String> hidden = csvSet("hidden");
@@ -1410,13 +1443,18 @@ public class MainActivity extends Activity {
         for (AppEntry e : entriesFor(csvSet("pinned"))) {
             if (!hidden.contains(e.pkg)) pinned.add(e);
         }
-        java.util.Map<String, float[]> pos = pref("freePos", true)
+        boolean free = freeDrag();
+        java.util.Map<String, float[]> pos = free
                 ? homePositions() : new java.util.HashMap<>();
         int canvasW = homeCanvas.getWidth();
         int canvasH = Math.max(homeCanvas.getHeight(), dp(200));
         int cellW = dp(78);
         int cellH = dp(showLabels() ? 94 : 78);
         int cols = Math.max(1, cols());
+        // Grid simetris: tiap kolom sama lebar, sel di tengah
+        // kolomnya, baris terakhir yang tidak penuh dipusatkan
+        // sebagai grup. Margin kiri/kanan selalu sama (v1.21).
+        int slotW = canvasW / cols;
         for (int i = 0; i < pinned.size(); i++) {
             AppEntry e = pinned.get(i);
             View cell = makeCell(e, true);
@@ -1428,8 +1466,9 @@ public class MainActivity extends Activity {
             } else {
                 int col = i % cols;
                 int row = i / cols;
-                x = cols == 1 ? (canvasW - cellW) / 2
-                        : col * Math.max(0, canvasW - cellW) / (cols - 1);
+                int rowItems = Math.min(cols, pinned.size() - row * cols);
+                int rowStart = (canvasW - rowItems * slotW) / 2;
+                x = rowStart + col * slotW + (slotW - cellW) / 2;
                 y = row * (cellH + dp(12));
             }
             x = Math.max(0, Math.min(x, Math.max(0, canvasW - cellW)));
@@ -1438,10 +1477,23 @@ public class MainActivity extends Activity {
                     new FrameLayout.LayoutParams(cellW, cellH);
             lp.leftMargin = x;
             lp.topMargin = y;
-            nudgeIfStacked(cell, lp);
+            // Nudge hanya mode bebas; mode grid harus tetap simetris.
+            if (free) nudgeIfStacked(cell, lp);
             attachHomeDrag(cell, e);
             homeCanvas.addView(cell, lp);
+            int[] old = oldPos.get(e.pkg);
+            if (snapAnimate && old != null
+                    && (old[0] != lp.leftMargin || old[1] != lp.topMargin)) {
+                cell.setTranslationX(old[0] - lp.leftMargin);
+                cell.setTranslationY(old[1] - lp.topMargin);
+                cell.animate().translationX(0f).translationY(0f)
+                        .setDuration(280)
+                        .setInterpolator(new PathInterpolator(
+                                0.05f, 0.7f, 0.1f, 1f))
+                        .start();
+            }
         }
+        snapAnimate = false;
     }
 
     /**
@@ -2575,8 +2627,9 @@ public class MainActivity extends Activity {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
         String[] items = {"Wallpapers", "Apps list", iconThemeLabel(),
-                "Aplikasi tersembunyi", "Home settings", "Dot notifikasi"};
-        String[] icons = {"▦", "⠿", "◐", "◑", "⌂", "●"};
+                freeDragLabel(), "Aplikasi tersembunyi", "Home settings",
+                "Dot notifikasi"};
+        String[] icons = {"▦", "⠿", "◐", "✥", "◑", "⌂", "●"};
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
@@ -2617,6 +2670,13 @@ public class MainActivity extends Activity {
                 row.setOnClickListener(v -> {
                     setMonoIcons(!monoIcons());
                     label.setText(iconThemeLabel());
+                });
+            } else if (which == 3) {
+                // Tombol on/off drag bebas: ketuk langsung ganti, menu
+                // tetap terbuka, ikon snap grid simetris saat mati.
+                row.setOnClickListener(v -> {
+                    setFreeDrag(!freeDrag());
+                    label.setText(freeDragLabel());
                 });
             } else {
                 row.setOnClickListener(v -> {
@@ -2729,9 +2789,10 @@ public class MainActivity extends Activity {
                 break;
             case 1: openDrawer(false); break;
             case 2: setMonoIcons(!monoIcons()); break;
-            case 3: showHidden(); break;
-            case 4: openSettings(); break;
-            case 5:
+            case 3: setFreeDrag(!freeDrag()); break;
+            case 4: showHidden(); break;
+            case 5: openSettings(); break;
+            case 6:
                 startActivity(new Intent(
                         "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                 break;
@@ -3018,9 +3079,13 @@ public class MainActivity extends Activity {
                 toggleRow(card, "Tema ikon GrapheneOS",
                         "Nyala: mono hitam-putih. Mati: ikon asli",
                         "monoIcons", true, this::applyIconTheme);
-                toggleRow(card, "Posisi bebas (drag & drop)",
-                        "Tekan lama ikon beranda lalu geser ke mana pun",
-                        "freePos", true, this::rebuildHomeCanvas);
+                toggleRow(card, "Drag bebas ikon (on/off)",
+                        "Nyala: tekan lama lalu geser ke mana pun. "
+                                + "Mati: ikon snap ke grid simetris",
+                        "freePos", true, () -> {
+                            snapAnimate = true;
+                            rebuildHomeCanvas();
+                        });
                 valueRow(card, "Atur ulang posisi ikon",
                         "Kembali ke susunan grid", () -> {
                             prefs.edit().remove("homePos").apply();
@@ -3166,7 +3231,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.20 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.21 · dibuat oleh Mora", null);
                 valueRow(card, "Native core", NativeCore.version()
                         + " · pencarian, ikon, statistik, backup", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
