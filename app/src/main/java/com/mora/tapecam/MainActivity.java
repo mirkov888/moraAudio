@@ -36,7 +36,6 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Log;
@@ -72,7 +71,10 @@ import java.util.Random;
  * Mora TapeCam - retro VHS camcorder camera.
  * Preview overlay imitates a tape camcorder (REC, timestamp, tape counter,
  * scanlines, noise). Photos are post-processed with a tape filter and a
- * burned-in timestamp. Video is recorded with MediaRecorder.
+ * burned-in timestamp. Video is recorded clean to a temp file, then
+ * transcoded (TapeTranscoder) so the tape effect, REC, counter and
+ * timestamp are burned into the saved file; on transcode failure the
+ * clean original is saved instead so a recording is never lost.
  */
 public class MainActivity extends Activity {
     private static final String TAG = "MoraTapeCam";
@@ -109,10 +111,15 @@ public class MainActivity extends Activity {
 
     private MediaRecorder recorder;
     private boolean recording = false;
+    private boolean processing = false;
     private long recordStartMs = 0;
-    private Uri videoUri;
-    private ParcelFileDescriptor videoPfd;
-    private File videoFile;
+    private File tempVideoFile;
+    private String videoName;
+    private int lockedFilter = 0;
+    private boolean lockedTimestamp = true;
+    private long recordStartWallMs = 0;
+    private Runnable pendingRecordStart;
+    private TextView statusLabel;
 
     private final Handler ui = new Handler();
     private final Runnable ticker = new Runnable() {
@@ -165,6 +172,19 @@ public class MainActivity extends Activity {
         root.addView(overlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        statusLabel = new TextView(this);
+        statusLabel.setTextColor(0xFFFFD24A);
+        statusLabel.setTextSize(17);
+        statusLabel.setTypeface(android.graphics.Typeface.MONOSPACE,
+                android.graphics.Typeface.BOLD);
+        statusLabel.setBackgroundColor(0xAA000000);
+        statusLabel.setPadding(dp(16), dp(12), dp(16), dp(12));
+        statusLabel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        statusLp.gravity = Gravity.CENTER;
+        root.addView(statusLabel, statusLp);
+
         // Top row: filter name + timestamp toggle
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -180,6 +200,7 @@ public class MainActivity extends Activity {
         top.addView(filterLabel);
         Button tsBtn = tapeButton("DATE");
         tsBtn.setOnClickListener(v -> {
+            if (recording || processing) { toast("DATE terkunci saat REC"); return; }
             showTimestamp = !showTimestamp;
             toast(showTimestamp ? "Timestamp ON" : "Timestamp OFF");
         });
@@ -239,6 +260,7 @@ public class MainActivity extends Activity {
     }
 
     private void cycleFilter() {
+        if (recording || processing) { toast("Filter terkunci saat REC"); return; }
         filterIndex = (filterIndex + 1) % FILTERS.length;
         filterLabel.setText(FILTERS[filterIndex]);
         overlay.invalidate();
@@ -317,7 +339,7 @@ public class MainActivity extends Activity {
             if (map != null) {
                 previewSize = chooseSize(map.getOutputSizes(SurfaceTexture.class), 1920, 1080);
                 photoSize = chooseSize(map.getOutputSizes(ImageFormat.JPEG), 4000, 3000);
-                videoSize = chooseSize(map.getOutputSizes(MediaRecorder.class), 1920, 1080);
+                videoSize = chooseSize(map.getOutputSizes(MediaRecorder.class), 1280, 720);
             }
             if (imageReader != null) imageReader.close();
             imageReader = ImageReader.newInstance(photoSize.getWidth(), photoSize.getHeight(),
@@ -411,7 +433,7 @@ public class MainActivity extends Activity {
     }
 
     private void flipCamera() {
-        if (recording) { toast("Stop rekaman dulu"); return; }
+        if (recording || processing) { toast("Stop rekaman dulu"); return; }
         frontCamera = !frontCamera;
         torchOn = false;
         closeCamera();
@@ -446,6 +468,11 @@ public class MainActivity extends Activity {
                         s.setRepeatingRequest(previewBuilder.build(), null, camHandler);
                     } catch (CameraAccessException e) {
                         Log.e(TAG, "repeating", e);
+                    }
+                    if (pendingRecordStart != null) {
+                        Runnable r = pendingRecordStart;
+                        pendingRecordStart = null;
+                        camHandler.post(r);
                     }
                 }
                 @Override public void onConfigureFailed(CameraCaptureSession s) {
@@ -653,6 +680,7 @@ public class MainActivity extends Activity {
     // ---------- video ----------
 
     private void toggleRecording() {
+        if (processing) { toast("Memproses tape, tunggu sebentar"); return; }
         if (recording) stopRecording();
         else startRecording();
     }
@@ -665,30 +693,19 @@ public class MainActivity extends Activity {
             return;
         }
         try {
+            lockedFilter = filterIndex;
+            lockedTimestamp = showTimestamp;
+            videoName = "TAPE_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+                    .format(new Date()) + ".mp4";
+            tempVideoFile = new File(getCacheDir(), "tapecam_raw.mp4");
+            if (tempVideoFile.exists()) tempVideoFile.delete();
+
             recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            String name = "TAPE_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-                    .format(new Date()) + ".mp4";
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Video.Media.DISPLAY_NAME, name);
-            values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-            values.put(MediaStore.Video.Media.RELATIVE_PATH,
-                    Environment.DIRECTORY_MOVIES + "/MoraTapeCam");
-            values.put(MediaStore.Video.Media.IS_PENDING, 1);
-            videoUri = getContentResolver().insert(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
-            if (videoUri != null) {
-                videoPfd = getContentResolver().openFileDescriptor(videoUri, "w");
-                recorder.setOutputFile(videoPfd.getFileDescriptor());
-            } else {
-                File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "MoraTapeCam");
-                if (!dir.exists()) dir.mkdirs();
-                videoFile = new File(dir, name);
-                recorder.setOutputFile(videoFile.getAbsolutePath());
-            }
-            recorder.setVideoEncodingBitRate(12_000_000);
+            recorder.setOutputFile(tempVideoFile.getAbsolutePath());
+            recorder.setVideoEncodingBitRate(8_000_000);
             recorder.setVideoFrameRate(30);
             recorder.setVideoSize(videoSize.getWidth(), videoSize.getHeight());
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
@@ -699,13 +716,15 @@ public class MainActivity extends Activity {
             recorder.prepare();
             Surface recSurface = recorder.getSurface();
             if (session != null) { session.close(); session = null; }
-            startPreview(recSurface);
-            // Give the session a moment to configure before starting.
-            camHandler.postDelayed(() -> {
+            // Start only once the record session is actually configured
+            // (v1.0 used a fixed 350 ms delay, which could start the
+            // recorder before the session was ready).
+            pendingRecordStart = () -> {
                 try {
                     recorder.start();
                     recording = true;
                     recordStartMs = SystemClock.elapsedRealtime();
+                    recordStartWallMs = System.currentTimeMillis();
                     runOnUiThread(() -> {
                         recButton.setText("■ STOP");
                         overlay.triggerGlitch();
@@ -713,14 +732,17 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     Log.e(TAG, "recorder.start", e);
                     runOnUiThread(() -> toast("Gagal merekam"));
-                    cleanupRecorder(false);
+                    cleanupRecorder();
+                    if (tempVideoFile != null) tempVideoFile.delete();
                     startPreview(null);
                 }
-            }, 350);
+            };
+            startPreview(recSurface);
         } catch (Exception e) {
             Log.e(TAG, "startRecording", e);
             toast("Gagal merekam: " + e.getMessage());
-            cleanupRecorder(false);
+            pendingRecordStart = null;
+            cleanupRecorder();
         }
     }
 
@@ -734,33 +756,108 @@ public class MainActivity extends Activity {
             ok = false;
             Log.e(TAG, "recorder.stop", e);
         }
-        cleanupRecorder(ok);
+        cleanupRecorder();
         recButton.setText("● REC");
         if (session != null) { session.close(); session = null; }
         startPreview(null);
-        toast(ok ? "Video tersimpan: Movies/MoraTapeCam" : "Rekaman terlalu pendek");
         overlay.triggerGlitch();
+        if (!ok || tempVideoFile == null || !tempVideoFile.exists()
+                || tempVideoFile.length() == 0) {
+            if (tempVideoFile != null) tempVideoFile.delete();
+            toast("Rekaman terlalu pendek");
+            return;
+        }
+        processVideo();
     }
 
-    private void cleanupRecorder(boolean publish) {
+    private void cleanupRecorder() {
         if (recorder != null) {
             try { recorder.reset(); } catch (Exception ignored) {}
             recorder.release();
             recorder = null;
         }
-        if (videoPfd != null) {
-            try { videoPfd.close(); } catch (IOException ignored) {}
-            videoPfd = null;
+    }
+
+    /** Burn the tape effect into the recording, or publish it directly. */
+    private void processVideo() {
+        final File raw = tempVideoFile;
+        final String name = videoName;
+        final int filter = lockedFilter;
+        final boolean ts = lockedTimestamp;
+        final long startWall = recordStartWallMs;
+        if (filter == 5 && !ts) {
+            // Clean + DATE off: nothing to burn, save as recorded.
+            new Thread(() -> {
+                boolean saved = publishVideo(raw, name);
+                raw.delete();
+                runOnUiThread(() -> toast(saved
+                        ? "Video tersimpan: Movies/MoraTapeCam"
+                        : "Gagal menyimpan video"));
+            }).start();
+            return;
         }
-        if (videoUri != null) {
-            if (publish) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Video.Media.IS_PENDING, 0);
-                getContentResolver().update(videoUri, values, null, null);
-            } else {
-                getContentResolver().delete(videoUri, null, null);
+        processing = true;
+        statusLabel.setText("Memproses tape...");
+        statusLabel.setVisibility(View.VISIBLE);
+        recButton.setEnabled(false);
+        new Thread(() -> {
+            File out = new File(getCacheDir(), "tapecam_out.mp4");
+            if (out.exists()) out.delete();
+            boolean burned = false;
+            try {
+                new TapeTranscoder(raw, out, filter, ts, startWall).transcode();
+                burned = out.exists() && out.length() > 0;
+            } catch (Exception e) {
+                Log.e(TAG, "transcode", e);
             }
-            videoUri = null;
+            boolean saved;
+            if (burned) {
+                saved = publishVideo(out, name);
+                if (!saved) saved = publishVideo(raw, name);
+            } else {
+                // Never lose the recording: fall back to the clean original.
+                saved = publishVideo(raw, name);
+            }
+            raw.delete();
+            out.delete();
+            final boolean fBurned = burned, fSaved = saved;
+            runOnUiThread(() -> {
+                processing = false;
+                statusLabel.setVisibility(View.GONE);
+                recButton.setEnabled(true);
+                if (!fSaved) toast("Gagal menyimpan video");
+                else if (fBurned) toast("Video tape tersimpan: Movies/MoraTapeCam");
+                else toast("Proses tape gagal, video asli tersimpan");
+                if (overlay != null) overlay.invalidate();
+            });
+        }).start();
+    }
+
+    private boolean publishVideo(File src, String name) {
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Video.Media.DISPLAY_NAME, name);
+            values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+            values.put(MediaStore.Video.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_MOVIES + "/MoraTapeCam");
+            values.put(MediaStore.Video.Media.IS_PENDING, 1);
+            Uri uri = getContentResolver().insert(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return false;
+            try (java.io.InputStream in = new java.io.FileInputStream(src);
+                 OutputStream os = getContentResolver().openOutputStream(uri)) {
+                if (os == null) return false;
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            }
+            values.clear();
+            values.put(MediaStore.Video.Media.IS_PENDING, 0);
+            getContentResolver().update(uri, values, null, null);
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "publishVideo", e);
+            return false;
         }
     }
 
