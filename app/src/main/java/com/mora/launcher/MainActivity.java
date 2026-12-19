@@ -1270,11 +1270,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Dock efektif: mulai dari pin manual, lalu aplikasi tersering
+     * (min. 2x dibuka) yang belum di dock menggantikan ikon dock
+     * paling jarang dipakai, hanya bila hitungannya benar-benar
+     * lebih tinggi (tidak churn saat seri). Pin manual di prefs
+     * tidak ditimpa, jadi mematikan dock otomatis mengembalikan
+     * dock manual persis seperti semula.
+     */
+    private List<String> effectiveDockPkgs() {
+        int dockMax = prefs.getInt("dockMax", 4);
+        Set<String> hidden = csvSet("hidden");
+        Set<String> installed = new HashSet<>();
+        for (AppEntry e : allApps) installed.add(e.pkg);
+        List<String> dock = new ArrayList<>();
+        for (String pkg : csvSet("dock")) {
+            if (installed.contains(pkg) && !hidden.contains(pkg)
+                    && !dock.contains(pkg)) dock.add(pkg);
+            if (dock.size() >= dockMax) break;
+        }
+        if (!pref("dockAuto", true)) return dock;
+        java.util.Map<String, Integer> counts = launchCounts();
+        for (String cand : frequentPkgs(8)) {
+            if (dock.contains(cand) || hidden.contains(cand)
+                    || !installed.contains(cand)) continue;
+            int candCount = counts.getOrDefault(cand, 0);
+            if (dock.size() < dockMax) {
+                dock.add(cand);
+                continue;
+            }
+            int leastIdx = -1;
+            int leastCount = Integer.MAX_VALUE;
+            for (int i = 0; i < dock.size(); i++) {
+                int c = counts.getOrDefault(dock.get(i), 0);
+                if (c <= leastCount) {
+                    leastCount = c;
+                    leastIdx = i;
+                }
+            }
+            if (leastIdx >= 0 && candCount > leastCount) {
+                dock.set(leastIdx, cand);
+            }
+        }
+        return dock;
+    }
+
     private void refreshDock() {
         dockRow.removeAllViews();
-        List<AppEntry> dock = entriesFor(csvSet("dock"));
-        int dockMax = prefs.getInt("dockMax", 4);
-        if (dock.size() > dockMax) dock = dock.subList(0, dockMax);
+        List<AppEntry> dock = entriesFor(
+                new LinkedHashSet<>(effectiveDockPkgs()));
         for (AppEntry e : dock) {
             dockRow.addView(makeCell(e, false, 0, true),
                     new LinearLayout.LayoutParams(0,
@@ -2265,6 +2309,9 @@ public class MainActivity extends Activity {
                 LinearLayout card = settingCard();
                 toggleRow(card, "Search bar Fennec", "Di bawah dock",
                         "dockSearch", true, this::applyDockSearchVisibility);
+                toggleRow(card, "Dock otomatis tersering",
+                        "Aplikasi tersering menggantikan yang paling jarang dipakai",
+                        "dockAuto", true, this::refreshDock);
                 toggleRow(card, "Ring aplikasi sering dipakai",
                         "Lingkaran aksen di ikon dock tersering",
                         "dockRing", true, this::refreshDock);
@@ -2971,7 +3018,13 @@ public class MainActivity extends Activity {
         super.onResume();
         applyRefreshRate();
         tickClock();
-        if (!allApps.isEmpty() && !drawerOpen) refreshBadges();
+        if (!allApps.isEmpty() && !drawerOpen) {
+            refreshBadges();
+            if (pref("dockAuto", true)) {
+                refreshDock();
+                refreshSuggestions();
+            }
+        }
     }
 
     @Override protected void onNewIntent(Intent intent) {

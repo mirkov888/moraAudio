@@ -64,3 +64,7 @@ v1.9: perbaiki halaman Statistik stuck setengah saat swipe kiri
 (animasi yang disela drag tidak lagi menyembunyikan drawer,
 ambang arah lebih longgar, pemulihan drag yang UP-nya hilang),
 dan poles animasi settle emphasized + sudut membulat Statistik.
+v1.10: dock otomatis tersering (default nyala, bisa dimatikan di
+Settings > Dock): aplikasi tersering menggantikan ikon dock paling
+jarang dipakai bila hitungan launch-nya lebih tinggi; pin manual
+tidak ditimpa.
