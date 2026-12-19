@@ -153,3 +153,15 @@ simetris muncul, ikon lain meredup, zona "Lepas dari beranda" dan
 membesar + berubah warna + haptic, lepas untuk unpin/uninstall.
 Magnet grid ringan saat dekat titik grid. Transform GPU + hardware
 layer, target smooth 120fps.
+
+v1.23: geser kanan dari beranda tidak lagi membuka app drawer
+(default lama pencarian dimigrasi ke tidak ada; aksi tetap bisa
+dipilih di Settings > Gestures). Padding bawah drawer diturunkan
+seperti Lawnchair supaya baris terakhir tidak terlalu tinggi.
+Animasi ala video: menu aplikasi anchored segmented dari ikon
+(App info/Remove/Uninstall/Customize), tekan lama ikon drawer
+lalu geser untuk drag ke beranda dengan workspace preview,
+placeholder sel, pill Cancel/Uninstall, dan snackbar
+"Item removed · Undo". Smooth 120fps: tanpa hardware layer
+drawer full-screen, badge/ikon hanya invalidate sel terlihat,
+settle drawer lebih singkat, frame rate 120 diminta eksplisit.
