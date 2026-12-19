@@ -80,6 +80,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private TextView allAppsLabel;
+    private LinearLayout webSearchBar;
+    private ImageView webSearchIcon;
     private GridView favGrid, drawerGrid;
     private TextView clockView, dateView, glanceView;
     private EditText searchBox;
@@ -235,6 +237,33 @@ public class MainActivity extends Activity {
         dockRow.setPadding(dp(8), dp(8), dp(8), dp(8));
         home.addView(dockRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Search bar di bawah dock seperti screenshot kanan: pill gelap,
+        // ikon Fennec di kiri, ketuk = pencarian Fennec F-Droid.
+        webSearchBar = new LinearLayout(this);
+        webSearchBar.setOrientation(LinearLayout.HORIZONTAL);
+        webSearchBar.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable webBg = new GradientDrawable();
+        webBg.setColor(Color.argb(238, 26, 31, 33));
+        webBg.setCornerRadius(dp(999));
+        webSearchBar.setBackground(webBg);
+        webSearchBar.setPadding(dp(18), dp(12), dp(18), dp(12));
+        webSearchBar.setContentDescription("Cari di Fennec");
+        webSearchIcon = new ImageView(this);
+        webSearchIcon.setImageResource(android.R.drawable.ic_menu_search);
+        webSearchIcon.setColorFilter(Color.rgb(143, 216, 232));
+        webSearchBar.addView(webSearchIcon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        TextView webLabel = text("Cari di Fennec", 15, Color.argb(200, 255, 255, 255), false);
+        webLabel.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams webLabelLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        webLabelLp.leftMargin = dp(14);
+        webSearchBar.addView(webLabel, webLabelLp);
+        webSearchBar.setOnClickListener(v -> openFennecSearch());
+        LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        webLp.topMargin = dp(10);
+        home.addView(webSearchBar, webLp);
 
         root.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -456,6 +485,13 @@ public class MainActivity extends Activity {
     }
 
     private void refreshHome() {
+        for (AppEntry e : allApps) {
+            if (e.pkg.equals("org.mozilla.fennec_fdroid") && webSearchIcon != null) {
+                webSearchIcon.clearColorFilter();
+                webSearchIcon.setImageDrawable(iconFor(e));
+                break;
+            }
+        }
         favGrid.setNumColumns(cols());
         favAdapter.setItems(entriesFor(csvSet("pinned")));
         refreshDock();
@@ -987,6 +1023,12 @@ public class MainActivity extends Activity {
      */
     private boolean hitsAppCell(MotionEvent ev) {
         int[] loc = new int[2];
+        if (webSearchBar != null) {
+            webSearchBar.getLocationOnScreen(loc);
+            float x = ev.getRawX(), y = ev.getRawY();
+            if (x >= loc[0] && x < loc[0] + webSearchBar.getWidth()
+                    && y >= loc[1] && y < loc[1] + webSearchBar.getHeight()) return true;
+        }
         ViewGroup[] groups = {favGrid, dockRow, suggestionsRow};
         for (ViewGroup g : groups) {
             if (g == null || g.getVisibility() != View.VISIBLE) continue;
@@ -1057,6 +1099,26 @@ public class MainActivity extends Activity {
                 break;
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    private void openFennecSearch() {
+        String fennec = "org.mozilla.fennec_fdroid";
+        Intent[] tries = new Intent[3];
+        tries[0] = new Intent(Intent.ACTION_WEB_SEARCH);
+        tries[0].setPackage(fennec);
+        tries[0].putExtra(android.app.SearchManager.QUERY, "");
+        tries[1] = new Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/"));
+        tries[1].setPackage(fennec);
+        tries[2] = getPackageManager().getLaunchIntentForPackage(fennec);
+        for (Intent intent : tries) {
+            if (intent == null) continue;
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) { }
+        }
+        Toast.makeText(this, "Fennec F-Droid tidak terpasang", Toast.LENGTH_SHORT).show();
     }
 
     private void expandNotifications() {

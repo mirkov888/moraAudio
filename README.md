@@ -10,7 +10,8 @@ fork/build source Lawnchair penuh tidak bisa dilakukan lewat integrasi
 GitHub di sini (fork ditolak 403, source melebihi batas snapshot push).
 
 Fitur:
-- Beranda: jam, tanggal, kartu baterai/storage, pencarian, pin aplikasi, dock
+- Beranda: jam, tanggal, kartu baterai/storage, pencarian, pin aplikasi,
+  dock + tombol Apps, search bar Fennec di bawah dock
 - Drawer dark-teal seperti screenshot: handle, search pill, baris saran
   4 ikon, "All apps" 4 kolom ikon besar tanpa label, fast scroll
 - Gestur: geser atas drawer (dari mana pun), geser bawah dari area atas
