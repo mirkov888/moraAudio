@@ -692,6 +692,22 @@ public class MainActivity extends Activity {
         }, pref("drawerAnim", true) ? 180 : 0);
     }
 
+    private boolean searchActive() {
+        return searchBox != null && (searchBox.hasFocus()
+                || !searchBox.getText().toString().trim().isEmpty());
+    }
+
+    /** Batalkan pencarian: keyboard turun, query bersih, drawer tetap terbuka. */
+    private void cancelSearch() {
+        hideKeyboard();
+        if (searchBox != null && !searchBox.getText().toString().isEmpty()) {
+            searchBox.setText("");
+        }
+        filterDirty = true;
+        applyFilter();
+        if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
+    }
+
     private void hideKeyboard() {
         handler.removeCallbacks(suggestRunnable);
         suggestToken++;
@@ -1871,6 +1887,13 @@ public class MainActivity extends Activity {
                                 && downY < home.getHeight() * 0.4f) {
                             expandNotifications();
                             act = true;
+                        } else if (dy > dp(24) && drawerOpen && searchActive()
+                                && drawerAtTop()) {
+                            // Swipe ke bawah saat search aktif: sembunyikan
+                            // keyboard + batalkan pencarian, drawer tetap
+                            // terbuka (saran + All apps tampil lagi).
+                            cancelSearch();
+                            act = true;
                         }
                         if (act) {
                             swipeHandled = true;
@@ -1985,7 +2008,8 @@ public class MainActivity extends Activity {
         if (settingsOpen) {
             if (settingsCategory != null) showSettingsList();
             else closeSettings();
-        } else if (drawerOpen) closeDrawer();
+        } else if (drawerOpen && searchActive()) cancelSearch();
+        else if (drawerOpen) closeDrawer();
     }
 
     @Override protected void onDestroy() {

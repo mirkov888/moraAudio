@@ -27,7 +27,8 @@ Fitur:
   suggestions DuckDuckGo (bisa dimatikan di Settings > Search bar),
   ketuk saran membuka Fennec; placeholder "Search web and more", keadaan kosong menampilkan pesan +
 saran web, saran + All apps tetap tampil saat query kosong; keyboard hanya muncul bila drawer dibuka
-  dari pill pencarian, dan tertutup otomatis saat drawer ditutup
+  dari pill pencarian, tertutup otomatis saat drawer ditutup, dan swipe ke bawah saat search
+  aktif menyembunyikan keyboard + membatalkan pencarian (drawer tetap terbuka)
 - Pin/lepas beranda & dock, sembunyikan aplikasi, info/copot aplikasi
 - Menu tekan lama beranda: kartu bawah dark-teal membulat, aktif setelah
   tekan lama ±0,65 detik di area kosong beranda
