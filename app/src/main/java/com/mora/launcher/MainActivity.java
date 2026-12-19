@@ -4,9 +4,17 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.animation.ValueAnimator;
+import android.Manifest;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.ContentUris;
+import android.content.pm.LauncherApps;
+import android.content.pm.ShortcutInfo;
+import android.database.Cursor;
+import android.os.UserHandle;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -112,6 +120,15 @@ public class MainActivity extends Activity {
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private ScrollView drawerScroll;
     private LinearLayout webSuggestBox;
+    private LinearLayout localSearchBox;
+    private int localSearchToken = 0;
+    private final Runnable localSearchRunnable = this::fetchLocalSearch;
+    private final ExecutorService searchExecutor =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "mora-search");
+                t.setDaemon(true);
+                return t;
+            });
     private TextView emptySearchLabel;
     private int suggestToken = 0;
     private final Runnable suggestRunnable = this::fetchWebSuggestions;
@@ -881,6 +898,15 @@ public class MainActivity extends Activity {
         emptyLp.topMargin = dp(18);
         emptyLp.bottomMargin = dp(6);
         drawerContent.addView(emptySearchLabel, emptyLp);
+
+        localSearchBox = new LinearLayout(this);
+        localSearchBox.setOrientation(LinearLayout.VERTICAL);
+        localSearchBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lsLp.topMargin = dp(6);
+        drawerContent.addView(localSearchBox, lsLp);
 
         webSuggestBox = new LinearLayout(this);
         webSuggestBox.setOrientation(LinearLayout.VERTICAL);
@@ -2700,6 +2726,12 @@ public class MainActivity extends Activity {
     private void hideKeyboard() {
         handler.removeCallbacks(suggestRunnable);
         suggestToken++;
+        handler.removeCallbacks(localSearchRunnable);
+        localSearchToken++;
+        if (localSearchBox != null) {
+            localSearchBox.setVisibility(View.GONE);
+            localSearchBox.removeAllViews();
+        }
         if (searchBox == null) return;
         InputMethodManager imm = (InputMethodManager)
                 getSystemService(INPUT_METHOD_SERVICE);
@@ -2798,13 +2830,263 @@ public class MainActivity extends Activity {
         if (q.isEmpty() || !drawerOpen) {
             webSuggestBox.setVisibility(View.GONE);
             webSuggestBox.removeAllViews();
+            handler.removeCallbacks(localSearchRunnable);
+            localSearchToken++;
+            if (localSearchBox != null) {
+                localSearchBox.setVisibility(View.GONE);
+                localSearchBox.removeAllViews();
+            }
             return;
         }
         // Baris "cari di web" langsung tampil; saran menyusul dari jaringan.
         renderSuggestions(q, Collections.emptyList());
+        updateLocalSearch(q);
         if (pref("webSuggestions", true) && q.length() >= 2) {
             handler.postDelayed(suggestRunnable, 250);
         }
+    }
+
+
+    // ---------- Pencarian kontak + file (v1.28) ----------
+    private boolean hasPerm(String perm) {
+        return checkSelfPermission(perm)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestSearchPerms(boolean contacts) {
+        if (contacts) {
+            requestPermissions(
+                    new String[]{Manifest.permission.READ_CONTACTS}, 1281);
+        } else {
+            requestPermissions(new String[]{
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_AUDIO}, 1282);
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions,
+                grantResults);
+        if (requestCode == 1281 || requestCode == 1282) {
+            filterDirty = true;
+            applyFilter();
+        }
+    }
+
+    private void updateLocalSearch(String q) {
+        handler.removeCallbacks(localSearchRunnable);
+        localSearchToken++;
+        if (localSearchBox == null) return;
+        boolean wantContacts = pref("searchContacts", true);
+        boolean wantFiles = pref("searchFiles", true);
+        if (q.length() < 2 || (!wantContacts && !wantFiles)) {
+            localSearchBox.setVisibility(View.GONE);
+            localSearchBox.removeAllViews();
+            return;
+        }
+        renderLocalSearch(q, null, null);
+        handler.postDelayed(localSearchRunnable, 250);
+    }
+
+    private View localRow(String glyph, String title, String subtitle) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(120, 10, 30, 36));
+        bg.setCornerRadius(dp(16));
+        row.setBackground(bg);
+        TextView icon = text(glyph, 16, Color.rgb(143, 216, 232), true);
+        icon.setShadowLayer(0, 0, 0, 0);
+        icon.setGravity(Gravity.CENTER);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(30),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = text(title, 15, Color.WHITE, false);
+        t.setShadowLayer(0, 0, 0, 0);
+        t.setMaxLines(1);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(t);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView st = text(subtitle, 12,
+                    Color.argb(180, 220, 240, 242), false);
+            st.setShadowLayer(0, 0, 0, 0);
+            st.setMaxLines(1);
+            st.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(st);
+        }
+        LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textsLp.leftMargin = dp(6);
+        row.addView(texts, textsLp);
+        return row;
+    }
+
+    private void addLocalRow(View row) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (localSearchBox.getChildCount() > 0) lp.topMargin = dp(6);
+        localSearchBox.addView(row, lp);
+    }
+
+    /** contacts/files null = masih memuat / belum izin. */
+    private void renderLocalSearch(String q,
+            List<String[]> contacts, List<String[]> files) {
+        if (localSearchBox == null) return;
+        localSearchBox.removeAllViews();
+        boolean any = false;
+        if (pref("searchContacts", true)) {
+            if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
+                View row = localRow("◎", "Izinkan kontak",
+                        "Supaya kontak ikut muncul di pencarian");
+                row.setOnClickListener(v -> requestSearchPerms(true));
+                addLocalRow(row);
+                any = true;
+            } else if (contacts != null) {
+                for (String[] c : contacts) {
+                    final String id = c[0];
+                    View row = localRow("◎", c[1], c[2]);
+                    row.setOnClickListener(v -> {
+                        try {
+                            Uri uri = ContentUris.withAppendedId(
+                                    ContactsContract.Contacts.CONTENT_URI,
+                                    Long.parseLong(id));
+                            startActivity(new Intent(Intent.ACTION_VIEW, uri)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            hideKeyboard();
+                            closeDrawer();
+                        } catch (Exception ex) {
+                            toast("Tidak bisa membuka kontak");
+                        }
+                    });
+                    addLocalRow(row);
+                    any = true;
+                }
+            }
+        }
+        if (pref("searchFiles", true)) {
+            boolean mediaOk = hasPerm(Manifest.permission.READ_MEDIA_IMAGES)
+                    || hasPerm(Manifest.permission.READ_MEDIA_VIDEO)
+                    || hasPerm(Manifest.permission.READ_MEDIA_AUDIO);
+            if (!mediaOk) {
+                View row = localRow("▤", "Izinkan file",
+                        "Supaya foto, video, audio & unduhan ikut dicari");
+                row.setOnClickListener(v -> requestSearchPerms(false));
+                addLocalRow(row);
+                any = true;
+            } else if (files != null) {
+                for (String[] f : files) {
+                    final String uriStr = f[0];
+                    final String mime = f[3];
+                    View row = localRow("▤", f[1], f[2]);
+                    row.setOnClickListener(v -> {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_VIEW);
+                            intent.setDataAndType(Uri.parse(uriStr),
+                                    mime == null || mime.isEmpty()
+                                            ? "*/*" : mime);
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(intent);
+                            hideKeyboard();
+                            closeDrawer();
+                        } catch (Exception ex) {
+                            toast("Tidak ada aplikasi untuk file ini");
+                        }
+                    });
+                    addLocalRow(row);
+                    any = true;
+                }
+            }
+        }
+        localSearchBox.setVisibility(any ? View.VISIBLE : View.GONE);
+    }
+
+    private static String likeArg(String q) {
+        return "%" + q.replace("\\", "\\\\").replace("%", "\\%")
+                .replace("_", "\\_") + "%";
+    }
+
+    private void fetchLocalSearch() {
+        final String q = searchBox == null ? ""
+                : searchBox.getText().toString().trim();
+        if (q.length() < 2 || !drawerOpen) return;
+        final int token = ++localSearchToken;
+        searchExecutor.execute(() -> {
+            List<String[]> contacts = new ArrayList<>();
+            List<String[]> files = new ArrayList<>();
+            if (pref("searchContacts", true)
+                    && hasPerm(Manifest.permission.READ_CONTACTS)) {
+                try (Cursor cur = getContentResolver().query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        new String[]{
+                                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                                ContactsContract.CommonDataKinds.Phone.NUMBER},
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                                + " LIKE ? ESCAPE '\\'",
+                        new String[]{likeArg(q)},
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                                + " ASC LIMIT 5")) {
+                    Set<String> seen = new HashSet<>();
+                    while (cur != null && cur.moveToNext()
+                            && contacts.size() < 5) {
+                        String id = cur.getString(0);
+                        if (id == null || !seen.add(id)) continue;
+                        contacts.add(new String[]{id,
+                                cur.getString(1), cur.getString(2)});
+                    }
+                } catch (Exception ignored) { }
+            }
+            if (pref("searchFiles", true)) {
+                Uri[] collections = {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI};
+                String[] kinds = {"Foto", "Video", "Audio", "Unduhan"};
+                for (int i = 0; i < collections.length
+                        && files.size() < 6; i++) {
+                    try (Cursor cur = getContentResolver().query(
+                            collections[i],
+                            new String[]{MediaStore.MediaColumns._ID,
+                                    MediaStore.MediaColumns.DISPLAY_NAME,
+                                    MediaStore.MediaColumns.SIZE,
+                                    MediaStore.MediaColumns.MIME_TYPE},
+                            MediaStore.MediaColumns.DISPLAY_NAME
+                                    + " LIKE ? ESCAPE '\\'",
+                            new String[]{likeArg(q)},
+                            MediaStore.MediaColumns.DATE_MODIFIED
+                                    + " DESC LIMIT 6")) {
+                        while (cur != null && cur.moveToNext()
+                                && files.size() < 6) {
+                            long size = cur.getLong(2);
+                            String sub = kinds[i] + " · "
+                                    + (size >= 1048576
+                                            ? String.format(Locale.US,
+                                                    "%.1f MB", size / 1048576f)
+                                            : Math.max(1, size / 1024) + " KB");
+                            files.add(new String[]{
+                                    ContentUris.withAppendedId(
+                                            collections[i],
+                                            cur.getLong(0)).toString(),
+                                    cur.getString(1), sub, cur.getString(3)});
+                        }
+                    } catch (Exception ignored) { }
+                }
+            }
+            handler.post(() -> {
+                if (token == localSearchToken && drawerOpen
+                        && q.equals(searchBox.getText().toString().trim())) {
+                    renderLocalSearch(q, contacts, files);
+                }
+            });
+        });
     }
 
     private void fetchWebSuggestions() {
@@ -3366,6 +3648,9 @@ public class MainActivity extends Activity {
         };
         String[] icons = {"ⓘ", pinned.contains(e.pkg) ? "✕" : "＋",
                 "▦", "◐", "🗑", "✎"};
+        // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
+        // hanya bila Mora Launcher launcher bawaan (izin host).
+        List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
 
         appMenuOverlay = new FrameLayout(this);
         appMenuOverlay.setBackgroundColor(Color.argb(28, 0, 0, 0));
@@ -3383,6 +3668,57 @@ public class MainActivity extends Activity {
         menu.setClipToOutline(true);
         menu.setElevation(dp(12));
         int menuW = dp(238);
+        int shortcutRows = 0;
+        for (ShortcutInfo sc : shortcuts) {
+            if (shortcutRows >= 4) break;
+            CharSequence labelCs = sc.getShortLabel();
+            if (labelCs == null || labelCs.length() == 0) continue;
+            LinearLayout srow = new LinearLayout(this);
+            srow.setOrientation(LinearLayout.HORIZONTAL);
+            srow.setGravity(Gravity.CENTER_VERTICAL);
+            srow.setPadding(dp(16), 0, dp(16), 0);
+            ImageView sic = new ImageView(this);
+            try {
+                LauncherApps la = (LauncherApps)
+                        getSystemService(Context.LAUNCHER_APPS_SERVICE);
+                Drawable d = la == null ? null
+                        : la.getShortcutIconDrawable(sc, 0);
+                if (d != null) sic.setImageDrawable(d);
+            } catch (Exception ignored) { }
+            srow.addView(sic, new LinearLayout.LayoutParams(
+                    dp(26), dp(26)));
+            TextView slabel = text(labelCs.toString(), 15,
+                    Color.WHITE, false);
+            slabel.setShadowLayer(0, 0, 0, 0);
+            slabel.setMaxLines(1);
+            slabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams slabelLp =
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            slabelLp.leftMargin = dp(10);
+            srow.addView(slabel, slabelLp);
+            final ShortcutInfo fsc = sc;
+            srow.setOnClickListener(v -> {
+                closeAppMenu();
+                handler.postDelayed(() -> startShortcut(fsc), 90);
+            });
+            if (shortcutRows > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+                LinearLayout.LayoutParams divLp =
+                        new LinearLayout.LayoutParams(menuW - dp(32), 1);
+                divLp.leftMargin = dp(16);
+                menu.addView(div, divLp);
+            }
+            menu.addView(srow, new LinearLayout.LayoutParams(
+                    menuW, dp(48)));
+            srow.setAlpha(0f);
+            srow.animate().alpha(1f)
+                    .setStartDelay(9L * shortcutRows).setDuration(130)
+                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .start();
+            shortcutRows++;
+        }
         for (int i = 0; i < items.length; i++) {
             final int which = i;
             LinearLayout row = new LinearLayout(this);
@@ -3411,7 +3747,7 @@ public class MainActivity extends Activity {
                     handler.postDelayed(() -> appMenuPick(e, which), 90);
                 }
             });
-            if (i > 0) {
+            if (i > 0 || shortcutRows > 0) {
                 View div = new View(this);
                 div.setBackgroundColor(Color.argb(26, 255, 255, 255));
                 LinearLayout.LayoutParams divLp =
@@ -3427,7 +3763,8 @@ public class MainActivity extends Activity {
                     .start();
         }
 
-        int menuH = items.length * dp(52) + (items.length - 1);
+        int menuH = shortcutRows * dp(48) + items.length * dp(52)
+                + shortcutRows + items.length - 1;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         float anchorX = downX, anchorY = downY;
@@ -3466,6 +3803,45 @@ public class MainActivity extends Activity {
                 .withEndAction(() -> menu.setLayerType(
                         View.LAYER_TYPE_NONE, null))
                 .start();
+    }
+
+
+    private List<ShortcutInfo> appShortcuts(String pkg) {
+        List<ShortcutInfo> out = new ArrayList<>();
+        try {
+            LauncherApps la = (LauncherApps)
+                    getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            if (la == null || !la.hasShortcutHostPermission()) return out;
+            LauncherApps.ShortcutQuery query =
+                    new LauncherApps.ShortcutQuery();
+            query.setPackage(pkg);
+            query.setQueryFlags(
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+                            | LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                            | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+            List<ShortcutInfo> found = la.getShortcuts(query,
+                    android.os.Process.myUserHandle());
+            if (found != null) {
+                Collections.sort(found, (a, b) ->
+                        Integer.compare(a.getRank(), b.getRank()));
+                out.addAll(found);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private void startShortcut(ShortcutInfo sc) {
+        try {
+            LauncherApps la = (LauncherApps)
+                    getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            if (la == null) return;
+            la.startShortcut(sc, null, null);
+            recordLaunch(sc.getPackage());
+            hideKeyboard();
+            closeDrawer();
+        } catch (Exception ex) {
+            toast("Shortcut tidak bisa dibuka");
+        }
     }
 
     private void closeAppMenu() {
@@ -4488,6 +4864,24 @@ public class MainActivity extends Activity {
                 toggleRow(card, "Web suggestions",
                         "Saran pencarian web di drawer (DuckDuckGo)",
                         "webSuggestions", true, null);
+                toggleRow(card, "Cari kontak",
+                        "Kontak ikut muncul saat mencari di drawer",
+                        "searchContacts", true, () -> {
+                            if (pref("searchContacts", true)
+                                    && !hasPerm(
+                                            Manifest.permission.READ_CONTACTS)) {
+                                requestSearchPerms(true);
+                            }
+                        });
+                toggleRow(card, "Cari file",
+                        "Foto, video, audio & unduhan ikut dicari",
+                        "searchFiles", true, () -> {
+                            if (pref("searchFiles", true)
+                                    && !hasPerm(Manifest.permission
+                                            .READ_MEDIA_IMAGES)) {
+                                requestSearchPerms(false);
+                            }
+                        });
                 valueRow(card, "Mesin pencari", searchEngineName(), this::chooseSearchEngine);
                 valueRow(card, "Cari aplikasi", "Buka drawer dengan pencarian",
                         () -> { closeSettings(); openDrawer(true); });
@@ -4554,7 +4948,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.27 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.28 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -4815,6 +5209,7 @@ public class MainActivity extends Activity {
             {"dockRing", "b", "true"}, {"dockButton", "b", "false"},
             {"suggestions", "b", "true"}, {"smartSearch", "b", "true"},
             {"webSuggestions", "b", "true"}, {"drawerGrid", "b", "true"},
+            {"searchContacts", "b", "true"}, {"searchFiles", "b", "true"},
             {"gestureSwipeUp", "b", "true"}, {"gestureSwipeDown", "b", "true"},
             {"gestureDoubleTap", "b", "true"},
             {"gestureSwipeRight", "b", "true"},
@@ -5287,6 +5682,7 @@ public class MainActivity extends Activity {
         }
         hideKeyboard();
         if (webSuggestBox != null) webSuggestBox.setVisibility(View.GONE);
+        if (localSearchBox != null) localSearchBox.setVisibility(View.GONE);
         settleDrawer(false, 3.6f);
     }
 

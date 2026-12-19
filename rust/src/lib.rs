@@ -396,7 +396,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("glanceShow", 'b'), ("glanceBattery", 'b'), ("glanceStorage", 'b'),
     ("dockSearch", 'b'), ("dockAuto", 'b'), ("dockRing", 'b'),
     ("dockButton", 'b'), ("suggestions", 'b'), ("smartSearch", 'b'),
-    ("webSuggestions", 'b'), ("drawerGrid", 'b'), ("gestureSwipeUp", 'b'),
+    ("webSuggestions", 'b'), ("drawerGrid", 'b'),
+    ("searchContacts", 'b'), ("searchFiles", 'b'), ("gestureSwipeUp", 'b'),
     ("gestureSwipeDown", 'b'), ("gestureDoubleTap", 'b'),
     ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
 ];

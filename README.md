@@ -204,3 +204,9 @@ instalasi baru maupun launch pertama setelah update ke v1.27,
 kemudian tidak muncul lagi. Ketuk layar atau Back untuk skip;
 bisa diputar lagi dari Settings > About > Opening intro.
 Transform/alpha saja supaya tetap ringan dan smooth 120Hz.
+v1.28: shortcut aplikasi di menu tekan lama (LauncherApps,
+dinamis/statis, maks 4, hanya bila Mora Launcher launcher
+bawaan), pencarian kontak (READ_CONTACTS) + file foto/video/
+audio/unduhan (READ_MEDIA_*) di drawer search dengan baris
+izin bila belum diberikan, toggle di Settings > Search bar,
+kunci backup searchContacts/searchFiles (Java + Rust).
