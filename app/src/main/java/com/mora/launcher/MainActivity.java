@@ -18,6 +18,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Outline;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -42,6 +43,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.PathInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -176,6 +178,9 @@ public class MainActivity extends Activity {
     private long prevCpuIdle = -1L;
     private final Runnable statsRunnable = this::statsTick;
     private TextView clearCacheButton, clearCacheStatus;
+    private FrameLayout introOverlay;
+    private boolean introOpen = false;
+    private final Runnable introFinishRunnable = () -> finishOpeningIntro(false);
     private boolean clearCacheRunning = false;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
@@ -242,6 +247,259 @@ public class MainActivity extends Activity {
             }, 400);
         };
         tickClock();
+        showOpeningIntroIfFirstLaunch();
+    }
+
+    /**
+     * v1.27 opening intro: tampil sekali pada launch pertama
+     * (instalasi baru maupun launch pertama setelah update ke
+     * v1.27), lalu tidak muncul lagi. Ditandai sebelum animasi
+     * jalan supaya proses yang mati di tengah tidak mengulanginya
+     * tiap launch. Bisa diputar lagi dari Settings > About.
+     */
+    private void showOpeningIntroIfFirstLaunch() {
+        if (prefs.getBoolean("introV127Shown", false)) return;
+        prefs.edit().putBoolean("introV127Shown", true).commit();
+        showOpeningIntro();
+    }
+
+    private TextView introText(String value, float sp, int color,
+            boolean bold) {
+        TextView t = text(value, sp, color, bold);
+        t.setShadowLayer(0, 0, 0, 0);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private void introEnter(View v, long delay, float fromY) {
+        v.setAlpha(0f);
+        v.setTranslationY(dp(fromY));
+        v.animate().alpha(1f).translationY(0f)
+                .setStartDelay(delay).setDuration(520)
+                .setInterpolator(new DecelerateInterpolator(1.6f)).start();
+    }
+
+    /** Rekreasi native preview intro: ikon anime + ring/glow,
+     *  judul Mora LAUNCHER, tagline, lalu fade ke beranda.
+     *  Transform/alpha saja, ringan di 120Hz; ketuk = skip. */
+    private void showOpeningIntro() {
+        if (introOpen || rootView == null) return;
+        introOpen = true;
+        handler.removeCallbacks(longPressRunnable);
+
+        FrameLayout overlay = new FrameLayout(this);
+        introOverlay = overlay;
+        overlay.setClickable(true);
+        overlay.setContentDescription("Mora Launcher, ketuk untuk melewati intro");
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(4, 31, 38), Color.rgb(8, 57, 64),
+                        Color.rgb(17, 96, 94)});
+        overlay.setBackground(bg);
+        overlay.setOnClickListener(v -> finishOpeningIntro(true));
+
+        // Partikel bintang deterministik seperti preview.
+        int width = getResources().getDisplayMetrics().widthPixels;
+        int height = getResources().getDisplayMetrics().heightPixels;
+        int[] particleColors = {Color.rgb(255, 143, 181),
+                Color.rgb(143, 232, 222), Color.WHITE};
+        java.util.Random random = new java.util.Random(127L);
+        for (int i = 0; i < 42; i++) {
+            View dot = new View(this);
+            int size = dp(2f + random.nextFloat() * 2.5f);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(particleColors[i % particleColors.length]);
+            dot.setBackground(dotBg);
+            dot.setAlpha(0.25f + random.nextFloat() * 0.65f);
+            FrameLayout.LayoutParams lp =
+                    new FrameLayout.LayoutParams(size, size);
+            lp.leftMargin = random.nextInt(Math.max(1, width - size));
+            lp.topMargin = random.nextInt(Math.max(1, height - size));
+            overlay.addView(dot, lp);
+            float baseAlpha = dot.getAlpha();
+            dot.animate().alpha(Math.max(0.12f, baseAlpha * 0.35f))
+                    .translationY(-dp(10 + random.nextInt(18)))
+                    .setStartDelay(random.nextInt(900))
+                    .setDuration(1600 + random.nextInt(900))
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        }
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams columnLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        columnLp.leftMargin = dp(32);
+        columnLp.rightMargin = dp(32);
+        overlay.addView(column, columnLp);
+
+        FrameLayout iconWrap = new FrameLayout(this);
+        View glow = new View(this);
+        GradientDrawable glowBg = new GradientDrawable();
+        glowBg.setShape(GradientDrawable.OVAL);
+        glowBg.setColor(Color.argb(70, 255, 143, 181));
+        glow.setBackground(glowBg);
+        iconWrap.addView(glow, new FrameLayout.LayoutParams(dp(164), dp(164),
+                Gravity.CENTER));
+        View ring = new View(this);
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(Color.TRANSPARENT);
+        ringBg.setStroke(dp(2), Color.argb(190, 255, 143, 181));
+        ring.setBackground(ringBg);
+        iconWrap.addView(ring, new FrameLayout.LayoutParams(dp(150), dp(150),
+                Gravity.CENTER));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_launcher);
+        icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        icon.setClipToOutline(true);
+        icon.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
+                        dp(30));
+            }
+        });
+        iconWrap.addView(icon, new FrameLayout.LayoutParams(dp(132), dp(132),
+                Gravity.CENTER));
+        column.addView(iconWrap, new LinearLayout.LayoutParams(dp(176), dp(176)));
+
+        TextView title = introText("Mora", 54, Color.WHITE, true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = dp(22);
+        column.addView(title, titleLp);
+
+        TextView subtitle = introText("LAUNCHER", 20,
+                Color.rgb(143, 232, 222), true);
+        subtitle.setLetterSpacing(0.42f);
+        column.addView(subtitle);
+
+        View divider = new View(this);
+        GradientDrawable dividerBg = new GradientDrawable();
+        dividerBg.setColor(Color.rgb(255, 92, 138));
+        dividerBg.setCornerRadius(dp(999));
+        divider.setBackground(dividerBg);
+        LinearLayout.LayoutParams dividerLp =
+                new LinearLayout.LayoutParams(dp(84), dp(4));
+        dividerLp.gravity = Gravity.CENTER_HORIZONTAL;
+        dividerLp.topMargin = dp(18);
+        dividerLp.bottomMargin = dp(18);
+        column.addView(divider, dividerLp);
+
+        TextView tagline = introText("Ringan  \u2022  Smooth  \u2022  120Hz",
+                17, Color.argb(235, 255, 255, 255), false);
+        column.addView(tagline);
+        TextView author = introText("dibuat oleh Mora", 14,
+                Color.argb(190, 210, 240, 240), false);
+        LinearLayout.LayoutParams authorLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        authorLp.topMargin = dp(6);
+        column.addView(author, authorLp);
+
+        LinearLayout dots = new LinearLayout(this);
+        dots.setOrientation(LinearLayout.HORIZONTAL);
+        dots.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        dotsLp.gravity = Gravity.CENTER_HORIZONTAL;
+        dotsLp.topMargin = dp(28);
+        column.addView(dots, dotsLp);
+        for (int i = 0; i < 3; i++) {
+            View dot = new View(this);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(Color.rgb(255, 92, 138));
+            dot.setBackground(dotBg);
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(dp(9), dp(9));
+            lp.leftMargin = dp(5);
+            lp.rightMargin = dp(5);
+            dots.addView(dot, lp);
+            dot.animate().translationY(-dp(7)).setStartDelay(500 + i * 160L)
+                    .setDuration(420)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> dot.animate().translationY(0f)
+                            .setDuration(420)
+                            .setInterpolator(new DecelerateInterpolator())
+                            .start())
+                    .start();
+        }
+
+        overlay.setAlpha(0f);
+        rootView.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        overlay.animate().alpha(1f).setDuration(260).start();
+
+        iconWrap.setAlpha(0f);
+        iconWrap.setScaleX(0.72f);
+        iconWrap.setScaleY(0.72f);
+        iconWrap.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setStartDelay(120).setDuration(680)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.35f))
+                .start();
+        ring.setScaleX(0.82f);
+        ring.setScaleY(0.82f);
+        ring.animate().scaleX(1.18f).scaleY(1.18f).alpha(0f)
+                .setStartDelay(220).setDuration(1250)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        glow.setScaleX(0.8f);
+        glow.setScaleY(0.8f);
+        glow.animate().scaleX(1.08f).scaleY(1.08f).alpha(0.45f)
+                .setStartDelay(120).setDuration(1100)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        introEnter(title, 420, 22);
+        introEnter(subtitle, 540, 18);
+        introEnter(divider, 660, 12);
+        introEnter(tagline, 780, 16);
+        introEnter(author, 900, 14);
+        introEnter(dots, 1020, 12);
+
+        if (home != null) {
+            home.setAlpha(0.86f);
+            home.setScaleX(0.975f);
+            home.setScaleY(0.975f);
+        }
+        handler.postDelayed(introFinishRunnable, 2650);
+    }
+
+    private void cancelIntroAnimations(View view) {
+        view.animate().cancel();
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                cancelIntroAnimations(group.getChildAt(i));
+            }
+        }
+    }
+
+    private void finishOpeningIntro(boolean skipped) {
+        if (!introOpen || introOverlay == null) return;
+        introOpen = false;
+        handler.removeCallbacks(introFinishRunnable);
+        FrameLayout overlay = introOverlay;
+        introOverlay = null;
+        overlay.setClickable(false);
+        if (home != null) {
+            home.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(skipped ? 220 : 460)
+                    .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+        }
+        overlay.animate().alpha(0f).scaleX(1.035f).scaleY(1.035f)
+                .setDuration(skipped ? 200 : 440)
+                .setInterpolator(new DecelerateInterpolator(1.5f))
+                .withEndAction(() -> {
+                    cancelIntroAnimations(overlay);
+                    if (overlay.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) overlay.getParent()).removeView(overlay);
+                    }
+                }).start();
     }
 
     /** Rotasi: canvas beranda dibangun ulang + posisi di-clamp ke
@@ -4296,7 +4554,9 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.26 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.27 · dibuat oleh Mora", null);
+                valueRow(card, "Opening intro",
+                        "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
                         + " · pencarian, ikon, statistik, backup", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
@@ -5091,6 +5351,9 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        // Intro di atas segalanya: sentuhan hanya untuk skip,
+        // tidak boleh memicu swipe/long-press beranda di belakangnya.
+        if (introOpen) return super.dispatchTouchEvent(ev);
         // Jari kedua saat drag ikon: batalkan drag dengan aman dan
         // telan sentuhannya, supaya tidak mengetuk ikon lain /
         // meninggalkan overlay + draggingIcon nyangkut (v1.23).
@@ -5425,6 +5688,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (introOpen) finishOpeningIntro(true);
         if (appMenuOpen) closeAppMenu();
         if (homeMenuOpen) closeHomeMenu();
         closeStats();
@@ -5432,7 +5696,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (appMenuOpen) closeAppMenu();
+        if (introOpen) finishOpeningIntro(true);
+        else if (appMenuOpen) closeAppMenu();
         else if (homeMenuOpen) closeHomeMenu();
         else if (settingsOpen) {
             if (settingsCategory != null) showSettingsList();

@@ -196,3 +196,11 @@ Ketuk dua kali di beranda juga dijadikan default tidur dan aktif
 (migrasi sekali untuk instalasi lama; setelah itu bisa diubah lagi
 di Settings > Gestures). Bila API tidur sistem ditolak ROM dan root
 launcher sudah diizinkan, fallback-nya input keyevent 223 via root.
+
+v1.27: opening intro dipasang. Animasi pembuka native (ikon anime
++ ring/glow, judul Mora LAUNCHER, tagline Ringan/Smooth/120Hz,
+partikel, lalu fade ke beranda) tampil sekali pada launch pertama
+instalasi baru maupun launch pertama setelah update ke v1.27,
+kemudian tidak muncul lagi. Ketuk layar atau Back untuk skip;
+bisa diputar lagi dari Settings > About > Opening intro.
+Transform/alpha saja supaya tetap ringan dan smooth 120Hz.
