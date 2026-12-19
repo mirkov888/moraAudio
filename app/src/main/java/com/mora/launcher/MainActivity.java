@@ -5,19 +5,15 @@ import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.animation.ValueAnimator;
 import android.app.AlertDialog;
-import android.app.usage.UsageStats;
-import android.app.usage.UsageStatsManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.ContentValues;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -25,8 +21,6 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.LinearGradient;
-import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -35,7 +29,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
-import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -44,7 +37,6 @@ import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.PathInterpolator;
 import android.view.View;
@@ -67,7 +59,6 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -153,14 +144,10 @@ public class MainActivity extends Activity {
     private long prevCpuTotal = -1L;
     private long prevCpuIdle = -1L;
     private final Runnable statsRunnable = this::statsTick;
-    // Halaman Recent ala iPhone (geser kanan dari beranda)
-    private FrameLayout recentsPage;
-    private RecentsView recentsView;
-    private boolean recentsOpen = false;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
         if (swipeHandled || drawerDragging || statsDragging
-                || drawerOpen || statsOpen || recentsOpen) return;
+                || drawerOpen || statsOpen) return;
         longPressFired = true;
         if (home != null) home.performHapticFeedback(
                 android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -199,6 +186,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         prefs = getSharedPreferences("mora_launcher", MODE_PRIVATE);
+        cleanupRemovedRecentData();
         applyEdgeToEdge();
         applyRefreshRate();
         buildUi();
@@ -215,6 +203,30 @@ public class MainActivity extends Activity {
             }, 400);
         };
         tickClock();
+    }
+
+    /**
+     * v1.13: fitur Recent dihapus total. Bersihkan data lamanya sekali
+     * (riwayat, snapshot lokal, pref gestur) supaya tidak ada sisa.
+     */
+    private void cleanupRemovedRecentData() {
+        try {
+            if (prefs.contains("recentPkgs") || prefs.contains("recentTimes")
+                    || prefs.contains("recentDismissed")
+                    || prefs.contains("gestureSwipeRightRecents")
+                    || prefs.contains("recentsUsage")) {
+                prefs.edit()
+                        .remove("recentPkgs").remove("recentTimes")
+                        .remove("recentDismissed")
+                        .remove("gestureSwipeRightRecents")
+                        .remove("recentsUsage")
+                        .apply();
+            }
+            File dir = new File(getFilesDir(), "recents");
+            File[] files = dir.listFiles();
+            if (files != null) for (File f : files) f.delete();
+            dir.delete();
+        } catch (Exception ignored) { }
     }
 
     /**
@@ -558,7 +570,6 @@ public class MainActivity extends Activity {
         home.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
 
         buildStatsPage(root);
-        buildRecentsPage(root);
 
         settingsPage = new LinearLayout(this);
         settingsPage.setOrientation(LinearLayout.VERTICAL);
@@ -1226,40 +1237,6 @@ public class MainActivity extends Activity {
             sb.append(e.getKey()).append('=').append(e.getValue());
         }
         prefs.edit().putString("launchCounts", sb.toString()).apply();
-        // Riwayat Recent: urutan terakhir dibuka, maks 12.
-        List<String> recent = new ArrayList<>(csvSet("recentPkgs"));
-        recent.remove(pkg);
-        recent.add(0, pkg);
-        while (recent.size() > 12) recent.remove(recent.size() - 1);
-        Set<String> dismissed = csvSet("recentDismissed");
-        dismissed.remove(pkg);
-        java.util.Map<String, Long> times = recentTimes();
-        times.put(pkg, System.currentTimeMillis());
-        StringBuilder tb = new StringBuilder();
-        for (java.util.Map.Entry<String, Long> e : times.entrySet()) {
-            if (tb.length() > 0) tb.append(',');
-            tb.append(e.getKey()).append('=').append(e.getValue());
-        }
-        prefs.edit()
-                .putString("recentPkgs", String.join(",", recent))
-                .putString("recentTimes", tb.toString())
-                .apply();
-        putCsv("recentDismissed", dismissed);
-    }
-
-    private java.util.Map<String, Long> recentTimes() {
-        java.util.Map<String, Long> map = new java.util.HashMap<>();
-        String raw = prefs.getString("recentTimes", "");
-        if (raw == null || raw.isEmpty()) return map;
-        for (String part : raw.split(",")) {
-            int eq = part.lastIndexOf('=');
-            if (eq <= 0) continue;
-            try {
-                map.put(part.substring(0, eq),
-                        Long.parseLong(part.substring(eq + 1)));
-            } catch (NumberFormatException ignored) { }
-        }
-        return map;
     }
 
     /** Paket paling sering dibuka (min. 2x), urut dari yang tersering. */
@@ -1958,7 +1935,6 @@ public class MainActivity extends Activity {
             }
             startActivity(intent, opts);
             recordLaunch(e.pkg);
-            if (recentsOpen) closeRecentsImmediate();
             closeDrawer();
         } catch (Exception ex) {
             Toast.makeText(this, "Tidak bisa membuka " + e.label, Toast.LENGTH_SHORT).show();
@@ -2091,14 +2067,13 @@ public class MainActivity extends Activity {
     }
 
     private void showHomeMenu() {
-        String[] items = {"Recent ala iPhone", "Pengaturan Mora Launcher", "Wallpaper",
+        String[] items = {"Pengaturan Mora Launcher", "Wallpaper",
                 "Aplikasi tersembunyi", "Jadikan launcher bawaan", "Dot notifikasi"};
         prettyMenu("Mora Launcher", "Tekan lama beranda untuk menu ini", items,
-                new String[]{"▤", "⚙", "▦", "◐", "⌂", "●"}, which -> {
+                new String[]{"⚙", "▦", "◐", "⌂", "●"}, which -> {
                     switch (which) {
-                        case 0: openRecents(); break;
-                        case 1: openSettings(); break;
-                        case 2:
+                        case 0: openSettings(); break;
+                        case 1:
                             try {
                                 startActivity(Intent.createChooser(
                                         new Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"));
@@ -2106,15 +2081,15 @@ public class MainActivity extends Activity {
                                 Toast.makeText(this, "Wallpaper tidak tersedia", Toast.LENGTH_SHORT).show();
                             }
                             break;
-                        case 3: showHidden(); break;
-                        case 4:
+                        case 2: showHidden(); break;
+                        case 3:
                             try {
                                 startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
                             } catch (Exception ex) {
                                 startActivity(new Intent(Settings.ACTION_SETTINGS));
                             }
                             break;
-                        case 5:
+                        case 4:
                             startActivity(new Intent(
                                     "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                             break;
@@ -2427,31 +2402,6 @@ public class MainActivity extends Activity {
                         "gestureDoubleTap", true, null);
                 toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
                         "gestureLongPress", true, null);
-                toggleRow(card, "Geser kanan", "Recent kartu sistem (snapshot asli opsional)",
-                        "gestureSwipeRightRecents", true, null);
-                toggleRow(card, "Recent dari UsageStats",
-                        "Perlu akses Usage access, data tetap di HP",
-                        "recentsUsage", true, null);
-                valueRow(card, "Akses UsageStats", "Buka pengaturan sistem", () -> {
-                    try {
-                        startActivity(new Intent(
-                                Settings.ACTION_USAGE_ACCESS_SETTINGS));
-                    } catch (Exception e) {
-                        toast("Pengaturan Usage access tidak tersedia");
-                    }
-                });
-                valueRow(card, "Snapshot Recent asli",
-                        snapshotServiceEnabled()
-                                ? "Aktif · pratinjau aplikasi tersimpan lokal saja"
-                                : "Aktifkan Accessibility Mora agar kartu Recent berisi screenshot asli aplikasi",
-                        () -> {
-                            try {
-                                startActivity(new Intent(
-                                        Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                            } catch (Exception e) {
-                                toast("Pengaturan Accessibility tidak tersedia");
-                            }
-                        });
                 valueRow(card, "Durasi tekan lama",
                         prefs.getInt("longPressMs", 650) + "ms",
                         () -> chooseInt("Durasi tekan lama (ms)",
@@ -2472,7 +2422,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.12 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.13 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -2556,8 +2506,6 @@ public class MainActivity extends Activity {
                 .putBoolean("gestureSwipeDown", true)
                 .putBoolean("gestureDoubleTap", true)
                 .putBoolean("gestureLongPress", true)
-                .putBoolean("gestureSwipeRightRecents", true)
-                .putBoolean("recentsUsage", true)
                 .putInt("longPressMs", 650)
                 .apply();
         applyRefreshRate();
@@ -2827,7 +2775,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (settingsOpen || recentsOpen) return super.dispatchTouchEvent(ev);
+        if (settingsOpen) return super.dispatchTouchEvent(ev);
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 // Pemulihan: drag lama yang UP-nya hilang (gesture sistem)
@@ -2852,7 +2800,7 @@ public class MainActivity extends Activity {
                 if (drawerOpen && drawer != null) drawer.requestUnbufferedDispatch(ev);
                 else if (statsOpen && statsPage != null) statsPage.requestUnbufferedDispatch(ev);
                 else if (home != null) home.requestUnbufferedDispatch(ev);
-                if (!drawerOpen && !statsOpen && !recentsOpen && !settingsOpen && pref("gestureLongPress", true)
+                if (!drawerOpen && !statsOpen && !settingsOpen && pref("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
                     handler.postDelayed(longPressRunnable,
                             prefs.getInt("longPressMs", 650));
@@ -2896,13 +2844,6 @@ public class MainActivity extends Activity {
                     if (statsOpen && dx > dp(10)) {
                         beginStatsDrag(dx);
                         dragStatsTo(dx);
-                        swipeHandled = true;
-                        sendCancel(ev);
-                        return true;
-                    }
-                    if (!statsOpen && dx > dp(10)
-                            && pref("gestureSwipeRightRecents", true)) {
-                        openRecents();
                         swipeHandled = true;
                         sendCancel(ev);
                         return true;
@@ -3084,674 +3025,6 @@ public class MainActivity extends Activity {
     }
 
 
-    // ---------- Recent kartu sistem ----------
-    // Catatan jujur: launcher biasa tidak bisa mengganti recents sistem
-    // (overview milik Quickstep priv-app) dan tidak punya akses snapshot
-    // task. Tampilan dibuat persis kartu sistem (background slate, kartu
-    // besar berjajar, header pill ikon+nama+chevron, pill Screenshot).
-    // Snapshot asli hanya bila user mengaktifkan Accessibility Mora:
-    // pratinjau aplikasi yang dibuka disimpan lokal di filesDir/recents,
-    // tidak dikirim ke mana pun. Tanpa itu kartu memakai fallback ikon.
-    private boolean snapshotServiceEnabled() {
-        try {
-            String enabled = Settings.Secure.getString(getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            return enabled != null && enabled.contains(
-                    getPackageName() + "/" + getPackageName()
-                            + ".SnapshotService");
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private File recentSnapshotFile(String pkg) {
-        return new File(new File(getFilesDir(), "recents"), pkg + ".jpg");
-    }
-
-    private void clearRecentSnapshots() {
-        File dir = new File(getFilesDir(), "recents");
-        File[] files = dir.listFiles();
-        if (files != null) for (File f : files) f.delete();
-    }
-
-    private void buildRecentsPage(FrameLayout root) {
-        recentsPage = new FrameLayout(this);
-        recentsPage.setBackgroundColor(Color.rgb(84, 97, 104));
-        recentsPage.setVisibility(View.GONE);
-        recentsView = new RecentsView(this);
-        recentsPage.addView(recentsView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(recentsPage, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
-    private List<AppEntry> recentEntries() {
-        Set<String> hidden = csvSet("hidden");
-        Set<String> dismissed = csvSet("recentDismissed");
-        LinkedHashSet<String> order = new LinkedHashSet<>();
-        // UsageStats (bila user memberi akses): aplikasi terakhir dipakai
-        // dari mana pun, bukan hanya yang dibuka lewat launcher ini.
-        if (pref("recentsUsage", true)) {
-            try {
-                UsageStatsManager usm = (UsageStatsManager)
-                        getSystemService(Context.USAGE_STATS_SERVICE);
-                long now = System.currentTimeMillis();
-                List<UsageStats> stats = usm.queryUsageStats(
-                        UsageStatsManager.INTERVAL_DAILY,
-                        now - 48L * 3600L * 1000L, now);
-                if (stats != null) {
-                    Collections.sort(stats, (a, b) ->
-                            Long.compare(b.getLastTimeUsed(),
-                                    a.getLastTimeUsed()));
-                    for (UsageStats u : stats) {
-                        if (u.getLastTimeUsed() <= 0) continue;
-                        order.add(u.getPackageName());
-                        if (order.size() >= 24) break;
-                    }
-                }
-            } catch (Exception ignored) { }
-        }
-        order.addAll(csvSet("recentPkgs"));
-        if (order.isEmpty()) order.addAll(frequentPkgs(8));
-        List<String> pkgs = new ArrayList<>();
-        for (String pkg : order) {
-            if (hidden.contains(pkg) || dismissed.contains(pkg)) continue;
-            pkgs.add(pkg);
-            if (pkgs.size() >= 10) break;
-        }
-        return entriesFor(new LinkedHashSet<>(pkgs));
-    }
-
-    private String recentTimeLabel(String pkg) {
-        Long t = recentTimes().get(pkg);
-        if (t == null) return "Terakhir dipakai";
-        long mins = (System.currentTimeMillis() - t) / 60000L;
-        if (mins < 1) return "Baru saja";
-        if (mins < 60) return mins + " mnt lalu";
-        long hours = mins / 60;
-        if (hours < 24) return hours + " jam lalu";
-        return (hours / 24) + " hari lalu";
-    }
-
-    private void openRecents() {
-        if (recentsOpen || drawerOpen || statsOpen || settingsOpen) return;
-        List<AppEntry> entries = recentEntries();
-        if (entries.isEmpty()) {
-            toast("Belum ada aplikasi recent, buka aplikasi dulu");
-            return;
-        }
-        recentsOpen = true;
-        recentsView.setEntries(entries);
-        recentsPage.setVisibility(View.VISIBLE);
-        recentsPage.setAlpha(0f);
-        recentsPage.setScaleX(0.97f);
-        recentsPage.setScaleY(0.97f);
-        recentsPage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        recentsPage.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(pref("drawerAnim", true) ? 220 : 0)
-                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
-                .withEndAction(() ->
-                        recentsPage.setLayerType(View.LAYER_TYPE_NONE, null))
-                .start();
-        if (home != null) {
-            home.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.55f)
-                    .setDuration(220).start();
-        }
-    }
-
-    private void closeRecents() {
-        if (!recentsOpen) return;
-        recentsOpen = false;
-        if (home != null) {
-            home.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                    .setDuration(200).start();
-        }
-        recentsPage.animate().alpha(0f).scaleX(0.97f).scaleY(0.97f)
-                .setDuration(pref("drawerAnim", true) ? 180 : 0)
-                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
-                .withEndAction(() -> {
-                    recentsPage.setVisibility(View.GONE);
-                    recentsPage.setAlpha(1f);
-                    recentsPage.setScaleX(1f);
-                    recentsPage.setScaleY(1f);
-                }).start();
-    }
-
-    private void closeRecentsImmediate() {
-        recentsOpen = false;
-        if (recentsPage != null) {
-            recentsPage.animate().cancel();
-            recentsPage.setVisibility(View.GONE);
-            recentsPage.setAlpha(1f);
-            recentsPage.setScaleX(1f);
-            recentsPage.setScaleY(1f);
-        }
-        if (home != null) {
-            home.animate().cancel();
-            home.setScaleX(1f);
-            home.setScaleY(1f);
-            home.setAlpha(1f);
-        }
-    }
-
-    private void dismissRecent(String pkg) {
-        Set<String> dismissed = csvSet("recentDismissed");
-        dismissed.add(pkg);
-        putCsv("recentDismissed", dismissed);
-        List<String> recent = new ArrayList<>(csvSet("recentPkgs"));
-        recent.remove(pkg);
-        prefs.edit().putString("recentPkgs", String.join(",", recent))
-                .apply();
-        try { recentSnapshotFile(pkg).delete(); } catch (Exception ignored) { }
-    }
-
-    private void showRecentCardMenu(AppEntry e) {
-        String[] items = {"Buka aplikasi", "Info aplikasi",
-                "Hapus dari Recent", "Hapus semua Recent"};
-        prettyMenu(e.label, recentTimeLabel(e.pkg), items,
-                new String[]{"▸", "ⓘ", "✕", "⌫"}, which -> {
-                    switch (which) {
-                        case 0: launch(e, recentsView); break;
-                        case 1:
-                            try {
-                                startActivity(new Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.parse("package:" + e.pkg))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                            } catch (Exception ex) {
-                                toast("Info aplikasi tidak tersedia");
-                            }
-                            break;
-                        case 2: {
-                            int idx = recentsView.entries.indexOf(e);
-                            dismissRecent(e.pkg);
-                            if (idx >= 0) {
-                                recentsView.entries.remove(idx);
-                                if (idx < recentsView.cards.size()) {
-                                    recentsView.cards.remove(idx);
-                                }
-                            }
-                            if (recentsView.entries.isEmpty()) closeRecents();
-                            else {
-                                recentsView.scroll = Math.min(recentsView.scroll,
-                                        recentsView.entries.size() - 1);
-                                recentsView.invalidate();
-                            }
-                            break;
-                        }
-                        case 3: {
-                            Set<String> dismissed = csvSet("recentDismissed");
-                            for (AppEntry r : recentsView.entries) {
-                                dismissed.add(r.pkg);
-                            }
-                            putCsv("recentDismissed", dismissed);
-                            prefs.edit().remove("recentPkgs").apply();
-                            clearRecentSnapshots();
-                            closeRecents();
-                            toast("Recent dibersihkan");
-                            break;
-                        }
-                    }
-                });
-    }
-
-    /** Pill Screenshot: simpan snapshot kartu fokus ke Pictures. */
-    private void saveRecentScreenshot() {
-        if (recentsView.entries.isEmpty()) return;
-        AppEntry e = recentsView.entries.get(recentsView.focused());
-        File snap = recentSnapshotFile(e.pkg);
-        if (!snap.exists()) {
-            toast(snapshotServiceEnabled()
-                    ? "Buka aplikasinya dulu agar snapshot tersimpan"
-                    : "Aktifkan Snapshot Recent asli di Settings > Gestures");
-            return;
-        }
-        try {
-            Bitmap bmp = BitmapFactory.decodeFile(snap.getAbsolutePath());
-            if (bmp == null) throw new Exception("decode");
-            ContentValues cv = new ContentValues();
-            cv.put(MediaStore.Images.Media.DISPLAY_NAME,
-                    "MoraRecent-" + e.label + "-"
-                            + System.currentTimeMillis() + ".jpg");
-            cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-            if (Build.VERSION.SDK_INT >= 29) {
-                cv.put(MediaStore.Images.Media.RELATIVE_PATH,
-                        "Pictures/MoraLauncher");
-            }
-            Uri uri = getContentResolver().insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
-            if (uri == null) throw new Exception("insert");
-            try (OutputStream out = getContentResolver()
-                    .openOutputStream(uri)) {
-                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out);
-            }
-            toast("Screenshot tersimpan di Pictures/MoraLauncher");
-        } catch (Exception ex) {
-            toast("Gagal menyimpan screenshot");
-        }
-    }
-
-
-    /**
-     * Kartu Recent persis recents sistem: background slate, kartu besar
-     * berjajar (terbaru fokus, yang lebih lama mengintip di kiri),
-     * header pill ikon + nama + chevron, pill Screenshot di bawah.
-     * Geser kanan/kiri pindah kartu mengikuti jari (fling + snap),
-     * geser atas kartu fokus = tutup, ketuk kartu = buka/fokus,
-     * ketuk header pill = menu, ketuk area kosong = kembali.
-     * Kartu dirender sekali jadi bitmap; animasi transform saja.
-     */
-    private class RecentsView extends View {
-        final List<AppEntry> entries = new ArrayList<>();
-        final List<Bitmap> cards = new ArrayList<>();
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
-                | Paint.FILTER_BITMAP_FLAG);
-        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float scroll = 0f;      // dalam satuan kartu, 0 = terbaru
-        private float dismissY = 0f;
-        private int cardW = 0, cardH = 0;
-        private float downX, downY, lastX, lastY, velX, velY;
-        private long lastTime;
-        private boolean dragging = false;
-        private boolean dismissDrag = false;
-        private ValueAnimator animator;
-        private float scrollStartX = 0f;
-
-        RecentsView(Context c) {
-            super(c);
-            setWillNotDraw(false);
-            shadowPaint.setColor(Color.argb(90, 0, 0, 0));
-        }
-
-        void setEntries(List<AppEntry> list) {
-            entries.clear();
-            entries.addAll(list);
-            cards.clear();
-            scroll = 0f;
-            dismissY = 0f;
-            if (cardW > 0) renderCards();
-            invalidate();
-        }
-
-        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
-            super.onSizeChanged(w, h, ow, oh);
-            cardW = Math.min((int) (w * 0.68f), dp(320));
-            cardH = Math.min((int) (h * 0.68f), (int) (cardW * 2.08f));
-            if (!entries.isEmpty()) renderCards();
-        }
-
-        private void renderCards() {
-            cards.clear();
-            for (AppEntry e : entries) cards.add(renderCard(e));
-        }
-
-        private Bitmap loadSnapshot(String pkg) {
-            File f = recentSnapshotFile(pkg);
-            if (!f.exists()) return null;
-            try {
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
-                int sample = 1;
-                while (opts.outWidth / (sample * 2) >= cardW) sample *= 2;
-                opts.inJustDecodeBounds = false;
-                opts.inSampleSize = sample;
-                return BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
-            } catch (Exception e) {
-                return null;
-            }
-        }
-
-        private Bitmap renderCard(AppEntry e) {
-            Bitmap bmp = Bitmap.createBitmap(cardW, cardH,
-                    Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(bmp);
-            RectF rect = new RectF(0, 0, cardW, cardH);
-            float radius = dp(34);
-            Path clip = new Path();
-            clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
-            c.save();
-            c.clipPath(clip);
-
-            Bitmap snap = loadSnapshot(e.pkg);
-            if (snap != null) {
-                // Snapshot asli aplikasi, crop-fill seperti kartu sistem
-                float scale = Math.max(cardW / (float) snap.getWidth(),
-                        cardH / (float) snap.getHeight());
-                float dw = snap.getWidth() * scale;
-                float dh = snap.getHeight() * scale;
-                c.drawBitmap(snap, null, new RectF((cardW - dw) / 2f, 0,
-                        (cardW + dw) / 2f, dh), paint);
-            } else {
-                // Fallback jujur tanpa snapshot: latar gelap netral,
-                // ikon + nama di tengah, bukan screenshot palsu.
-                Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-                bg.setShader(new LinearGradient(0, 0, 0, cardH,
-                        Color.rgb(32, 40, 46), Color.rgb(16, 22, 27),
-                        Shader.TileMode.CLAMP));
-                c.drawRect(rect, bg);
-                Bitmap icon = iconFor(e);
-                int big = dp(104);
-                int cx = cardW / 2;
-                int cy = (int) (cardH * 0.44f);
-                c.drawBitmap(icon, null, new RectF(cx - big / 2,
-                        cy - big / 2, cx + big / 2, cy + big / 2), paint);
-                Paint nm = new Paint(Paint.ANTI_ALIAS_FLAG);
-                nm.setColor(Color.WHITE);
-                nm.setTextSize(dp(17));
-                nm.setTypeface(Typeface.DEFAULT_BOLD);
-                nm.setTextAlign(Paint.Align.CENTER);
-                c.drawText(e.label, cx, cy + big / 2 + dp(34), nm);
-                Paint tm = new Paint(Paint.ANTI_ALIAS_FLAG);
-                tm.setColor(Color.argb(180, 220, 232, 236));
-                tm.setTextSize(dp(13));
-                tm.setTextAlign(Paint.Align.CENTER);
-                c.drawText(recentTimeLabel(e.pkg), cx,
-                        cy + big / 2 + dp(58), tm);
-                Paint hint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                hint.setColor(Color.argb(150, 210, 226, 232));
-                hint.setTextSize(dp(12));
-                hint.setTextAlign(Paint.Align.CENTER);
-                c.drawText(snapshotServiceEnabled()
-                        ? "Buka aplikasi ini untuk snapshot asli"
-                        : "Aktifkan Snapshot Recent asli di Settings",
-                        cx, cardH - dp(28), hint);
-            }
-            c.restore();
-
-            // Header pill seperti sistem: ikon + nama + chevron
-            float pillH = dp(52);
-            RectF pill = new RectF(dp(14), dp(14), cardW - dp(14),
-                    dp(14) + pillH);
-            Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            pillBg.setColor(Color.argb(215, 36, 46, 52));
-            c.drawRoundRect(pill, pillH / 2f, pillH / 2f, pillBg);
-            Bitmap icon = iconFor(e);
-            int hs = dp(34);
-            float iy = dp(14) + (pillH - hs) / 2f;
-            c.drawBitmap(icon, null,
-                    new RectF(dp(26), iy, dp(26) + hs, iy + hs), paint);
-            Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
-            label.setColor(Color.WHITE);
-            label.setTextSize(dp(17));
-            label.setTypeface(Typeface.DEFAULT_BOLD);
-            String name = e.label;
-            while (name.length() > 4
-                    && label.measureText(name) > cardW - dp(128)) {
-                name = name.substring(0, name.length() - 1);
-            }
-            if (!name.equals(e.label)) name = name + "…";
-            Paint.FontMetrics fm = label.getFontMetrics();
-            float baseline = dp(14) + pillH / 2f
-                    - (fm.ascent + fm.descent) / 2f;
-            c.drawText(name, dp(26) + hs + dp(12), baseline, label);
-            // Chevron turun
-            Paint chev = new Paint(Paint.ANTI_ALIAS_FLAG);
-            chev.setColor(Color.WHITE);
-            chev.setStyle(Paint.Style.STROKE);
-            chev.setStrokeWidth(dp(2.4f));
-            chev.setStrokeCap(Paint.Cap.ROUND);
-            float chx = cardW - dp(38);
-            float chy = dp(14) + pillH / 2f;
-            c.drawLine(chx - dp(7), chy - dp(4), chx, chy + dp(4), chev);
-            c.drawLine(chx, chy + dp(4), chx + dp(7), chy - dp(4), chev);
-            return bmp;
-        }
-
-        int focused() {
-            return Math.max(0, Math.min(entries.size() - 1,
-                    Math.round(scroll)));
-        }
-
-        private float cardCenterY() { return getHeight() * 0.47f; }
-        private float step() { return cardW + dp(18); }
-
-        private RectF screenshotPillRect() {
-            float pw = dp(196), ph = dp(56);
-            float cx = getWidth() / 2f;
-            float top = cardCenterY() + cardH / 2f + dp(34);
-            return new RectF(cx - pw / 2f, top, cx + pw / 2f, top + ph);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = getWidth(), h = getHeight();
-            Paint bg = new Paint();
-            bg.setShader(new LinearGradient(0, 0, 0, h,
-                    Color.rgb(92, 107, 115), Color.rgb(70, 84, 92),
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, h, bg);
-            if (entries.isEmpty() || cards.size() != entries.size()) return;
-            float cx = w / 2f;
-            float cy = cardCenterY();
-            // Kartu lama di kiri, terbaru fokus di tengah (seperti sistem)
-            for (int i = entries.size() - 1; i >= 0; i--) {
-                float offset = i - scroll;
-                if (Math.abs(offset) > 2.2f) continue;
-                float x = cx - offset * step();
-                float y = cy + (i == focused() ? dismissY : 0f);
-                canvas.save();
-                canvas.translate(x, y);
-                shadowRectTmp.set(-cardW / 2f, -cardH / 2f + dp(8),
-                        cardW / 2f, cardH / 2f + dp(8));
-                canvas.drawRoundRect(shadowRectTmp, dp(34), dp(34),
-                        shadowPaint);
-                paint.setAlpha(255);
-                canvas.drawBitmap(cards.get(i), -cardW / 2f, -cardH / 2f,
-                        paint);
-                canvas.restore();
-            }
-            // Pill Screenshot seperti sistem
-            RectF pill = screenshotPillRect();
-            Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            pillBg.setColor(Color.argb(215, 52, 63, 69));
-            canvas.drawRoundRect(pill, pill.height() / 2f,
-                    pill.height() / 2f, pillBg);
-            Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
-            txt.setColor(Color.rgb(196, 206, 211));
-            txt.setTextSize(dp(17));
-            txt.setTypeface(Typeface.DEFAULT_BOLD);
-            float tw = txt.measureText("Screenshot");
-            float tx = pill.centerX() - tw / 2f + dp(16);
-            Paint.FontMetrics fm = txt.getFontMetrics();
-            canvas.drawText("Screenshot", tx,
-                    pill.centerY() - (fm.ascent + fm.descent) / 2f, txt);
-            // Ikon crop/screenshot sederhana
-            Paint ic = new Paint(Paint.ANTI_ALIAS_FLAG);
-            ic.setColor(Color.rgb(196, 206, 211));
-            ic.setStyle(Paint.Style.STROKE);
-            ic.setStrokeWidth(dp(2.2f));
-            ic.setStrokeCap(Paint.Cap.ROUND);
-            float ix = tx - dp(34), iy = pill.centerY();
-            float r = dp(9);
-            canvas.drawLine(ix - r, iy - dp(3), ix - r, iy - r, ic);
-            canvas.drawLine(ix - r, iy - r, ix - dp(3), iy - r, ic);
-            canvas.drawLine(ix + dp(3), iy - r, ix + r, iy - r, ic);
-            canvas.drawLine(ix + r, iy - r, ix + r, iy - dp(3), ic);
-            canvas.drawLine(ix + r, iy + dp(3), ix + r, iy + r, ic);
-            canvas.drawLine(ix + r, iy + r, ix + dp(3), iy + r, ic);
-            canvas.drawLine(ix - dp(3), iy + r, ix - r, iy + r, ic);
-            canvas.drawLine(ix - r, iy + r, ix - r, iy + dp(3), ic);
-        }
-
-        private final RectF shadowRectTmp = new RectF();
-
-        private void animateScrollTo(float target, float velocity) {
-            if (animator != null) animator.cancel();
-            float from = scroll;
-            float dist = Math.abs(target - from);
-            if (dist < 0.001f) { scroll = target; invalidate(); return; }
-            long dur = pref("drawerAnim", true)
-                    ? (long) Math.max(170, Math.min(380,
-                            260 * dist / Math.max(0.6f, velocity)))
-                    : 0;
-            animator = ValueAnimator.ofFloat(from, target);
-            animator.setDuration(dur);
-            animator.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
-            animator.addUpdateListener(a -> {
-                scroll = (Float) a.getAnimatedValue();
-                invalidate();
-            });
-            animator.start();
-        }
-
-        private void animateDismissY(float target, Runnable end) {
-            if (animator != null) animator.cancel();
-            animator = ValueAnimator.ofFloat(dismissY, target);
-            animator.setDuration(pref("drawerAnim", true) ? 240 : 0);
-            animator.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
-            animator.addUpdateListener(a -> {
-                dismissY = (Float) a.getAnimatedValue();
-                invalidate();
-            });
-            if (end != null) {
-                animator.addListener(new android.animation.AnimatorListenerAdapter() {
-                    @Override public void onAnimationEnd(
-                            android.animation.Animator animation) {
-                        end.run();
-                    }
-                });
-            }
-            animator.start();
-        }
-
-        @Override public boolean onTouchEvent(MotionEvent ev) {
-            requestUnbufferedDispatch(ev);
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    if (animator != null) animator.cancel();
-                    downX = lastX = ev.getX();
-                    downY = lastY = ev.getY();
-                    lastTime = ev.getEventTime();
-                    velX = velY = 0f;
-                    dragging = false;
-                    dismissDrag = false;
-                    scrollStartX = 0f;
-                    return true;
-                case MotionEvent.ACTION_MOVE: {
-                    float dx = ev.getX() - downX;
-                    float dy = ev.getY() - downY;
-                    long dt = Math.max(1L, ev.getEventTime() - lastTime);
-                    velX = velX * 0.65f
-                            + ((ev.getX() - lastX) / dt) * 0.35f;
-                    velY = velY * 0.65f
-                            + ((ev.getY() - lastY) / dt) * 0.35f;
-                    lastX = ev.getX();
-                    lastY = ev.getY();
-                    lastTime = ev.getEventTime();
-                    if (!dragging && !dismissDrag) {
-                        if (dy < -dp(12)
-                                && Math.abs(dy) > Math.abs(dx) * 1.2f) {
-                            dismissDrag = true;
-                        } else if (Math.abs(dx) > dp(10)
-                                && Math.abs(dx) > Math.abs(dy) * 1.1f) {
-                            dragging = true;
-                        } else {
-                            return true;
-                        }
-                    }
-                    if (dismissDrag) {
-                        dismissY = Math.min(0f, dy);
-                        invalidate();
-                    } else if (dragging) {
-                        // Geser kanan = ke kartu lebih lama di kiri (sistem)
-                        float next = scroll + ((ev.getX() - downX)
-                                - scrollStartX) / step();
-                        scrollStartX = ev.getX() - downX;
-                        float max = entries.size() - 1;
-                        if (next < 0) next *= 0.35f;
-                        if (next > max) next = max + (next - max) * 0.35f;
-                        scroll = next;
-                        invalidate();
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    boolean cancelled = ev.getActionMasked()
-                            == MotionEvent.ACTION_CANCEL;
-                    if (ev.getEventTime() - lastTime > 90L) {
-                        velX = 0f;
-                        velY = 0f;
-                    }
-                    if (dismissDrag) {
-                        dismissDrag = false;
-                        if (!cancelled && (dismissY < -dp(90)
-                                || velY < -0.8f)) {
-                            final int idx = focused();
-                            animateDismissY(-getHeight(), () -> {
-                                if (idx < entries.size()) {
-                                    dismissRecent(entries.get(idx).pkg);
-                                    entries.remove(idx);
-                                    if (idx < cards.size()) {
-                                        cards.remove(idx);
-                                    }
-                                }
-                                dismissY = 0f;
-                                if (entries.isEmpty()) {
-                                    closeRecents();
-                                } else {
-                                    scroll = Math.min(scroll,
-                                            entries.size() - 1);
-                                    animateScrollTo(focused(), 1.4f);
-                                    invalidate();
-                                }
-                            });
-                        } else {
-                            animateDismissY(0f, null);
-                        }
-                        return true;
-                    }
-                    if (dragging) {
-                        dragging = false;
-                        float target = Math.round(
-                                scroll + velX * 0.45f);
-                        target = Math.max(0, Math.min(
-                                entries.size() - 1, target));
-                        animateScrollTo(target,
-                                Math.abs(velX) + 0.8f);
-                        return true;
-                    }
-                    if (!cancelled) handleTap(ev.getX(), ev.getY());
-                    return true;
-                }
-            }
-            return true;
-        }
-
-        private void handleTap(float x, float y) {
-            if (screenshotPillRect().contains(x, y)) {
-                saveRecentScreenshot();
-                return;
-            }
-            float cy = cardCenterY();
-            if (y < cy - cardH / 2f - dp(16)
-                    || y > cy + cardH / 2f + dp(16)) {
-                closeRecents();
-                return;
-            }
-            float rel = scroll - (x - getWidth() / 2f) / step();
-            int idx = Math.max(0, Math.min(entries.size() - 1,
-                    Math.round(rel)));
-            if (idx != focused()) {
-                animateScrollTo(idx, 1.6f);
-                return;
-            }
-            // Ketuk header pill kartu fokus = menu seperti chevron sistem
-            float cardLeft = getWidth() / 2f - cardW / 2f;
-            float cardTop = cy - cardH / 2f;
-            if (x >= cardLeft + dp(14) && x <= cardLeft + cardW - dp(14)
-                    && y >= cardTop + dp(14)
-                    && y <= cardTop + dp(14) + dp(52)) {
-                showRecentCardMenu(entries.get(idx));
-                return;
-            }
-            launch(entries.get(idx), this);
-        }
-    }
-
     private void registerPkgReceiver() {
         pkgReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
@@ -3782,7 +3055,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        closeRecentsImmediate();
         closeStats();
         closeDrawer();
     }
@@ -3791,8 +3063,7 @@ public class MainActivity extends Activity {
         if (settingsOpen) {
             if (settingsCategory != null) showSettingsList();
             else closeSettings();
-        } else if (recentsOpen) closeRecents();
-        else if (statsOpen) closeStats();
+        } else if (statsOpen) closeStats();
         else if (drawerOpen && searchActive()) cancelSearch();
         else if (drawerOpen) closeDrawer();
     }

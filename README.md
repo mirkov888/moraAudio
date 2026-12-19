@@ -68,25 +68,9 @@ v1.10: dock otomatis tersering (default nyala, bisa dimatikan di
 Settings > Dock): aplikasi tersering menggantikan ikon dock paling
 jarang dipakai bila hitungan launch-nya lebih tinggi; pin manual
 tidak ditimpa.
-v1.11: Recent ala iPhone di dalam launcher (geser kanan dari beranda
-atau menu tekan lama): kartu bertumpuk mengikuti jari dengan fling +
-snap, geser atas kartu untuk tutup, ketuk untuk buka, hapus semua.
-Kartu dirender sekali jadi bitmap, animasi transform saja (120fps,
-tanpa blur). Data dari riwayat launch + UsageStats bila user memberi
-akses (Settings > Gestures). Catatan: launcher biasa tidak bisa
-mengganti recents sistem (Quickstep priv-app) dan tidak punya akses
-snapshot task, jadi kartu memakai ikon + nama + waktu terakhir,
-bukan screenshot aplikasi. Contoh ikon ala GrapheneOS hanya preview,
-belum diterapkan/dicommit.
-
-v1.12: Recent dibuat persis kartu recents sistem (background slate,
-kartu besar berjajar terbaru fokus + lama mengintip kiri, header pill
-ikon+nama+chevron yang bisa diketuk untuk menu, pill Screenshot di
-bawah untuk menyimpan snapshot kartu fokus ke Pictures/MoraLauncher;
-tanpa judul/dots/hint). Snapshot asli opsional lewat Accessibility
-"Mora Launcher snapshot Recent" (Settings > Gestures > Snapshot Recent
-asli): pratinjau aplikasi yang dibuka disimpan lokal saja di
-filesDir/recents, tidak dikirim ke mana pun; FLAG_SECURE tidak bisa
-ditangkap. Tanpa akses itu kartu fallback ikon+nama, bukan screenshot
-palsu. Batasan tetap: launcher tidak mengganti overview sistem
-(Quickstep priv-app), ini halaman Recent di dalam Mora Launcher.
+v1.13: fitur Recent dihapus total atas permintaan user (halaman kartu,
+geser kanan, menu tekan lama, pengaturan Gestures terkait, service
+Accessibility snapshot, izin PACKAGE_USAGE_STATS). Data lama Recent
+(riwayat + snapshot lokal di filesDir/recents + pref terkait)
+dibersihkan sekali saat aplikasi dibuka. Fitur lain tidak berubah:
+drawer, Statistik geser kiri, dock otomatis tersering, badge notifikasi.
