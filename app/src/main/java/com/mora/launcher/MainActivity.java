@@ -42,6 +42,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -87,6 +88,9 @@ public class MainActivity extends Activity {
 
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private ScrollView drawerScroll;
+    private LinearLayout webSuggestBox;
+    private int suggestToken = 0;
+    private final Runnable suggestRunnable = this::fetchWebSuggestions;
     private TextView allAppsLabel;
     private LinearLayout webSearchBar;
     private LinearLayout settingsPage, settingsContent;
@@ -319,14 +323,21 @@ public class MainActivity extends Activity {
         searchBox.setBackground(searchBg);
         searchBox.setPadding(dp(46), dp(8), dp(16), dp(8));
         searchBox.setSingleLine(true);
-        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        searchBox.setSelectAllOnFocus(true);
         searchBox.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilter(); }
             public void afterTextChanged(Editable s) { }
         });
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
+            String q = searchBox.getText().toString().trim();
             if (!filtered.isEmpty()) launch(filtered.get(0), v);
+            else if (!q.isEmpty()) openWebQuery(q);
             return true;
         });
         searchWrap.addView(searchBox, new FrameLayout.LayoutParams(
@@ -373,6 +384,14 @@ public class MainActivity extends Activity {
         allLp.topMargin = dp(16);
         allLp.bottomMargin = dp(4);
         drawerContent.addView(allAppsLabel, allLp);
+
+        webSuggestBox = new LinearLayout(this);
+        webSuggestBox.setOrientation(LinearLayout.VERTICAL);
+        webSuggestBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wsLp.topMargin = dp(6);
+        drawerContent.addView(webSuggestBox, wsLp);
 
         drawerGrid = new GridView(this);
         drawerGrid.setNumColumns(4);
@@ -638,6 +657,170 @@ public class MainActivity extends Activity {
                     ? View.VISIBLE : View.GONE);
             allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
         }
+        updateWebSuggestions();
+    }
+
+    // ---------- Drawer search: web suggestions + keyboard ----------
+    private void showKeyboard() {
+        if (searchBox == null) return;
+        searchBox.requestFocus();
+        handler.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && drawerOpen) {
+                imm.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT);
+            }
+        }, pref("drawerAnim", true) ? 180 : 0);
+    }
+
+    private void hideKeyboard() {
+        handler.removeCallbacks(suggestRunnable);
+        suggestToken++;
+        if (searchBox == null) return;
+        InputMethodManager imm = (InputMethodManager)
+                getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        }
+        searchBox.clearFocus();
+    }
+
+    private String searchQueryUrl(String q) {
+        String base = prefs.getString("searchUrl", "https://duckduckgo.com/");
+        String enc = Uri.encode(q);
+        if (base.contains("google")) return "https://www.google.com/search?q=" + enc;
+        if (base.contains("bing")) return "https://www.bing.com/search?q=" + enc;
+        return "https://duckduckgo.com/?q=" + enc;
+    }
+
+    private void openWebQuery(String q) {
+        String fennec = "org.mozilla.fennec_fdroid";
+        Intent[] tries = new Intent[3];
+        tries[0] = new Intent(Intent.ACTION_WEB_SEARCH);
+        tries[0].setPackage(fennec);
+        tries[0].putExtra(android.app.SearchManager.QUERY, q);
+        tries[1] = new Intent(Intent.ACTION_VIEW, Uri.parse(searchQueryUrl(q)));
+        tries[1].setPackage(fennec);
+        tries[2] = new Intent(Intent.ACTION_VIEW, Uri.parse(searchQueryUrl(q)));
+        for (Intent intent : tries) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                hideKeyboard();
+                closeDrawer();
+                return;
+            } catch (Exception ignored) { }
+        }
+        Toast.makeText(this, "Tidak bisa membuka pencarian web",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private View suggestionRow(String label, boolean exact) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(120, 10, 30, 36));
+        bg.setCornerRadius(dp(16));
+        row.setBackground(bg);
+        TextView icon = text(exact ? "⌕" : "↗", 17,
+                Color.rgb(143, 216, 232), true);
+        icon.setShadowLayer(0, 0, 0, 0);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(30),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView t = text(label, 15, Color.WHITE, exact);
+        t.setShadowLayer(0, 0, 0, 0);
+        t.setMaxLines(1);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(t, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private void renderSuggestions(String query, List<String> suggestions) {
+        if (webSuggestBox == null) return;
+        webSuggestBox.removeAllViews();
+        if (query.isEmpty() || !drawerOpen) {
+            webSuggestBox.setVisibility(View.GONE);
+            return;
+        }
+        webSuggestBox.setVisibility(View.VISIBLE);
+        View exact = suggestionRow("Cari \"" + query + "\" di web", true);
+        exact.setOnClickListener(v -> openWebQuery(query));
+        webSuggestBox.addView(exact, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        int shown = 0;
+        for (String sug : suggestions) {
+            if (sug == null || sug.equalsIgnoreCase(query) || shown >= 4) continue;
+            final String term = sug;
+            View row = suggestionRow(term, false);
+            row.setOnClickListener(v -> openWebQuery(term));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(6);
+            webSuggestBox.addView(row, lp);
+            shown++;
+        }
+    }
+
+    private void updateWebSuggestions() {
+        if (webSuggestBox == null || searchBox == null) return;
+        String q = searchBox.getText().toString().trim();
+        handler.removeCallbacks(suggestRunnable);
+        suggestToken++;
+        if (q.isEmpty() || !drawerOpen) {
+            webSuggestBox.setVisibility(View.GONE);
+            webSuggestBox.removeAllViews();
+            return;
+        }
+        // Baris "cari di web" langsung tampil; saran menyusul dari jaringan.
+        renderSuggestions(q, Collections.emptyList());
+        if (pref("webSuggestions", true) && q.length() >= 2) {
+            handler.postDelayed(suggestRunnable, 250);
+        }
+    }
+
+    private void fetchWebSuggestions() {
+        final String q = searchBox == null ? ""
+                : searchBox.getText().toString().trim();
+        if (q.length() < 2 || !drawerOpen) return;
+        final int token = ++suggestToken;
+        iconExecutor.execute(() -> {
+            List<String> out = new ArrayList<>();
+            try {
+                java.net.URL url = new java.net.URL(
+                        "https://duckduckgo.com/ac/?type=list&q=" + Uri.encode(q));
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(2500);
+                conn.setRequestProperty("User-Agent", "MoraLauncher/1.5");
+                StringBuilder sb = new StringBuilder();
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(conn.getInputStream(),
+                                java.nio.charset.StandardCharsets.UTF_8))) {
+                    char[] buf = new char[2048];
+                    int n;
+                    while ((n = reader.read(buf)) > 0) sb.append(buf, 0, n);
+                }
+                org.json.JSONArray root = new org.json.JSONArray(sb.toString());
+                if (root.length() > 1) {
+                    org.json.JSONArray arr = root.getJSONArray(1);
+                    for (int i = 0; i < arr.length() && out.size() < 5; i++) {
+                        out.add(arr.optString(i));
+                    }
+                }
+            } catch (Exception ignored) { }
+            handler.post(() -> {
+                if (token == suggestToken && drawerOpen
+                        && q.equals(searchBox.getText().toString().trim())) {
+                    renderSuggestions(q, out);
+                }
+            });
+        });
     }
 
     /**
@@ -1336,6 +1519,9 @@ public class MainActivity extends Activity {
                 LinearLayout card = settingCard();
                 toggleRow(card, "Search bar Fennec", "Di bawah dock",
                         "dockSearch", true, this::applyDockSearchVisibility);
+                toggleRow(card, "Web suggestions",
+                        "Saran pencarian web di drawer (DuckDuckGo)",
+                        "webSuggestions", true, null);
                 valueRow(card, "Mesin pencari", searchEngineName(), this::chooseSearchEngine);
                 valueRow(card, "Cari aplikasi", "Buka drawer dengan pencarian",
                         () -> { closeSettings(); openDrawer(true); });
@@ -1577,12 +1763,14 @@ public class MainActivity extends Activity {
         } else {
             drawer.setTranslationY(0f);
         }
-        if (focusSearch) searchBox.requestFocus();
+        if (focusSearch) showKeyboard();
     }
 
     private void closeDrawer() {
         if (!drawerOpen) return;
         drawerOpen = false;
+        hideKeyboard();
+        if (webSuggestBox != null) webSuggestBox.setVisibility(View.GONE);
         drawer.animate().cancel();
         Runnable done = () -> {
             drawer.setVisibility(View.GONE);

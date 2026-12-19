@@ -23,6 +23,10 @@ Fitur:
   panel notifikasi, ketuk dua kali tidur (bila ROM mengizinkan),
   tekan lama menu (tanpa tombol Apps di dock)
 - Ikon aplikasi anime cute (rambut pink, telinga kucing, pita teal)
+- Drawer search: ketik = hasil aplikasi + baris "Cari di web" + web
+  suggestions DuckDuckGo (bisa dimatikan di Settings > Search bar),
+  ketuk saran membuka Fennec; keyboard hanya muncul bila drawer dibuka
+  dari pill pencarian, dan tertutup otomatis saat drawer ditutup
 - Pin/lepas beranda & dock, sembunyikan aplikasi, info/copot aplikasi
 - Menu tekan lama beranda: kartu bawah dark-teal membulat, aktif setelah
   tekan lama ±0,65 detik di area kosong beranda
