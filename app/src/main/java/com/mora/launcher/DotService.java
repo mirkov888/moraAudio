@@ -1,27 +1,44 @@
 package com.mora.launcher;
 
+import android.app.Notification;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
-/** Notification dots for Mora Launcher. Optional; user enables access. */
+/**
+ * Notification dots + counts for Mora Launcher.
+ * Optional; user enables notification listener access.
+ * Counts every clearable notification per package, skipping group
+ * summaries so a grouped chat is not counted twice. A notification
+ * that itself carries a number (e.g. unread messages) contributes
+ * that number.
+ */
 public class DotService extends NotificationListenerService {
-    static final Set<String> PACKAGES = new HashSet<>();
+    static final Map<String, Integer> COUNTS = new HashMap<>();
     static volatile Runnable listener;
 
     private void refresh() {
         try {
-            Set<String> now = new HashSet<>();
+            Map<String, Integer> now = new HashMap<>();
             StatusBarNotification[] all = getActiveNotifications();
             if (all != null) {
                 for (StatusBarNotification sbn : all) {
-                    if (sbn != null && sbn.isClearable()) now.add(sbn.getPackageName());
+                    if (sbn == null || !sbn.isClearable()) continue;
+                    Notification n = sbn.getNotification();
+                    if (n != null
+                            && (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+                        continue;
+                    }
+                    int add = 1;
+                    if (n != null && n.number > 1) add = n.number;
+                    Integer cur = now.get(sbn.getPackageName());
+                    now.put(sbn.getPackageName(), (cur == null ? 0 : cur) + add);
                 }
             }
-            synchronized (PACKAGES) {
-                PACKAGES.clear();
-                PACKAGES.addAll(now);
+            synchronized (COUNTS) {
+                COUNTS.clear();
+                COUNTS.putAll(now);
             }
         } catch (Exception ignored) {
         }
@@ -33,7 +50,12 @@ public class DotService extends NotificationListenerService {
     @Override public void onNotificationPosted(StatusBarNotification sbn) { refresh(); }
     @Override public void onNotificationRemoved(StatusBarNotification sbn) { refresh(); }
 
-    static boolean hasDot(String pkg) {
-        synchronized (PACKAGES) { return PACKAGES.contains(pkg); }
+    static int countFor(String pkg) {
+        synchronized (COUNTS) {
+            Integer c = COUNTS.get(pkg);
+            return c == null ? 0 : c;
+        }
     }
+
+    static boolean hasDot(String pkg) { return countFor(pkg) > 0; }
 }

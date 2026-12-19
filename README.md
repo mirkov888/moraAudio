@@ -18,9 +18,13 @@ Fitur:
   area scroll (baris saran 4 ikon, "All apps", grid 4 kolom ikon 62dp spacing ala Lawnchair tanpa label)
   dengan cut tepat di bawah search bar seperti Lawnchair; tanpa scrollbar;
   semua ikon dinormalkan bulat konsisten
-- Animasi drawer geser penuh dari bawah ke atas dan sebaliknya (transform
-  GPU), tutup drawer hanya setelah tarikan ke bawah panjang saat di paling
-  atas lalu dilepas, jadi tidak sensitif saat mentok atas
+- Animasi drawer ala Lawnchair: drag mengikuti jari 1:1 (unbuffered
+  dispatch), lepas = settle mengikuti kecepatan lemparan + progress
+  dengan kurva emphasized, home mengecil/memudar selama drawer bergerak;
+  tarikan kecil di paling atas lalu lepas kembali terbuka, tidak sensitif.
+  120fps: transform GPU saja, drawer tidak rebuild bila data tidak
+  berubah, refresh badge/ikon hanya permukaan yang terlihat, cache
+  aplikasi tersering, tanpa alokasi di onDraw sel drawer
 - Gestur: geser atas drawer (dari mana pun), geser bawah dari area atas
   panel notifikasi, ketuk dua kali tidur (bila ROM mengizinkan),
   tekan lama menu (tanpa tombol Apps di dock)
@@ -34,7 +38,12 @@ saran web, saran + All apps tetap tampil saat query kosong; keyboard hanya muncu
 - Pin/lepas beranda & dock, sembunyikan aplikasi, info/copot aplikasi
 - Menu tekan lama beranda: kartu bawah dark-teal membulat, aktif setelah
   tekan lama ±0,65 detik di area kosong beranda
-- Dot notifikasi (aktifkan akses listener di pengaturan)
+- Dot notifikasi + angka jumlah di semua aplikasi (drawer, saran,
+  beranda, dock; group summary tidak dihitung dobel), aktifkan akses
+  listener di pengaturan
+- Aplikasi tersering: hitungan launch tersimpan, baris saran drawer
+  urut tersering, ikon dock tersering diberi ring aksen (bisa dimatikan
+  di Settings > Dock)
 - Pengaturan halaman penuh ala Lawnchair: Sweet2 Tweaks (preset optimal),
   General, Home screen, At a Glance, Dock, App drawer, Search bar,
   Folders, Gestures, Backup and restore, About

@@ -37,6 +37,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -113,6 +114,16 @@ public class MainActivity extends Activity {
     private boolean iconRefreshScheduled = false;
     private float downX, downY;
     private boolean swipeHandled = false;
+    // Drag drawer mengikuti jari (ala Lawnchair): posisi, kecepatan,
+    // dan titik mulai drag untuk hitung progress 0..1.
+    private boolean drawerDragging = false;
+    private float dragStartDy = 0f;
+    private float dragBaseTranslation = 0f;
+    private float lastTouchY = 0f;
+    private long lastTouchTime = 0L;
+    private float velocityY = 0f; // px per ms, negatif = ke atas
+    private List<String> frequentCache = null;
+    private boolean drawerDirty = true;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
         longPressFired = true;
@@ -165,7 +176,7 @@ public class MainActivity extends Activity {
             refreshScheduled = true;
             handler.postDelayed(() -> {
                 refreshScheduled = false;
-                refreshAdapters();
+                refreshBadges();
             }, 400);
         };
         tickClock();
@@ -671,7 +682,62 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Aplikasi sering dipakai ----------
+    private java.util.Map<String, Integer> launchCounts() {
+        java.util.Map<String, Integer> map = new java.util.HashMap<>();
+        String raw = prefs.getString("launchCounts", "");
+        if (raw != null && !raw.isEmpty()) {
+            for (String part : raw.split(",")) {
+                int eq = part.lastIndexOf('=');
+                if (eq <= 0) continue;
+                try {
+                    map.put(part.substring(0, eq),
+                            Integer.parseInt(part.substring(eq + 1)));
+                } catch (NumberFormatException ignored) { }
+            }
+        }
+        return map;
+    }
+
+    private void recordLaunch(String pkg) {
+        frequentCache = null;
+        drawerDirty = true;
+        java.util.Map<String, Integer> map = launchCounts();
+        Integer cur = map.get(pkg);
+        map.put(pkg, (cur == null ? 0 : cur) + 1);
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        prefs.edit().putString("launchCounts", sb.toString()).apply();
+    }
+
+    /** Paket paling sering dibuka (min. 2x), urut dari yang tersering. */
+    private List<String> frequentPkgs(int limit) {
+        if (frequentCache != null) {
+            return frequentCache.size() <= limit ? frequentCache
+                    : frequentCache.subList(0, limit);
+        }
+        List<java.util.Map.Entry<String, Integer>> list =
+                new ArrayList<>(launchCounts().entrySet());
+        Collections.sort(list, (a, b) -> b.getValue() - a.getValue());
+        List<String> out = new ArrayList<>();
+        for (java.util.Map.Entry<String, Integer> e : list) {
+            if (e.getValue() < 2) break;
+            out.add(e.getKey());
+            if (out.size() >= 8) break;
+        }
+        frequentCache = out;
+        return out.size() <= limit ? out : out.subList(0, limit);
+    }
+
+    private boolean isFrequent(String pkg) {
+        return pref("dockRing", true) && frequentPkgs(4).contains(pkg);
+    }
+
     private void refreshHome() {
+        drawerDirty = true;
         updateFennecIcon();
         favGrid.setNumColumns(cols());
         favAdapter.setItems(entriesFor(csvSet("pinned")));
@@ -679,14 +745,16 @@ public class MainActivity extends Activity {
         refreshSuggestions();
     }
 
-    /** Baris saran drawer: 4 aplikasi pin/dock pertama, tanpa label. */
+    /** Baris saran drawer: aplikasi tersering dulu, lalu pin/dock. */
     private void refreshSuggestions() {
         if (suggestionsRow == null) return;
         suggestionsRow.removeAllViews();
         Set<String> hidden = csvSet("hidden");
         List<AppEntry> picks = new ArrayList<>();
         Set<String> used = new HashSet<>();
-        List<AppEntry> pool = new ArrayList<>(entriesFor(csvSet("pinned")));
+        List<AppEntry> pool = new ArrayList<>(
+                entriesFor(new LinkedHashSet<>(frequentPkgs(8))));
+        pool.addAll(entriesFor(csvSet("pinned")));
         pool.addAll(entriesFor(csvSet("dock")));
         pool.addAll(allApps);
         for (AppEntry e : pool) {
@@ -707,7 +775,7 @@ public class MainActivity extends Activity {
         int dockMax = prefs.getInt("dockMax", 4);
         if (dock.size() > dockMax) dock = dock.subList(0, dockMax);
         for (AppEntry e : dock) {
-            dockRow.addView(makeCell(e, false),
+            dockRow.addView(makeCell(e, false, 0, true),
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
@@ -717,6 +785,32 @@ public class MainActivity extends Activity {
         favAdapter.notifyDataSetChanged();
         drawerAdapter.notifyDataSetChanged();
         refreshHome();
+    }
+
+    /** Update badge/ring saja, tanpa rebuild dock/saran (120fps). */
+    private void refreshBadges() {
+        if (drawerOpen) {
+            if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        } else if (favAdapter != null) {
+            favAdapter.notifyDataSetChanged();
+        }
+        rebindDockInPlace();
+        if (suggestionsRow != null) {
+            for (int i = 0; i < suggestionsRow.getChildCount(); i++) {
+                suggestionsRow.getChildAt(i).invalidate();
+            }
+        }
+    }
+
+    private void rebindDockInPlace() {
+        if (dockRow == null) return;
+        for (int i = 0; i < dockRow.getChildCount(); i++) {
+            View cell = dockRow.getChildAt(i);
+            Object tag = cell.getTag();
+            if (tag instanceof Holder && ((Holder) tag).entry != null) {
+                bindCell(cell, ((Holder) tag).entry, false, 0);
+            }
+        }
     }
 
     private void applyFilter() {
@@ -902,7 +996,7 @@ public class MainActivity extends Activity {
                         (java.net.HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(2500);
                 conn.setReadTimeout(2500);
-                conn.setRequestProperty("User-Agent", "MoraLauncher/1.6");
+                conn.setRequestProperty("User-Agent", "MoraLauncher/1.7");
                 StringBuilder sb = new StringBuilder();
                 try (java.io.BufferedReader reader = new java.io.BufferedReader(
                         new java.io.InputStreamReader(conn.getInputStream(),
@@ -989,10 +1083,20 @@ public class MainActivity extends Activity {
         iconRefreshScheduled = true;
         handler.postDelayed(() -> {
             iconRefreshScheduled = false;
-            if (favAdapter != null) favAdapter.notifyDataSetChanged();
-            if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+            // Hanya permukaan yang terlihat; yang lain bind ulang
+            // saat ditampilkan lagi (finishSettle/openDrawer).
+            if (drawerOpen) {
+                if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+                if (suggestionsRow != null) {
+                    for (int i = 0; i < suggestionsRow.getChildCount(); i++) {
+                        suggestionsRow.getChildAt(i).invalidate();
+                    }
+                }
+            } else {
+                if (favAdapter != null) favAdapter.notifyDataSetChanged();
+                rebindDockInPlace();
+            }
             updateFennecIcon();
-            if (!drawerOpen) refreshDock();
         }, 120);
     }
 
@@ -1004,6 +1108,10 @@ public class MainActivity extends Activity {
                 | Paint.FILTER_BITMAP_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dotStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint badgeBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF iconRect = new RectF();
+        private final RectF badgeRect = new RectF();
+        private final RectF badgeStrokeRect = new RectF();
 
         IconCellView(Context c) { super(c); }
 
@@ -1026,15 +1134,33 @@ public class MainActivity extends Activity {
             int size = dp(iconSizeDp);
             int left = (getWidth() - size) / 2;
             int top = dp(6);
-            canvas.drawBitmap(iconFor(entry), null,
-                    new RectF(left, top, left + size, top + size), paint);
-            if (DotService.hasDot(entry.pkg)) {
-                float cx = left + size - dp(5);
-                float cy = top + dp(5);
+            iconRect.set(left, top, left + size, top + size);
+            canvas.drawBitmap(iconFor(entry), null, iconRect, paint);
+            int count = pref("dots", true) ? DotService.countFor(entry.pkg) : 0;
+            if (count > 0) {
+                // Badge angka seperti Lawnchair, di semua aplikasi.
+                String label = count > 99 ? "99+" : String.valueOf(count);
+                dotPaint.setColor(Color.WHITE);
+                dotPaint.setTextSize(dp(11));
+                dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                dotPaint.setTextAlign(Paint.Align.CENTER);
+                float textW = dotPaint.measureText(label);
+                float badgeH = dp(20);
+                float badgeW = Math.max(badgeH, textW + dp(10));
+                float right = left + size + dp(4);
+                float badgeTop = top - dp(2);
+                badgeRect.set(right - badgeW, badgeTop,
+                        right, badgeTop + badgeH);
+                RectF badge = badgeRect;
                 dotStroke.setColor(Color.rgb(19, 47, 53));
-                canvas.drawCircle(cx, cy, dp(7), dotStroke);
-                dotPaint.setColor(accentColor());
-                canvas.drawCircle(cx, cy, dp(5), dotPaint);
+                badgeStrokeRect.set(badge.left - dp(2), badge.top - dp(2),
+                        badge.right + dp(2), badge.bottom + dp(2));
+                canvas.drawRoundRect(badgeStrokeRect, dp(999), dp(999), dotStroke);
+                badgeBg.setColor(accentColor());
+                canvas.drawRoundRect(badge, dp(999), dp(999), badgeBg);
+                Paint.FontMetrics fm = dotPaint.getFontMetrics();
+                float baseline = badge.centerY() - (fm.ascent + fm.descent) / 2f;
+                canvas.drawText(label, badge.centerX(), baseline, dotPaint);
             }
         }
     }
@@ -1074,7 +1200,9 @@ public class MainActivity extends Activity {
         AppEntry entry;
         ImageView icon;
         TextView label;
-        View dot;
+        TextView dot;
+        View ring;
+        boolean showRing;
     }
 
     private View createCell() {
@@ -1085,15 +1213,37 @@ public class MainActivity extends Activity {
 
         Holder h = new Holder();
         FrameLayout iconWrap = new FrameLayout(this);
+        // Ring aksen untuk aplikasi tersering di dock.
+        h.ring = new View(this);
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(Color.TRANSPARENT);
+        ringBg.setStroke(dp(2), accentColor());
+        h.ring.setBackground(ringBg);
+        h.ring.setVisibility(View.GONE);
+        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
+                dp(iconDp() + 10), dp(iconDp() + 10));
+        rlp.gravity = Gravity.CENTER;
+        iconWrap.addView(h.ring, rlp);
         h.icon = new ImageView(this);
         int size = dp(iconDp());
-        iconWrap.addView(h.icon, new FrameLayout.LayoutParams(size, size));
-        h.dot = new View(this);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(size, size);
+        ilp.gravity = Gravity.CENTER;
+        iconWrap.addView(h.icon, ilp);
+        // Badge angka notifikasi, bukan dot polos.
+        h.dot = new TextView(this);
+        h.dot.setTextColor(Color.WHITE);
+        h.dot.setTextSize(10);
+        h.dot.setTypeface(Typeface.DEFAULT_BOLD);
+        h.dot.setGravity(Gravity.CENTER);
+        h.dot.setPadding(dp(4), 0, dp(4), 0);
         GradientDrawable dg = new GradientDrawable();
-        dg.setShape(GradientDrawable.OVAL);
         dg.setColor(accentColor());
+        dg.setCornerRadius(dp(999));
+        dg.setStroke(dp(2), Color.rgb(19, 47, 53));
         h.dot.setBackground(dg);
-        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(12), dp(12));
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(19));
         dlp.gravity = Gravity.TOP | Gravity.END;
         iconWrap.addView(h.dot, dlp);
         cell.addView(iconWrap, new LinearLayout.LayoutParams(
@@ -1130,7 +1280,23 @@ public class MainActivity extends Activity {
             h.icon.setLayoutParams(lp);
         }
         h.icon.setImageBitmap(iconFor(e));
-        h.dot.setVisibility(DotService.hasDot(e.pkg) ? View.VISIBLE : View.GONE);
+        int ringSize = size + dp(10);
+        ViewGroup.LayoutParams rlp = h.ring.getLayoutParams();
+        if (rlp.width != ringSize || rlp.height != ringSize) {
+            rlp.width = ringSize;
+            rlp.height = ringSize;
+            h.ring.setLayoutParams(rlp);
+        }
+        h.ring.setVisibility(h.showRing && isFrequent(e.pkg)
+                ? View.VISIBLE : View.GONE);
+        int count = pref("dots", true) ? DotService.countFor(e.pkg) : 0;
+        if (count > 0) {
+            h.dot.setText(count > 99 ? "99+" : String.valueOf(count));
+            h.dot.setMinWidth(dp(19));
+            h.dot.setVisibility(View.VISIBLE);
+        } else {
+            h.dot.setVisibility(View.GONE);
+        }
         if (withLabel && showLabels()) {
             h.label.setText(e.label);
             h.label.setVisibility(View.VISIBLE);
@@ -1144,7 +1310,13 @@ public class MainActivity extends Activity {
     }
 
     private View makeCell(AppEntry e, boolean withLabel, int iconSizeDp) {
+        return makeCell(e, withLabel, iconSizeDp, false);
+    }
+
+    private View makeCell(AppEntry e, boolean withLabel, int iconSizeDp,
+                          boolean dockRing) {
         View cell = createCell();
+        ((Holder) cell.getTag()).showRing = dockRing;
         bindCell(cell, e, withLabel, iconSizeDp);
         return cell;
     }
@@ -1192,6 +1364,7 @@ public class MainActivity extends Activity {
                         from, 0, 0, from.getWidth(), from.getHeight()).toBundle();
             }
             startActivity(intent, opts);
+            recordLaunch(e.pkg);
             closeDrawer();
         } catch (Exception ex) {
             Toast.makeText(this, "Tidak bisa membuka " + e.label, Toast.LENGTH_SHORT).show();
@@ -1547,7 +1720,10 @@ public class MainActivity extends Activity {
                 valueRow(card, "Warna aksen", accentName(), () -> chooseAccent());
                 toggleRow(card, "Label ikon", "Nama aplikasi di beranda",
                         "labels", true, this::refreshAdapters);
-                valueRow(card, "Notification dots", "Aktifkan akses listener",
+                toggleRow(card, "Notification dots + angka",
+                        "Badge jumlah notifikasi di semua aplikasi",
+                        "dots", true, this::refreshAdapters);
+                valueRow(card, "Akses notification dots", "Aktifkan akses listener",
                         () -> startActivity(new Intent(
                                 "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
                 valueRow(card, "Icon packs", "Belum didukung di Mora Launcher",
@@ -1588,6 +1764,9 @@ public class MainActivity extends Activity {
                 LinearLayout card = settingCard();
                 toggleRow(card, "Search bar Fennec", "Di bawah dock",
                         "dockSearch", true, this::applyDockSearchVisibility);
+                toggleRow(card, "Ring aplikasi sering dipakai",
+                        "Lingkaran aksen di ikon dock tersering",
+                        "dockRing", true, this::refreshDock);
                 valueRow(card, "Jumlah ikon dock",
                         String.valueOf(prefs.getInt("dockMax", 4)),
                         () -> chooseInt("Jumlah ikon dock", new int[]{3, 4, 5},
@@ -1670,7 +1849,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.6 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.7 · dibuat oleh Mora", null);
                 valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
                 valueRow(card, "Jadikan launcher bawaan", null, () -> {
                     try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
@@ -1845,52 +2024,136 @@ public class MainActivity extends Activity {
         return h;
     }
 
-    private void openDrawer(boolean focusSearch) {
-        if (drawerOpen) return;
-        drawerOpen = true;
-        applyDrawerLayout();
+    /** Progress drawer 0 (tertutup) .. 1 (terbuka penuh). */
+    private float drawerProgress() {
+        int travel = Math.max(1, drawerTravel());
+        float p = 1f - drawer.getTranslationY() / travel;
+        return Math.max(0f, Math.min(1f, p));
+    }
+
+    /** Efek Lawnchair selama drawer bergerak: home mengecil + memudar. */
+    private void applyDrawerProgress() {
+        float p = drawerProgress();
+        if (home != null) {
+            float scale = 1f - 0.04f * p;
+            home.setScaleX(scale);
+            home.setScaleY(scale);
+            home.setAlpha(1f - 0.25f * p);
+        }
+        drawer.setAlpha(0.92f + 0.08f * p);
+    }
+
+    private void prepareDrawerOpen() {
+        // Rebuild saran/layout hanya bila data berubah, supaya frame
+        // pertama animasi/drag tidak hitch di 120Hz.
+        if (drawerDirty) {
+            applyDrawerLayout();
+            drawerDirty = false;
+        }
         suggestionsRow.setVisibility(pref("suggestions", true)
                 && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
         applyFilter();
         if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
-        drawer.animate().cancel();
         drawer.setVisibility(View.VISIBLE);
+        drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+    }
+
+    /**
+     * Settle drawer ke terbuka/tertutup seperti Lawnchair: durasi
+     * mengikuti sisa jarak + kecepatan lemparan jari, kurva emphasized
+     * (cepat di awal, melambat halus di akhir), transform GPU saja.
+     */
+    private void settleDrawer(boolean open, float velocity) {
+        drawerDragging = false;
+        drawerOpen = open;
+        float target = open ? 0f : drawerTravel();
+        float distance = Math.abs(target - drawer.getTranslationY());
+        if (!pref("drawerAnim", true) || distance < 1f) {
+            drawer.animate().cancel();
+            drawer.setTranslationY(target);
+            applyDrawerProgress();
+            finishSettle(open);
+            return;
+        }
+        float speed = Math.max(0.9f, Math.abs(velocity)); // px/ms
+        long duration = (long) Math.max(160,
+                Math.min(360, distance / speed));
+        drawer.animate().cancel();
+        drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        drawer.animate().translationY(target)
+                .setDuration(duration)
+                .setInterpolator(open
+                        ? new PathInterpolator(0.2f, 0f, 0f, 1f)
+                        : new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .setUpdateListener(a -> applyDrawerProgress())
+                .withEndAction(() -> finishSettle(open))
+                .start();
+    }
+
+    private void finishSettle(boolean open) {
+        drawer.setLayerType(View.LAYER_TYPE_NONE, null);
+        if (open) {
+            drawer.setTranslationY(0f);
+            drawer.setAlpha(1f);
+            applyDrawerProgress();
+        } else {
+            drawer.setVisibility(View.GONE);
+            drawer.setTranslationY(0f);
+            drawer.setAlpha(1f);
+            if (home != null) {
+                home.setScaleX(1f);
+                home.setScaleY(1f);
+                home.setAlpha(1f);
+            }
+            if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
+            if (favAdapter != null) favAdapter.notifyDataSetChanged();
+            rebindDockInPlace();
+        }
+    }
+
+    private void openDrawer(boolean focusSearch) {
+        if (drawerOpen && !drawerDragging) return;
+        drawerOpen = true;
+        prepareDrawerOpen();
         if (pref("drawerAnim", true)) {
-            // Geser penuh dari bawah ke atas, transform saja (GPU) biar
-            // mulus di 120Hz tanpa layout ulang.
-            drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            drawer.animate().cancel();
             drawer.setTranslationY(drawerTravel());
-            drawer.animate().translationY(0f).setDuration(300)
-                    .setInterpolator(new DecelerateInterpolator(1.6f))
-                    .withEndAction(() -> drawer.setLayerType(
-                            View.LAYER_TYPE_NONE, null))
-                    .start();
+            applyDrawerProgress();
+            settleDrawer(true, 3.2f);
         } else {
             drawer.setTranslationY(0f);
+            applyDrawerProgress();
+            finishSettle(true);
         }
         if (focusSearch) showKeyboard();
     }
 
     private void closeDrawer() {
-        if (!drawerOpen) return;
-        drawerOpen = false;
+        if (!drawerOpen && !drawerDragging) return;
         hideKeyboard();
         if (webSuggestBox != null) webSuggestBox.setVisibility(View.GONE);
+        settleDrawer(false, 3.6f);
+    }
+
+    /** Mulai drag drawer mengikuti jari dari posisi saat ini. */
+    private void beginDrawerDrag(float dy) {
         drawer.animate().cancel();
-        Runnable done = () -> {
-            drawer.setVisibility(View.GONE);
-            drawer.setTranslationY(0f);
-            drawer.setLayerType(View.LAYER_TYPE_NONE, null);
-            if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
-        };
-        if (pref("drawerAnim", true)) {
-            drawer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            drawer.animate().translationY(drawerTravel()).setDuration(260)
-                    .setInterpolator(new AccelerateInterpolator(1.3f))
-                    .withEndAction(done).start();
-        } else {
-            done.run();
+        if (!drawerOpen) {
+            drawerOpen = true;
+            prepareDrawerOpen();
+            drawer.setTranslationY(drawerTravel());
         }
+        drawerDragging = true;
+        dragStartDy = dy;
+        dragBaseTranslation = drawer.getTranslationY();
+        applyDrawerProgress();
+    }
+
+    private void dragDrawerTo(float dy) {
+        float t = dragBaseTranslation + (dy - dragStartDy);
+        t = Math.max(0f, Math.min(drawerTravel(), t));
+        drawer.setTranslationY(t);
+        applyDrawerProgress();
     }
 
     private boolean drawerAtTop() {
@@ -1930,73 +2193,109 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_DOWN:
                 downX = ev.getX();
                 downY = ev.getY();
+                lastTouchY = ev.getY();
+                lastTouchTime = ev.getEventTime();
+                velocityY = 0f;
                 swipeHandled = false;
                 longPressFired = false;
                 handler.removeCallbacks(longPressRunnable);
+                // Input tanpa buffering: drag terasa 1:1 di 120Hz.
+                if (drawerOpen && drawer != null) drawer.requestUnbufferedDispatch(ev);
+                else if (home != null) home.requestUnbufferedDispatch(ev);
                 if (!drawerOpen && !settingsOpen && pref("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
                     handler.postDelayed(longPressRunnable,
                             prefs.getInt("longPressMs", 650));
                 }
                 break;
-            case MotionEvent.ACTION_MOVE:
-                if (Math.abs(ev.getX() - downX) > dp(14)
-                        || Math.abs(ev.getY() - downY) > dp(14)) {
+            case MotionEvent.ACTION_MOVE: {
+                float dx = ev.getX() - downX;
+                float dy = ev.getY() - downY;
+                long dt = Math.max(1L, ev.getEventTime() - lastTouchTime);
+                float instVel = (ev.getY() - lastTouchY) / dt;
+                velocityY = velocityY * 0.65f + instVel * 0.35f;
+                lastTouchY = ev.getY();
+                lastTouchTime = ev.getEventTime();
+                if (Math.abs(dx) > dp(14) || Math.abs(dy) > dp(14)) {
                     handler.removeCallbacks(longPressRunnable);
                 }
                 if (longPressFired) return true;
-                if (!swipeHandled) {
-                    float dx = ev.getX() - downX;
-                    float dy = ev.getY() - downY;
-                    if (Math.abs(dy) > dp(48) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
-                        boolean act = false;
-                        if (dy < 0 && !drawerOpen && pref("gestureSwipeUp", true)) {
-                            openDrawer(false);
-                            act = true;
-                        } else if (dy > 0 && !drawerOpen && pref("gestureSwipeDown", true)
-                                && downY < home.getHeight() * 0.4f) {
-                            expandNotifications();
-                            act = true;
-                        } else if (dy > dp(24) && drawerOpen && searchActive()
-                                && drawerAtTop()) {
-                            // Swipe ke bawah saat search aktif: sembunyikan
-                            // keyboard + batalkan pencarian, drawer tetap
-                            // terbuka (saran + All apps tampil lagi).
+                if (drawerDragging) {
+                    dragDrawerTo(dy);
+                    return true;
+                }
+                if (swipeHandled) return true;
+                boolean vertical = Math.abs(dy) > Math.abs(dx) * 1.4f;
+                if (!vertical) break;
+                // Buka drawer: drag mengikuti jari sejak slop kecil,
+                // seperti Lawnchair, bukan menunggu ambang besar.
+                if (!drawerOpen && dy < -dp(12)
+                        && pref("gestureSwipeUp", true)
+                        && pref("drawerAnim", true)) {
+                    beginDrawerDrag(dy);
+                    dragDrawerTo(dy);
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
+                if (!drawerOpen && dy < -dp(48)
+                        && pref("gestureSwipeUp", true)) {
+                    openDrawer(false);
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
+                // Tutup drawer: tarik ke bawah saat di paling atas.
+                // Tarikan kecil lalu lepas = kembali terbuka (settle),
+                // jadi tidak sensitif seperti keluhan sebelumnya.
+                if (drawerOpen && dy > dp(12) && drawerAtTop()
+                        && pref("drawerAnim", true)) {
+                    if (searchActive()) {
+                        if (dy > dp(24)) {
                             cancelSearch();
-                            act = true;
-                        }
-                        if (act) {
                             swipeHandled = true;
-                            MotionEvent cancel = MotionEvent.obtain(ev);
-                            cancel.setAction(MotionEvent.ACTION_CANCEL);
-                            super.dispatchTouchEvent(cancel);
-                            cancel.recycle();
+                            sendCancel(ev);
                             return true;
                         }
+                    } else {
+                        beginDrawerDrag(dy);
+                        dragDrawerTo(dy);
+                        swipeHandled = true;
+                        sendCancel(ev);
+                        return true;
                     }
+                }
+                if (!drawerOpen && dy > dp(48)
+                        && pref("gestureSwipeDown", true)
+                        && downY < home.getHeight() * 0.4f) {
+                    expandNotifications();
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
                 }
                 break;
+            }
             case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPressRunnable);
-                // Tutup drawer hanya setelah tarikan ke bawah yang panjang
-                // dan disengaja saat di paling atas, dilepas baru menutup:
-                // geser sedikit saat mentok atas tidak lagi langsung ke home.
-                if (!swipeHandled && !longPressFired && drawerOpen && drawerAtTop()) {
-                    float dx = ev.getX() - downX;
-                    float dy = ev.getY() - downY;
-                    if (dy > dp(120) && dy > Math.abs(dx) * 1.4f) {
-                        closeDrawer();
-                        swipeHandled = true;
+                if (drawerDragging) {
+                    // Keputusan dari kecepatan lemparan + progress,
+                    // sama seperti fling Lawnchair.
+                    boolean open;
+                    if (velocityY < -0.55f) open = true;
+                    else if (velocityY > 0.55f) open = false;
+                    else open = drawerProgress() > 0.35f;
+                    if (!open) {
+                        hideKeyboard();
+                        if (webSuggestBox != null) {
+                            webSuggestBox.setVisibility(View.GONE);
+                        }
                     }
-                }
-                if (swipeHandled || longPressFired) {
+                    settleDrawer(open, Math.abs(velocityY) + 0.9f);
                     swipeHandled = false;
                     longPressFired = false;
                     return true;
                 }
-                break;
-            case MotionEvent.ACTION_CANCEL:
-                handler.removeCallbacks(longPressRunnable);
                 if (swipeHandled || longPressFired) {
                     swipeHandled = false;
                     longPressFired = false;
@@ -2005,6 +2304,13 @@ public class MainActivity extends Activity {
                 break;
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    private void sendCancel(MotionEvent ev) {
+        MotionEvent cancel = MotionEvent.obtain(ev);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(cancel);
+        cancel.recycle();
     }
 
     private void openFennecSearch() {
@@ -2067,6 +2373,7 @@ public class MainActivity extends Activity {
         super.onResume();
         applyRefreshRate();
         tickClock();
+        if (!allApps.isEmpty() && !drawerOpen) refreshBadges();
     }
 
     @Override protected void onNewIntent(Intent intent) {
