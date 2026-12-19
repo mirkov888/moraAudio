@@ -1,15 +1,14 @@
-// Mora Audio Suite - made by Mora & Claude Code
 plugins { id 'com.android.application' }
 
 android {
-    namespace 'app.mora.audio'
+    namespace 'com.mora.tapecam'
     compileSdk 34
     defaultConfig {
-        applicationId 'app.mora.audio'
-        minSdk 26
+        applicationId 'com.mora.tapecam'
+        minSdk 29
         targetSdk 34
-        versionCode 3
-        versionName '2.1.0'
+        versionCode 1
+        versionName '1.0'
     }
     buildTypes {
         release { minifyEnabled false }
@@ -18,5 +17,13 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    // When built on the mora-tapecam branch of moraAudio, the old audio
+    // sources are still present in the tree; keep them out of this app.
+    sourceSets {
+        main {
+            java {
+                exclude 'app/mora/audio/**'
+            }
+        }
+    }
 }
-// no dependencies on purpose: the app only uses the platform widgets and talks to the module through root
