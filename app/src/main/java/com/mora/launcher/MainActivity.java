@@ -161,6 +161,16 @@ public class MainActivity extends Activity {
     private TextView clockChipView, clockChip2View;
     private AnalogClockView analogClockView;
     private int appliedClockStyle = -1;
+    // Tick jam hanya jalan saat activity resumed; tanpa ini style
+    // Mono Digital update tiap detik selamanya di background
+    // (aplikasi lain foreground / layar mati tapi proses hidup).
+    private boolean activityResumed = false;
+    // Cache data lambat (baterai/storage/glance): tidak perlu dibaca
+    // ulang tiap detik hanya karena detik Mono berubah.
+    private int cachedBattery = -1;
+    private long cachedFreeGb = -1L;
+    private long lastClockDataMs = 0L;
+    private long lastGlanceMs = 0L;
     private EditText searchBox;
     private AppAdapter drawerAdapter;
     private boolean drawerOpen = false;
@@ -1588,6 +1598,7 @@ public class MainActivity extends Activity {
                 home.setAlpha(1f);
                 home.setTranslationX(0f);
             }
+            tickClock();
         }
     }
 
@@ -1793,6 +1804,8 @@ public class MainActivity extends Activity {
             return;
         }
         appliedClockStyle = style;
+        lastClockDataMs = 0L;
+        lastGlanceMs = 0L;
         clockContainer.removeAllViews();
         clockContainer.setBackground(null);
         clockContainer.setPadding(0, 0, 0, 0);
@@ -2093,6 +2106,10 @@ public class MainActivity extends Activity {
 
     private void tickClock() {
         handler.removeCallbacks(tickRunnable);
+        // Background (aplikasi lain / layar mati): berhenti total,
+        // onResume yang menghidupkan lagi. Tanpa gate ini Mono
+        // Digital tick tiap detik selamanya walau tidak terlihat.
+        if (!activityResumed) return;
         if (clockView == null || dateView == null) {
             handler.postDelayed(tickRunnable, 20000);
             return;
@@ -2107,7 +2124,18 @@ public class MainActivity extends Activity {
                 .format(now);
         String day = new SimpleDateFormat("EEEE", indonesia).format(now);
         String dateOnly = new SimpleDateFormat("d MMMM", indonesia).format(now);
-        int battery = batteryPercent();
+        // Baterai/storage hanya untuk style yang menampilkannya,
+        // dan di-cache 15 detik: tick detik Mono tidak boleh
+        // membaca sticky broadcast + StatFs tiap detik.
+        boolean needsData = appliedClockStyle == 2
+                || appliedClockStyle == 5 || appliedClockStyle == 8;
+        long nowMs = now.getTime();
+        if (needsData && nowMs - lastClockDataMs >= 15000L) {
+            lastClockDataMs = nowMs;
+            cachedBattery = batteryPercent();
+            cachedFreeGb = storageFreeGb();
+        }
+        int battery = needsData ? cachedBattery : -1;
         String batteryText = battery >= 0 ? "Baterai " + battery + "%" : null;
 
         switch (appliedClockStyle) {
@@ -2155,7 +2183,7 @@ public class MainActivity extends Activity {
                     for (int i = 0; i < 20; i++) {
                         progress.append(i < filled ? "▰" : "▱");
                     }
-                    long free = storageFreeGb();
+                    long free = cachedFreeGb;
                     clockExtraView.setText(
                             (battery >= 0 ? "BAT " + battery + "%  " : "")
                                     + (free >= 0 ? "SISA " + free + " GB  " : "")
@@ -2180,7 +2208,7 @@ public class MainActivity extends Activity {
                     clockChip2View.setText(refreshLabel());
                 }
                 if (clockExtraView != null) {
-                    long free = storageFreeGb();
+                    long free = cachedFreeGb;
                     clockExtraView.setText(free >= 0
                             ? "Sisa " + free + " GB" : "Storage -");
                 }
@@ -2190,8 +2218,17 @@ public class MainActivity extends Activity {
                 dateView.setText(fullDate);
                 break;
         }
-        if (glanceView != null) glanceView.setText(glanceText());
-        long delay = appliedClockStyle == 5
+        if (glanceView != null
+                && glanceView.getVisibility() == View.VISIBLE
+                && nowMs - lastGlanceMs >= 15000L) {
+            lastGlanceMs = nowMs;
+            glanceView.setText(glanceText());
+        }
+        // Detik Mono hanya saat beranda benar-benar terlihat;
+        // drawer/settings/statistik terbuka = cukup 20 detik,
+        // ditick ulang saat ditutup (finishSettle/closeSettings).
+        boolean homeVisible = !drawerOpen && !settingsOpen && !statsOpen;
+        long delay = appliedClockStyle == 5 && homeVisible
                 ? Math.max(50L, 1000L - calendar.get(Calendar.MILLISECOND))
                 : 20000L;
         handler.postDelayed(tickRunnable, delay);
@@ -5538,7 +5575,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.30 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.31 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -5724,6 +5761,7 @@ public class MainActivity extends Activity {
     }
 
     private void applyGlanceVisibility() {
+        lastGlanceMs = 0L;
         if (glanceView != null) {
             glanceView.setVisibility(pref("glanceShow", true) ? View.VISIBLE : View.GONE);
         }
@@ -6247,6 +6285,7 @@ public class MainActivity extends Activity {
             if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
             rebuildHomeCanvas();
             rebindDockInPlace();
+            tickClock();
         }
     }
 
@@ -6657,8 +6696,15 @@ public class MainActivity extends Activity {
         registerReceiver(pkgReceiver, f);
     }
 
+    @Override protected void onPause() {
+        activityResumed = false;
+        handler.removeCallbacks(tickRunnable);
+        super.onPause();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        activityResumed = true;
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.
         if (draggingIcon && dragCancelAction != null) {

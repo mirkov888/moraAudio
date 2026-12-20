@@ -228,3 +228,12 @@ Pilih dari Settings > Home screen, Settings > At a Glance, atau
 menu tekan lama beranda "Style jam". Pilihan tersimpan, langsung
 diterapkan, dan ikut backup/restore (kunci clockStyle, rentang
 0-8, validator Java + Rust).
+
+v1.31: perbaikan audit v1.30. Tick jam berhenti total saat
+launcher di background (onPause) dan hidup lagi di onResume;
+detik Mono Digital hanya update tiap detik saat beranda
+terlihat (drawer/settings/statistik terbuka cukup 20 detik,
+ditick ulang saat ditutup). Data baterai/storage/glance
+di-cache 15 detik dan hanya dibaca style yang menampilkannya,
+jadi tick detik tidak membaca sticky broadcast + StatFs
+tiap detik.
