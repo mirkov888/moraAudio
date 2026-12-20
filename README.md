@@ -358,3 +358,20 @@ basi dibuang saat provider dicopot, diikat ulang bila provider
 berubah, dan kegagalan createView jadi placeholder, bukan crash.
 Preset ukuran tidak mengubah dimensi yang tidak boleh di-resize
 dan batas maksimum provider diterapkan terakhir.
+
+v1.38: menu tekan lama ringkas + optimasi sweet2.
+Menu beranda bukan lagi daftar 12 baris (+-624dp): header
+Beranda + chip kunci, 4 tile cepat (Wallpaper, Widget,
+Folder, Aplikasi), dan 4 baris (Tampilan, Aplikasi
+tersembunyi, Halaman, Pengaturan) dalam kartu +-366dp
+dengan ripple. Tema ikon, style jam, drag bebas, dan dot
+notifikasi pindah ke submenu Tampilan; semua fungsi lama
+tetap ada. Bug lama diperbaiki: kunci desktop tidak lagi
+toggle sendiri saat menu dibuka, hanya saat chip diketuk.
+Optimasi: hitung tab drawer + gelembung kategori satu pass
+(sebelumnya parse prefs dan pindai aplikasi 7x/5x tiap
+refresh), kategori drawer di-cache per aplikasi, cache
+ikon dibatasi 24MB berbasis byte (sebelumnya 384 entri
+bisa +-55MB), dan cache ikon dilepas saat onTrimMemory /
+onLowMemory. Menu memakai satu animasi kartu tanpa stagger
+per baris.

@@ -24,6 +24,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.XmlResourceParser;
@@ -45,6 +46,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -114,6 +116,7 @@ public class MainActivity extends Activity {
         String label, pkg, cls;
         boolean system;
         int category = -1; // ApplicationInfo.category (API 26+)
+        int drawerCat = -1; // cache kategori tab drawer (v1.38)
         AppEntry(String l, String p, String c) { label = l; pkg = p; cls = c; }
     }
 
@@ -156,7 +159,15 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
-    private final LruCache<String, Bitmap> iconCache = new LruCache<>(384);
+    // v1.38: cache ikon dibatasi byte (24MB), bukan jumlah entri.
+    // 384 entri x bitmap 192px bisa ~55MB di sweet2; 24MB cukup
+    // untuk +-170 ikon dan sisanya dimuat ulang async bila perlu.
+    private final LruCache<String, Bitmap> iconCache =
+            new LruCache<String, Bitmap>(24 * 1024) {
+                @Override protected int sizeOf(String key, Bitmap bmp) {
+                    return Math.max(1, bmp.getByteCount() / 1024);
+                }
+            };
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private FrameLayout rootView;
@@ -6334,21 +6345,24 @@ public class MainActivity extends Activity {
     private void buildDrawerTabs() {
         if (drawerTabsRow == null) return;
         drawerTabsRow.removeAllViews();
+        // v1.38: hitung semua tab dalam satu pass. Sebelumnya loop
+        // per tab mem-parse csvSet + launchCounts 7x dan memindai
+        // semua aplikasi 7x tiap refreshHome di sweet2.
+        int[] tabCounts = new int[DRAWER_TABS.length];
+        if (!allApps.isEmpty()) {
+            Set<String> hidden = csvSet("hidden");
+            java.util.Map<String, Integer> counts = launchCounts();
+            for (AppEntry e : allApps) {
+                if (hidden.contains(e.pkg)) continue;
+                tabCounts[0]++;
+                if (counts.getOrDefault(e.pkg, 0) > 0) tabCounts[1]++;
+                int cat = drawerCategory(e);
+                if (cat >= 2 && cat < tabCounts.length) tabCounts[cat]++;
+            }
+        }
         for (int i = 0; i < DRAWER_TABS.length; i++) {
             final int tab = i;
-            int count = 0;
-            if (!allApps.isEmpty()) {
-                Set<String> hidden = csvSet("hidden");
-                java.util.Map<String, Integer> counts = launchCounts();
-                for (AppEntry e : allApps) {
-                    if (hidden.contains(e.pkg)) continue;
-                    if (tab == 0 || (tab == 1
-                            && counts.getOrDefault(e.pkg, 0) > 0)
-                            || (tab >= 2 && drawerCategory(e) == tab)) {
-                        count++;
-                    }
-                }
-            }
+            int count = tabCounts[i];
             TextView chip = text(DRAWER_TABS[i]
                     + (allApps.isEmpty() ? "" : " " + count),
                     14, Color.WHITE, tab == drawerTab);
@@ -6386,6 +6400,16 @@ public class MainActivity extends Activity {
     /** Kategori tab drawer: ApplicationInfo.category dulu, lalu
      *  kata kunci paket/label, aplikasi sistem, sisanya Lainnya. */
     private int drawerCategory(AppEntry e) {
+        // v1.38: kategori di-cache per entri; pkg/label tidak
+        // berubah selama entri hidup, jadi tidak perlu concat +
+        // lowercase + puluhan hasAny tiap refresh/search.
+        if (e.drawerCat >= 0) return e.drawerCat;
+        int cat = computeDrawerCategory(e);
+        e.drawerCat = cat;
+        return cat;
+    }
+
+    private int computeDrawerCategory(AppEntry e) {
         String hay = (e.pkg + " " + e.label).toLowerCase(Locale.ROOT);
         if (e.category == 0 || hasAny(hay, "game", "chess", "pokedaisy",
                 "sgame", "tencent.ig", "roblox", "minecraft", "genshin",
@@ -6415,13 +6439,15 @@ public class MainActivity extends Activity {
         if (!show) return;
         Set<String> hidden = csvSet("hidden");
         String[] glyphs = {"", "", "◐", "▸", "✦", "⚙", "▦"};
+        // v1.38: satu pass untuk semua kategori (sebelumnya 5x).
+        int[] catCounts = new int[DRAWER_TABS.length];
+        for (AppEntry e : allApps) {
+            if (hidden.contains(e.pkg)) continue;
+            int cat = drawerCategory(e);
+            if (cat >= 2 && cat < catCounts.length) catCounts[cat]++;
+        }
         for (int tab = 2; tab <= 6; tab++) {
-            int count = 0;
-            for (AppEntry e : allApps) {
-                if (!hidden.contains(e.pkg) && drawerCategory(e) == tab) {
-                    count++;
-                }
-            }
+            int count = catCounts[tab];
             if (count == 0) continue;
             final int target = tab;
             TextView chip = text(glyphs[tab] + " " + DRAWER_TABS[tab]
@@ -7924,107 +7950,160 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Menu tekan lama ala video Lawnchair: baris segmented gelap
-     * muncul di titik sentuh dengan fade + scale spring cepat,
-     * beranda mengecil sedikit dan meredup di belakangnya.
+     * Menu tekan lama v1.38: ringkas, bukan daftar 12 baris.
+     * Header + chip kunci, 4 tile cepat (Wallpaper, Widget,
+     * Folder, Aplikasi), lalu 4 baris (Tampilan, Tersembunyi,
+     * Halaman, Pengaturan). Tema ikon, style jam, drag bebas,
+     * dan dot notifikasi pindah ke submenu Tampilan, jadi semua
+     * fungsi lama tetap ada tapi menu cuma +-366dp, bukan 624dp.
+     * View + animator jauh lebih sedikit: satu animasi kartu,
+     * tanpa stagger per baris, ringan di 120Hz sweet2.
+     * Bug lama diperbaiki: kunci desktop dulu langsung toggle
+     * saat menu dibuka; sekarang hanya saat chip diketuk.
      */
     private void showHomeMenu() {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
         refreshWallpaperBlur();
-        String[] items = {"Wallpapers", "Apps list", iconThemeLabel(),
-                freeDragLabel(), "Style jam · " + clockStyleName(),
-                "Aplikasi tersembunyi", "Home settings", "Dot notifikasi",
-                "Folder baru", "Widget Android",
-                homePage == 0 ? "Halaman kedua" : "Halaman pertama",
-                lockDesktop() ? "Kunci desktop: Nyala"
-                        : "Kunci desktop: Mati"};
-        String[] icons = {"▦", "⠿", "◐", "✥", "◷", "◑", "⌂", "●",
-                "▭", "▦", "▦", "⚿"};
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
         homeMenuOverlay.setAlpha(0f);
         homeMenuOverlay.setOnClickListener(v -> closeHomeMenu());
 
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int menuW = Math.min(dp(300), screenW - dp(28));
+
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
-        // Satu kartu utuh: celah antar baris tidak lagi tembus
-        // memperlihatkan ikon di belakangnya.
         GradientDrawable menuBg = new GradientDrawable();
-        menuBg.setColor(Color.rgb(43, 47, 49));
-        menuBg.setCornerRadius(dp(20));
+        menuBg.setColor(Color.rgb(34, 40, 44));
+        menuBg.setCornerRadius(dp(24));
+        menuBg.setStroke(dp(1), Color.argb(36, 255, 255, 255));
         menu.setBackground(menuBg);
         menu.setClipToOutline(true);
         menu.setElevation(dp(12));
-        int menuW = dp(236);
-        for (int i = 0; i < items.length; i++) {
-            final int which = i;
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(16), 0, dp(16), 0);
-            TextView ic = text(icons[i], 15, Color.argb(230, 255, 255, 255), false);
+        menu.setPadding(dp(14), dp(12), dp(14), dp(10));
+
+        // Header: judul + halaman, chip kunci di kanan.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text("Beranda", 17, Color.WHITE, true);
+        title.setShadowLayer(0, 0, 0, 0);
+        titleBox.addView(title);
+        TextView sub = text("Halaman " + (homePage + 1)
+                + " · " + clockStyleName(), 12,
+                Color.argb(170, 255, 255, 255), false);
+        sub.setShadowLayer(0, 0, 0, 0);
+        titleBox.addView(sub);
+        header.addView(titleBox, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView lockChip = text("", 12, Color.WHITE, true);
+        lockChip.setShadowLayer(0, 0, 0, 0);
+        lockChip.setGravity(Gravity.CENTER);
+        lockChip.setPadding(dp(12), dp(8), dp(12), dp(8));
+        lockChip.setMinHeight(dp(44));
+        updateLockChip(lockChip);
+        lockChip.setContentDescription("Kunci desktop");
+        lockChip.setOnClickListener(v -> {
+            prefs.edit().putBoolean("lockDesktop", !lockDesktop()).apply();
+            updateLockChip(lockChip);
+            toast(lockDesktop() ? "Desktop terkunci"
+                    : "Desktop dibuka");
+        });
+        header.addView(lockChip);
+        menu.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 4 tile cepat.
+        LinearLayout tiles = new LinearLayout(this);
+        tiles.setOrientation(LinearLayout.HORIZONTAL);
+        String[] tileIcons = {"▦", "⊞", "▭", "⠿"};
+        String[] tileLabels = {"Wallpaper", "Widget", "Folder",
+                "Aplikasi"};
+        int[] tilePick = {0, 9, 8, 1};
+        for (int i = 0; i < tileLabels.length; i++) {
+            final int which = tilePick[i];
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            tile.setPadding(dp(4), dp(10), dp(4), dp(8));
+            tile.setBackground(menuRipple(Color.argb(30, 255, 255, 255),
+                    16));
+            tile.setContentDescription(tileLabels[i]);
+            TextView ic = text(tileIcons[i], 20, accentColor(), true);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
-            row.addView(ic, new LinearLayout.LayoutParams(dp(26),
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            TextView label = text(items[i], 15, Color.WHITE, false);
-            label.setShadowLayer(0, 0, 0, 0);
-            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            labelLp.leftMargin = dp(10);
-            row.addView(label, labelLp);
-            if (which == 2) {
-                // Tema ikon: mono/asli/icon pack eksternal.
-                row.setOnClickListener(v -> {
-                    closeHomeMenu();
-                    handler.postDelayed(this::chooseIconPack, 100);
-                });
-            } else if (which == 11) {
-                prefs.edit().putBoolean("lockDesktop", !lockDesktop()).apply();
-                label.setText(lockDesktop() ? "Kunci desktop: Nyala"
-                        : "Kunci desktop: Mati");
-            } else if (which == 3) {
-                // Tombol on/off drag bebas: ketuk langsung ganti, menu
-                // tetap terbuka, ikon snap grid simetris saat mati.
-                row.setOnClickListener(v -> {
-                    setFreeDrag(!freeDrag());
-                    label.setText(freeDragLabel());
-                });
-            } else {
-                row.setOnClickListener(v -> {
-                    closeHomeMenu();
-                    handler.postDelayed(() -> homeMenuPick(which), 100);
-                });
-            }
-            if (i > 0) {
-                View div = new View(this);
-                div.setBackgroundColor(Color.argb(26, 255, 255, 255));
-                LinearLayout.LayoutParams divLp =
-                        new LinearLayout.LayoutParams(menuW - dp(32), 1);
-                divLp.leftMargin = dp(16);
-                menu.addView(div, divLp);
-            }
-            menu.addView(row, new LinearLayout.LayoutParams(menuW, dp(52)));
-            // Baris masuk bergiliran halus seperti Lawnchair.
-            row.setAlpha(0f);
-            row.animate().alpha(1f)
-                    .setStartDelay(9L * i).setDuration(130)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
-                    .start();
+            tile.addView(ic);
+            TextView lb = text(tileLabels[i], 11, Color.WHITE, false);
+            lb.setShadowLayer(0, 0, 0, 0);
+            lb.setGravity(Gravity.CENTER);
+            lb.setMaxLines(1);
+            LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lbLp.topMargin = dp(4);
+            tile.addView(lb, lbLp);
+            tile.setOnClickListener(v -> {
+                closeHomeMenu();
+                handler.postDelayed(() -> homeMenuPick(which), 100);
+            });
+            LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
+                    0, dp(72), 1f);
+            if (i > 0) tileLp.leftMargin = dp(8);
+            tiles.addView(tile, tileLp);
         }
+        LinearLayout.LayoutParams tilesLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tilesLp.topMargin = dp(10);
+        menu.addView(tiles, tilesLp);
 
-        int menuH = items.length * dp(52) + (items.length - 1);
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        // Menu menempel di titik tekan lama, dijepit ke layar.
+        // 4 baris utama.
+        String themeShort = iconThemeLabel()
+                .replace("Tema ikon: ", "");
+        menu.addView(menuRow("◐", "Tampilan",
+                themeShort + " · " + clockStyleName(), v -> {
+                    closeHomeMenu();
+                    handler.postDelayed(this::showAppearanceMenu, 100);
+                }));
+        menu.addView(menuRow("◑", "Aplikasi tersembunyi", null, v -> {
+            closeHomeMenu();
+            handler.postDelayed(() -> homeMenuPick(5), 100);
+        }));
+        menu.addView(menuRow("▦",
+                homePage == 0 ? "Halaman kedua" : "Halaman pertama",
+                null, v -> {
+                    closeHomeMenu();
+                    handler.postDelayed(() -> homeMenuPick(10), 100);
+                }));
+        menu.addView(menuRow("⌂", "Pengaturan", null, v -> {
+            closeHomeMenu();
+            handler.postDelayed(() -> homeMenuPick(6), 100);
+        }));
+
+        // Ukur tinggi asli supaya posisi tidak meleset.
+        menu.measure(View.MeasureSpec.makeMeasureSpec(menuW,
+                        View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,
+                        View.MeasureSpec.UNSPECIFIED));
+        int menuH = menu.getMeasuredHeight();
         int left = Math.round(Math.max(dp(14),
                 Math.min(downX - menuW / 2f, screenW - menuW - dp(14))));
         boolean below = downY + menuH + dp(28) < screenH - navInset;
         int top = Math.round(below ? downY + dp(14)
                 : Math.max(statusInset + dp(14), downY - menuH - dp(14)));
-        FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(menuW, menuH);
+        // Jepit juga bila menu lebih tinggi dari ruang di atas.
+        top = Math.max(statusInset + dp(8),
+                Math.min(top, Math.max(statusInset + dp(8),
+                        screenH - navInset - menuH - dp(8))));
+        FrameLayout.LayoutParams menuLp =
+                new FrameLayout.LayoutParams(menuW, menuH);
         menuLp.leftMargin = left;
         menuLp.topMargin = top;
         homeMenuOverlay.addView(menu, menuLp);
@@ -8032,24 +8111,20 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Pivot di titik sentuh: menu membesar dari jari, bukan dari tengah.
         menu.setPivotX(Math.max(0, Math.min(menuW, downX - left)));
         menu.setPivotY(below ? 0 : menuH);
-        menu.setScaleX(0.9f);
-        menu.setScaleY(0.9f);
+        menu.setScaleX(0.92f);
+        menu.setScaleY(0.92f);
         menu.setAlpha(0f);
         menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        homeMenuOverlay.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         homeMenuOverlay.animate().cancel();
-        homeMenuOverlay.animate().alpha(1f).setDuration(110)
-                .withEndAction(() -> homeMenuOverlay.setLayerType(
-                        View.LAYER_TYPE_NONE, null))
-                .start();
+        homeMenuOverlay.animate().alpha(1f).setDuration(110).start();
         menu.animate().cancel();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(190)
+                .setDuration(180)
                 .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
-                .withEndAction(() -> menu.setLayerType(View.LAYER_TYPE_NONE, null))
+                .withEndAction(() -> menu.setLayerType(
+                        View.LAYER_TYPE_NONE, null))
                 .start();
         if (home != null) {
             home.setLayerType(View.LAYER_TYPE_HARDWARE, null);
@@ -8059,6 +8134,98 @@ public class MainActivity extends Activity {
                     .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
                     .start();
         }
+    }
+
+    private void updateLockChip(TextView chip) {
+        boolean locked = lockDesktop();
+        chip.setText(locked ? "⚿ Terkunci" : "⚿ Kunci");
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        bg.setColor(locked ? accentColor()
+                : Color.argb(36, 255, 255, 255));
+        chip.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
+                bg, null));
+        chip.setTextColor(Color.WHITE);
+    }
+
+    private RippleDrawable menuRipple(int color, float radiusDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radiusDp));
+        return new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(60, 255, 255, 255)),
+                bg, null);
+    }
+
+    /** Satu baris menu ringkas: badge ikon, label, nilai, chevron. */
+    private View menuRow(String icon, String label, String value,
+                         View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), 0, dp(8), 0);
+        row.setBackground(menuRipple(Color.TRANSPARENT, 14));
+        row.setContentDescription(label);
+        TextView badge = text(icon, 15, accentColor(), true);
+        badge.setShadowLayer(0, 0, 0, 0);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(Color.argb(34, 255, 255, 255));
+        badge.setBackground(badgeBg);
+        row.addView(badge, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        TextView lb = text(label, 15, Color.WHITE, false);
+        lb.setShadowLayer(0, 0, 0, 0);
+        lb.setMaxLines(1);
+        lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lbLp.leftMargin = dp(12);
+        row.addView(lb, lbLp);
+        if (value != null) {
+            TextView val = text(value, 12,
+                    Color.argb(165, 255, 255, 255), false);
+            val.setShadowLayer(0, 0, 0, 0);
+            val.setMaxLines(1);
+            val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            val.setGravity(Gravity.END);
+            LinearLayout.LayoutParams valLp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            valLp.leftMargin = dp(8);
+            row.addView(val, valLp);
+        }
+        TextView chev = text("›", 18, Color.argb(150, 255, 255, 255),
+                false);
+        chev.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        chevLp.leftMargin = dp(6);
+        row.addView(chev, chevLp);
+        row.setOnClickListener(click);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        rowLp.topMargin = dp(2);
+        row.setLayoutParams(rowLp);
+        return row;
+    }
+
+    /** Submenu Tampilan: fungsi lama yang jarang dipakai. */
+    private void showAppearanceMenu() {
+        String[] items = {iconThemeLabel(),
+                "Style jam · " + clockStyleName(),
+                freeDragLabel(), "Dot notifikasi"};
+        String[] icons = {"◐", "◷", "✥", "●"};
+        prettyMenu("Tampilan", "Tema, jam, dan perilaku beranda",
+                items, icons, which -> {
+                    if (which == 0) chooseIconPack();
+                    else if (which == 1) chooseClockStyle();
+                    else if (which == 2) setFreeDrag(!freeDrag());
+                    else homeMenuPick(7);
+                });
     }
 
     private void closeHomeMenu() {
@@ -8760,7 +8927,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.37 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.38 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -10172,6 +10339,23 @@ public class MainActivity extends Activity {
         else if (drawerOpen && searchActive()) cancelSearch();
         else if (drawerOpen) closeDrawer();
         else if (homePage == 1) setHomePage(0, true);
+    }
+
+    // v1.38: lepas cache ikon saat sistem menekan memori supaya
+    // launcher tidak ikut dibunuh di sweet2; ikon dimuat ulang
+    // async saat dibutuhkan lagi.
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_COMPLETE) {
+            iconCache.evictAll();
+        } else if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            iconCache.trimToSize(12 * 1024);
+        }
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        iconCache.evictAll();
     }
 
     @Override protected void onDestroy() {
