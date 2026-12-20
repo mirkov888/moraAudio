@@ -387,17 +387,19 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("pinned", 's'), ("dock", 's'), ("hidden", 's'),
     ("homePos", 's'), ("launchCounts", 's'), ("searchUrl", 's'),
     ("gestureDoubleTapAction", 's'), ("gestureSwipeRightAction", 's'),
-    ("gestureSwipeLeftAction", 's'),
+    ("gestureSwipeLeftAction", 's'), ("iconPackPkg", 's'),
     ("cols", 'i'), ("iconDp", 'i'), ("drawerCols", 'i'),
     ("drawerIconDp", 'i'), ("dockMax", 'i'), ("longPressMs", 'i'),
     ("clockStyle", 'i'), ("accent", 'i'),
+    ("wallpaperBlurMode", 'i'), ("wallpaperBlurRadius", 'i'),
     ("hz120", 'b'), ("drawerAnim", 'b'), ("batterySaver", 'b'),
     ("labels", 'b'), ("dots", 'b'), ("monoIcons", 'b'), ("freePos", 'b'),
     ("glanceShow", 'b'), ("glanceBattery", 'b'), ("glanceStorage", 'b'),
     ("dockSearch", 'b'), ("dockAuto", 'b'), ("dockRing", 'b'),
     ("dockButton", 'b'), ("suggestions", 'b'), ("smartSearch", 'b'),
     ("webSuggestions", 'b'), ("drawerGrid", 'b'),
-    ("searchContacts", 'b'), ("searchFiles", 'b'), ("gestureSwipeUp", 'b'),
+    ("searchContacts", 'b'), ("searchFiles", 'b'), ("widgetWeather", 'b'),
+    ("gestureSwipeUp", 'b'),
     ("gestureSwipeDown", 'b'), ("gestureDoubleTap", 'b'),
     ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
 ];
@@ -409,6 +411,8 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "dockMax" => Some((1, 8)),
         "longPressMs" => Some((200, 2000)),
         "clockStyle" => Some((0, 8)),
+        "wallpaperBlurMode" => Some((0, 2)),
+        "wallpaperBlurRadius" => Some((0, 100)),
         _ => None,
     };
     match range {
@@ -478,6 +482,13 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
                 }
             }
             Some(value.to_string())
+        }
+        "iconPackPkg" => {
+            if value.is_empty() || valid_pkg_token(value) {
+                Some(value.to_string())
+            } else {
+                None
+            }
         }
         "searchUrl" => {
             if (value.starts_with("https://") || value.starts_with("http://"))
@@ -706,6 +717,13 @@ mod tests {
         assert!(out.contains("cols=i:8"), "{}", out);
         assert!(out.contains("clockStyle=i:8"), "{}", out);
         assert!(out.contains("homePos=s:com.whatsapp=1000.0:0.0"), "{}", out);
+        let v133 = "# Mora Launcher backup\niconPackPkg=s:com.example.iconpack\nwallpaperBlurMode=i:9\nwallpaperBlurRadius=i:999\nwidgetWeather=b:false\n";
+        let out133 = validate_backup(v133);
+        assert!(out133.contains("wallpaperBlurMode=i:2"), "{}", out133);
+        assert!(out133.contains("wallpaperBlurRadius=i:100"), "{}", out133);
+        assert!(validate_backup(
+            "# Mora Launcher backup\niconPackPkg=s:bad-pkg!\n")
+            .starts_with("ERR:"));
         assert!(validate_backup("cols=i:5\n").starts_with("ERR:header"));
         assert!(validate_backup("# Mora Launcher backup\nevil=s:x\n")
             .starts_with("ERR:kunci tidak dikenal"));

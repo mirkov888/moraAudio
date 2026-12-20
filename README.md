@@ -244,3 +244,24 @@ berikutnya + buffer 50ms, bukan delay tetap 20 detik, jadi menit
 berganti tepat waktu dan wakeup lebih jarang. Tekan Home dari
 drawer/statistik (onNewIntent) langsung men-tick jam, detik Mono
 tidak basi menunggu tick terjadwal.
+
+v1.33: widget jam & cuaca native, wallpaper blur otomatis, dan
+icon pack eksternal. Kartu At a Glance kini menampilkan jam +
+cuaca real Open-Meteo (suhu, kondisi Bahasa Indonesia, kota dari
+geocoder) di atas baterai/storage; lokasi kasar hanya diminta
+saat widget diketuk atau toggle dinyalakan, tidak ada prompt saat
+launcher dibuka, data di-cache 30 menit dan keadaan belum
+izin/memuat/gagal/data lama ditampilkan jujur. Wallpaper blur
+sistem (cross-window API 31+) default otomatis: wallpaper
+diburamkan hanya saat drawer/statistik/settings/menu terbuka,
+beranda tetap tajam; mode Mati/Selalu dan kekuatan 20/40/70 di
+Settings > General/Home screen, drawer/statistik/settings
+sedikit tembus supaya blur terlihat, dan status jujur bila blur
+sistem nonaktif di ROM. Icon pack eksternal terpasang ditemukan
+lewat intent tema launcher umum (ADW/GO/Apex/Nova), appfilter.xml
+diparse (component -> drawable + iconback/iconmask/iconupon/
+scale), dipilih dari Settings > General/Home screen atau menu
+tekan lama; aplikasi tak terpetakan memakai iconback pack atau
+fallback mono/asli, pack dicopot otomatis kembali ke tema ikon.
+Kunci backup baru iconPackPkg, wallpaperBlurMode,
+wallpaperBlurRadius, widgetWeather (validator Java + Rust).

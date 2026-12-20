@@ -20,6 +20,14 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.util.Log;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
@@ -70,7 +78,10 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -236,6 +247,25 @@ public class MainActivity extends Activity {
         return t;
     });
     private final Runnable tickRunnable = this::tickClock;
+    // v1.33: widget cuaca, blur wallpaper, icon pack eksternal.
+    private GradientDrawable drawerBgRef, statsBgRef;
+    private int appliedBlurRadius = -1;
+    private volatile boolean weatherLoading = false;
+    private volatile String weatherError = null;
+    private long lastWeatherAttemptMs = 0L;
+    private final ExecutorService weatherExecutor =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "mora-weather");
+                t.setDaemon(true);
+                return t;
+            });
+    private final Object iconPackLock = new Object();
+    private String iconPackLoadedPkg = null;
+    private Resources iconPackRes = null;
+    private java.util.Map<String, String> iconPackMap = null;
+    private String iconPackBack = null, iconPackMask = null;
+    private String iconPackUpon = null;
+    private float iconPackScale = 1f;
 
     private int cols() { return prefs.getInt("cols", 5); }
     private int iconDp() { return prefs.getInt("iconDp", 56); }
@@ -269,6 +299,10 @@ public class MainActivity extends Activity {
         buildUi();
         applyGlanceVisibility();
         applyDockSearchVisibility();
+        applySurfaceTranslucency();
+        refreshWallpaperBlur();
+        preloadIconPackAsync();
+        maybeRefreshWeather();
         loadAppsAsync();
         registerPkgReceiver();
         DotService.listener = () -> {
@@ -752,7 +786,23 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin = dp(12);
         home.addView(glanceView, gp);
-        glanceView.setOnClickListener(v -> openSettings());
+        glanceView.setContentDescription("Widget jam dan cuaca Mora");
+        glanceView.setOnClickListener(v -> {
+            if (pref("widgetWeather", true)
+                    && !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                requestWeatherPerm();
+            } else if (pref("widgetWeather", true)
+                    && (weatherError != null || weatherStale())) {
+                refreshWeather(true);
+                toast("Memperbarui cuaca…");
+            } else {
+                openSettings();
+            }
+        });
+        glanceView.setOnLongClickListener(v -> {
+            openSettings();
+            return true;
+        });
 
         TextView searchPill = text("  Cari aplikasi…", 15, Color.argb(210, 255, 255, 255), false);
         searchPill.setBackground(glass(110, 28));
@@ -815,6 +865,7 @@ public class MainActivity extends Activity {
         drawer.setOrientation(LinearLayout.VERTICAL);
         drawer.setPadding(dp(14), dp(10), dp(14), dp(36));
         GradientDrawable drawerBg = new GradientDrawable();
+        drawerBgRef = drawerBg;
         drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
         drawerBg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
         drawer.setBackground(drawerBg);
@@ -1071,6 +1122,7 @@ public class MainActivity extends Activity {
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable statsBg = new GradientDrawable();
+        statsBgRef = statsBg;
         statsBg.setColor(Color.rgb(19, 47, 53));
         float r = dp(28);
         statsBg.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
@@ -1580,6 +1632,8 @@ public class MainActivity extends Activity {
     }
 
     private void finishStatsSettle(boolean open) {
+        statsOpen = open;
+        refreshWallpaperBlur();
         statsPage.setLayerType(View.LAYER_TYPE_NONE, null);
         if (open) {
             statsPage.setTranslationX(0f);
@@ -1603,9 +1657,11 @@ public class MainActivity extends Activity {
     }
 
     private void openStats() {
+        refreshWallpaperBlur();
         if (statsOpen && !statsDragging && !statsSettling) return;
         boolean wasGone = statsPage.getVisibility() != View.VISIBLE;
         statsOpen = true;
+        refreshWallpaperBlur();
         statsPage.setVisibility(View.VISIBLE);
         if (wasGone) statsPage.setTranslationX(statsTravel());
         applyStatsProgress();
@@ -2223,6 +2279,7 @@ public class MainActivity extends Activity {
                 && nowMs - lastGlanceMs >= 15000L) {
             lastGlanceMs = nowMs;
             glanceView.setText(glanceText());
+            maybeRefreshWeather();
         }
         // Detik Mono hanya saat beranda benar-benar terlihat,
         // selaras batas detik berikutnya. Style lain (dan Mono saat
@@ -2244,22 +2301,680 @@ public class MainActivity extends Activity {
     }
 
     private String glanceText() {
-        StringBuilder sb = new StringBuilder("Mora Launcher  ·  sweet2 120Hz");
+        StringBuilder sb = new StringBuilder();
+        if (pref("widgetWeather", true)) {
+            sb.append(weatherLine()).append("\n");
+        } else {
+            sb.append("Mora Launcher  ·  sweet2 120Hz\n");
+        }
+        boolean first = true;
         try {
             Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (bat != null && pref("glanceBattery", true)) {
                 int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
                 int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-                if (level >= 0) sb.append("  ·  Baterai ").append(level * 100 / scale).append("%");
+                if (level >= 0) {
+                    sb.append("Baterai ").append(level * 100 / scale).append("%");
+                    first = false;
+                }
             }
             if (pref("glanceStorage", true)) {
                 StatFs fs = new StatFs(new File("/data").getPath());
                 long freeGb = fs.getAvailableBytes() / (1024L * 1024L * 1024L);
-                sb.append("  ·  Sisa ").append(freeGb).append(" GB");
+                if (!first) sb.append("  ·  ");
+                sb.append("Sisa ").append(freeGb).append(" GB");
+                first = false;
             }
         } catch (Exception ignored) { }
-        sb.append("\nKetuk untuk pengaturan launcher");
+        if (!first) sb.append("\n");
+        sb.append(pref("widgetWeather", true)
+                && !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)
+                ? "Ketuk untuk izinkan lokasi cuaca · tekan lama pengaturan"
+                : "Ketuk untuk pengaturan launcher");
         return sb.toString();
+    }
+
+    // ---------- v1.33: widget jam & cuaca native ----------
+    // Cuaca real Open-Meteo (tanpa API key), lokasi kasar hanya
+    // setelah user mengizinkan; tidak ada prompt saat launcher dibuka
+    // dan tidak ada cuaca palsu: belum izin/memuat/gagal ditampilkan
+    // apa adanya, data lama diberi label.
+    private boolean weatherStale() {
+        long updated = prefs.getLong("weatherUpdatedMs", 0L);
+        return System.currentTimeMillis() - updated > 30L * 60L * 1000L;
+    }
+
+    private String weatherLine() {
+        String time = new SimpleDateFormat("HH:mm", Locale.US)
+                .format(new Date());
+        float temp = prefs.getFloat("weatherTempC", Float.NaN);
+        int code = prefs.getInt("weatherCode", -1);
+        String city = prefs.getString("weatherCity", "");
+        boolean hasData = !Float.isNaN(temp) && code >= 0;
+        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            return hasData
+                    ? weatherGlyph(code) + " " + Math.round(temp) + "° "
+                            + weatherLabel(code)
+                            + (city.isEmpty() ? "" : " · " + city)
+                            + " · " + time + " · data lama"
+                    : "☁ Cuaca belum aktif · " + time;
+        }
+        if (!hasData) {
+            return weatherLoading ? "☁ Cuaca memuat… · " + time
+                    : weatherError != null
+                            ? "☁ Cuaca gagal dimuat · ketuk coba lagi"
+                            : "☁ Cuaca · ketuk untuk memuat · " + time;
+        }
+        String line = weatherGlyph(code) + " " + Math.round(temp) + "° "
+                + weatherLabel(code)
+                + (city.isEmpty() ? "" : " · " + city) + " · " + time;
+        if (weatherError != null) line += " · data lama";
+        else if (weatherLoading) line += " · memperbarui…";
+        return line;
+    }
+
+    private String weatherGlyph(int code) {
+        if (code == 0 || code == 1) return "☀";
+        if (code == 2) return "⛅";
+        if (code == 3) return "☁";
+        if (code == 45 || code == 48) return "≋";
+        if (code >= 51 && code <= 67) return "☂";
+        if (code >= 71 && code <= 77) return "❄";
+        if (code >= 80 && code <= 82) return "☂";
+        if (code == 85 || code == 86) return "❄";
+        if (code >= 95) return "⚡";
+        return "☁";
+    }
+
+    private String weatherLabel(int code) {
+        switch (code) {
+            case 0: return "Cerah";
+            case 1: return "Cerah berawan";
+            case 2: return "Berawan sebagian";
+            case 3: return "Mendung";
+            case 45: case 48: return "Berkabut";
+            case 51: case 53: case 55: return "Gerimis";
+            case 56: case 57: return "Gerimis dingin";
+            case 61: return "Hujan ringan";
+            case 63: return "Hujan";
+            case 65: return "Hujan lebat";
+            case 66: case 67: return "Hujan dingin";
+            case 71: case 73: case 75: case 77: return "Salju";
+            case 80: return "Hujan lokal ringan";
+            case 81: return "Hujan lokal";
+            case 82: return "Hujan lokal lebat";
+            case 85: case 86: return "Salju lokal";
+            case 95: return "Badai petir";
+            case 96: case 99: return "Badai petir + es";
+            default: return "Cuaca";
+        }
+    }
+
+    private void requestWeatherPerm() {
+        requestPermissions(new String[]{
+                Manifest.permission.ACCESS_COARSE_LOCATION}, 1331);
+    }
+
+    private void maybeRefreshWeather() {
+        if (!pref("widgetWeather", true)) return;
+        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) return;
+        if (weatherStale()) refreshWeather(false);
+    }
+
+    private void refreshGlanceNow() {
+        lastGlanceMs = 0L;
+        if (glanceView != null
+                && glanceView.getVisibility() == View.VISIBLE) {
+            glanceView.setText(glanceText());
+            lastGlanceMs = System.currentTimeMillis();
+        }
+    }
+
+    private void refreshWeather(boolean force) {
+        if (!pref("widgetWeather", true) || weatherLoading) return;
+        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            requestWeatherPerm();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && now - lastWeatherAttemptMs < 5L * 60L * 1000L) return;
+        lastWeatherAttemptMs = now;
+        weatherLoading = true;
+        weatherError = null;
+        refreshGlanceNow();
+        try {
+            LocationManager lm = (LocationManager)
+                    getSystemService(Context.LOCATION_SERVICE);
+            Location best = null;
+            if (lm != null) {
+                for (String provider : new String[]{
+                        LocationManager.NETWORK_PROVIDER,
+                        LocationManager.GPS_PROVIDER,
+                        LocationManager.PASSIVE_PROVIDER}) {
+                    try {
+                        Location loc = lm.getLastKnownLocation(provider);
+                        if (loc != null && (best == null
+                                || loc.getTime() > best.getTime())) {
+                            best = loc;
+                        }
+                    } catch (Exception ignored) { }
+                }
+            }
+            if (best != null
+                    && now - best.getTime() < 2L * 60L * 60L * 1000L) {
+                fetchWeather(best.getLatitude(), best.getLongitude());
+                return;
+            }
+            if (lm == null) {
+                weatherFailed("layanan lokasi tidak tersedia");
+                return;
+            }
+            String provider = lm.isProviderEnabled(
+                    LocationManager.NETWORK_PROVIDER)
+                    ? LocationManager.NETWORK_PROVIDER
+                    : LocationManager.GPS_PROVIDER;
+            final boolean[] done = {false};
+            LocationListener listener = new LocationListener() {
+                @Override public void onLocationChanged(Location loc) {
+                    if (done[0]) return;
+                    done[0] = true;
+                    try { lm.removeUpdates(this); } catch (Exception ignored) { }
+                    fetchWeather(loc.getLatitude(), loc.getLongitude());
+                }
+            };
+            lm.requestLocationUpdates(provider, 0L, 0f, listener,
+                    Looper.getMainLooper());
+            final Location staleBest = best;
+            handler.postDelayed(() -> {
+                if (done[0]) return;
+                done[0] = true;
+                try { lm.removeUpdates(listener); }
+                catch (Exception ignored) { }
+                if (staleBest != null) {
+                    fetchWeather(staleBest.getLatitude(),
+                            staleBest.getLongitude());
+                } else {
+                    weatherFailed("lokasi tidak tersedia, nyalakan GPS");
+                }
+            }, 12000L);
+        } catch (Exception e) {
+            Log.w("MoraLauncher", "cuaca lokasi gagal", e);
+            weatherFailed("lokasi gagal dibaca");
+        }
+    }
+
+    private void weatherFailed(String reason) {
+        weatherLoading = false;
+        weatherError = reason;
+        handler.post(this::refreshGlanceNow);
+    }
+
+    private void fetchWeather(double lat, double lon) {
+        weatherExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String url = "https://api.open-meteo.com/v1/forecast"
+                        + "?latitude=" + lat + "&longitude=" + lon
+                        + "&current=temperature_2m,weather_code,is_day"
+                        + "&timezone=auto";
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "MoraLauncher/1.33");
+                int status = conn.getResponseCode();
+                if (status != 200) {
+                    throw new IllegalStateException("HTTP " + status);
+                }
+                StringBuilder body = new StringBuilder();
+                try (InputStream in = conn.getInputStream();
+                     BufferedReader br = new BufferedReader(
+                             new InputStreamReader(in,
+                                     java.nio.charset.StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) body.append(line);
+                }
+                org.json.JSONObject current = new org.json.JSONObject(
+                        body.toString()).getJSONObject("current");
+                float temp = (float) current.getDouble("temperature_2m");
+                int code = current.getInt("weather_code");
+                boolean isDay = current.optInt("is_day", 1) == 1;
+                String city = "";
+                try {
+                    List<Address> addrs = new Geocoder(this,
+                            new Locale("id", "ID"))
+                            .getFromLocation(lat, lon, 1);
+                    if (addrs != null && !addrs.isEmpty()) {
+                        Address a = addrs.get(0);
+                        city = a.getSubAdminArea() != null
+                                ? a.getSubAdminArea()
+                                : a.getLocality() != null
+                                        ? a.getLocality() : "";
+                        if (city == null) city = "";
+                    }
+                } catch (Exception ignored) { }
+                prefs.edit()
+                        .putFloat("weatherTempC", temp)
+                        .putInt("weatherCode", code)
+                        .putBoolean("weatherIsDay", isDay)
+                        .putString("weatherCity", city)
+                        .putLong("weatherUpdatedMs",
+                                System.currentTimeMillis())
+                        .apply();
+                weatherLoading = false;
+                weatherError = null;
+                handler.post(this::refreshGlanceNow);
+            } catch (Exception e) {
+                Log.w("MoraLauncher", "cuaca fetch gagal", e);
+                weatherFailed("jaringan/Open-Meteo gagal");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    // ---------- v1.33: wallpaper blur otomatis ----------
+    // Blur sistem (cross-window, API 31+): wallpaper di belakang
+    // jendela launcher diburamkan compositor. Mode 1 (default):
+    // otomatis hanya saat drawer/statistik/settings/menu terbuka,
+    // beranda tetap tajam. Mode 2: selalu. Mode 0: mati.
+    private int wallpaperBlurMode() {
+        return Math.max(0, Math.min(2,
+                prefs.getInt("wallpaperBlurMode", 1)));
+    }
+
+    private String wallpaperBlurLabel() {
+        switch (wallpaperBlurMode()) {
+            case 0: return "Mati";
+            case 2: return "Selalu";
+            default: return "Otomatis (drawer/menu)";
+        }
+    }
+
+    private boolean crossBlurEnabled() {
+        if (Build.VERSION.SDK_INT < 31) return false;
+        try {
+            WindowManager wm = (WindowManager)
+                    getSystemService(Context.WINDOW_SERVICE);
+            return wm != null && wm.isCrossWindowBlurEnabled();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Drawer/statistik/settings sedikit tembus supaya blur terlihat. */
+    private void applySurfaceTranslucency() {
+        int alpha = wallpaperBlurMode() != 0 && crossBlurEnabled()
+                ? 232 : 255;
+        if (drawerBgRef != null) {
+            drawerBgRef.setColor(Color.argb(alpha, 19, 47, 53));
+        }
+        if (statsBgRef != null) {
+            statsBgRef.setColor(Color.argb(alpha, 19, 47, 53));
+        }
+        if (settingsPage != null) {
+            settingsPage.setBackgroundColor(
+                    Color.argb(alpha, 13, 21, 18));
+        }
+    }
+
+    private void refreshWallpaperBlur() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        int mode = wallpaperBlurMode();
+        boolean surfaceOpen = drawerOpen || drawerDragging || statsOpen
+                || statsDragging || settingsOpen || homeMenuOpen
+                || appMenuOpen;
+        int radius = mode == 0 ? 0
+                : mode == 2 ? prefs.getInt("wallpaperBlurRadius", 40)
+                : surfaceOpen
+                        ? prefs.getInt("wallpaperBlurRadius", 40) : 0;
+        radius = Math.max(0, Math.min(100, radius));
+        if (radius == appliedBlurRadius) return;
+        appliedBlurRadius = radius;
+        try {
+            Window w = getWindow();
+            WindowManager.LayoutParams lp = w.getAttributes();
+            if (radius > 0) {
+                lp.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+                lp.setBlurBehindRadius(radius);
+            } else {
+                lp.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+                lp.setBlurBehindRadius(0);
+            }
+            w.setAttributes(lp);
+        } catch (Exception e) {
+            Log.w("MoraLauncher", "wallpaper blur gagal", e);
+        }
+    }
+
+    private String weatherStatusLabel() {
+        if (!pref("widgetWeather", true)) return "Widget cuaca mati";
+        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            return "Belum izin lokasi · ketuk untuk izinkan";
+        }
+        if (weatherLoading) return "Memuat cuaca…";
+        long updated = prefs.getLong("weatherUpdatedMs", 0L);
+        if (updated > 0) {
+            String when = new SimpleDateFormat("HH:mm", Locale.US)
+                    .format(new Date(updated));
+            return (weatherError != null ? "Gagal: " + weatherError
+                    + " · data " : "Terakhir diperbarui ") + when;
+        }
+        return weatherError != null ? "Gagal: " + weatherError
+                : "Belum ada data cuaca";
+    }
+
+    private void chooseWallpaperBlur() {
+        String[] names = {"Mati", "Otomatis (drawer/menu)", "Selalu"};
+        prettyMenu("Wallpaper blur",
+                crossBlurEnabled()
+                        ? "Blur sistem di belakang launcher"
+                        : "Blur sistem nonaktif di ROM/hemat baterai",
+                names, new String[]{"○", "◐", "●"}, which -> {
+                    prefs.edit().putInt("wallpaperBlurMode", which).apply();
+                    applySurfaceTranslucency();
+                    refreshWallpaperBlur();
+                    if (settingsOpen && settingsCategory != null) {
+                        showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    private void chooseWallpaperBlurRadius() {
+        int[] values = {20, 40, 70};
+        String[] names = {"Lembut (20)", "Sedang (40)", "Kuat (70)"};
+        prettyMenu("Kekuatan blur", null, names,
+                new String[]{"○", "◐", "●"}, which -> {
+                    prefs.edit().putInt("wallpaperBlurRadius",
+                            values[which]).apply();
+                    appliedBlurRadius = -1;
+                    refreshWallpaperBlur();
+                    if (settingsOpen && settingsCategory != null) {
+                        showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    // ---------- v1.33: icon pack eksternal ----------
+    // Pack terpasang ditemukan lewat intent tema launcher umum,
+    // lalu appfilter.xml-nya diparse (component -> drawable,
+    // iconback/iconmask/iconupon/scale untuk aplikasi tak terpetakan).
+    private String iconPackPkg() {
+        String pkg = prefs.getString("iconPackPkg", "");
+        return pkg == null ? "" : pkg;
+    }
+
+    private String iconPackLabel(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            CharSequence label = pm.getApplicationLabel(
+                    pm.getApplicationInfo(pkg, 0));
+            return label == null ? pkg : label.toString();
+        } catch (Exception e) {
+            return pkg + " (tidak terpasang)";
+        }
+    }
+
+    private List<String[]> discoverIconPacks() {
+        String[] actions = {
+                "org.adw.launcher.THEMES",
+                "com.gau.go.launcherex.theme",
+                "com.anddoes.launcher.THEME",
+                "com.teslacoilsw.launcher.THEME",
+                "com.novalauncher.THEME",
+                "com.dlto.atom.launcher.THEME"};
+        PackageManager pm = getPackageManager();
+        java.util.Map<String, String> found =
+                new java.util.TreeMap<>();
+        for (String action : actions) {
+            try {
+                Intent intent = new Intent(action);
+                intent.addCategory(Intent.CATEGORY_DEFAULT);
+                for (ResolveInfo ri
+                        : pm.queryIntentActivities(intent, 0)) {
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg.equals(getPackageName())
+                            || found.containsKey(pkg)) continue;
+                    try {
+                        Resources res = createPackageContext(pkg, 0)
+                                .getResources();
+                        if (res.getIdentifier("appfilter", "xml", pkg)
+                                == 0) continue;
+                    } catch (Exception ignored) {
+                        continue;
+                    }
+                    CharSequence label = ri.loadLabel(pm);
+                    found.put(pkg, label == null
+                            ? pkg : label.toString());
+                }
+            } catch (Exception ignored) { }
+        }
+        List<String[]> out = new ArrayList<>();
+        for (java.util.Map.Entry<String, String> e : found.entrySet()) {
+            out.add(new String[]{e.getKey(), e.getValue()});
+        }
+        Collections.sort(out, (a, b) -> a[1].compareToIgnoreCase(b[1]));
+        return out;
+    }
+
+    private void chooseIconPack() {
+        toast("Mencari icon pack terpasang…");
+        iconExecutor.execute(() -> {
+            List<String[]> packs = discoverIconPacks();
+            handler.post(() -> {
+                List<String> labels = new ArrayList<>();
+                labels.add("Mono GrapheneOS"
+                        + (iconPackPkg().isEmpty() && monoIcons()
+                                ? "  ✓" : ""));
+                labels.add("Ikon asli"
+                        + (iconPackPkg().isEmpty() && !monoIcons()
+                                ? "  ✓" : ""));
+                for (String[] pack : packs) {
+                    labels.add(pack[1]
+                            + (pack[0].equals(iconPackPkg()) ? "  ✓" : ""));
+                }
+                String title = packs.isEmpty()
+                        ? "Tema ikon (tidak ada icon pack terpasang)"
+                        : "Tema ikon / icon pack";
+                new AlertDialog.Builder(this)
+                        .setTitle(title)
+                        .setItems(labels.toArray(new String[0]),
+                                (d, which) -> {
+                                    if (which == 0) {
+                                        setIconThemeChoice(true, "");
+                                    } else if (which == 1) {
+                                        setIconThemeChoice(false, "");
+                                    } else {
+                                        String[] pack = packs.get(which - 2);
+                                        setIconThemeChoice(false, pack[0]);
+                                    }
+                                    if (settingsOpen
+                                            && settingsCategory != null) {
+                                        showSettingsCategory(
+                                                settingsCategory);
+                                    }
+                                })
+                        .show();
+            });
+        });
+    }
+
+    private void setIconThemeChoice(boolean mono, String packPkg) {
+        prefs.edit().putBoolean("monoIcons", mono)
+                .putString("iconPackPkg", packPkg).apply();
+        applyIconTheme();
+        if (!packPkg.isEmpty()) {
+            preloadIconPackAsync();
+            toast("Icon pack: " + iconPackLabel(packPkg));
+        } else {
+            toast(mono ? "Tema ikon mono GrapheneOS nyala"
+                    : "Tema ikon asli nyala");
+        }
+    }
+
+    private void preloadIconPackAsync() {
+        String pkg = iconPackPkg();
+        if (pkg.isEmpty()) return;
+        iconExecutor.execute(() -> {
+            boolean ok = loadIconPackSync(pkg);
+            handler.post(() -> {
+                if (ok && pkg.equals(iconPackPkg())) applyIconTheme();
+                else if (!ok) {
+                    Log.w("MoraLauncher",
+                            "icon pack gagal dimuat: " + pkg);
+                }
+            });
+        });
+    }
+
+    /** Parse appfilter.xml pack; true bila peta ikon siap. */
+    private boolean loadIconPackSync(String pkg) {
+        synchronized (iconPackLock) {
+            if (pkg.equals(iconPackLoadedPkg) && iconPackMap != null) {
+                return true;
+            }
+            try {
+                Resources res = createPackageContext(pkg, 0)
+                        .getResources();
+                int id = res.getIdentifier("appfilter", "xml", pkg);
+                if (id == 0) return false;
+                java.util.Map<String, String> map =
+                        new java.util.HashMap<>();
+                String back = null, mask = null, upon = null;
+                float scale = 1f;
+                XmlResourceParser parser = res.getXml(id);
+                int event = parser.getEventType();
+                while (event != XmlResourceParser.END_DOCUMENT) {
+                    if (event == XmlResourceParser.START_TAG) {
+                        String tag = parser.getName();
+                        if ("item".equals(tag)) {
+                            String component = parser.getAttributeValue(
+                                    null, "component");
+                            String drawable = parser.getAttributeValue(
+                                    null, "drawable");
+                            if (component != null && drawable != null) {
+                                String comp = component;
+                                int brace = comp.indexOf('{');
+                                int close = comp.lastIndexOf('}');
+                                if (brace >= 0 && close > brace) {
+                                    comp = comp.substring(brace + 1, close);
+                                }
+                                int slash = comp.indexOf('/');
+                                if (slash > 0) {
+                                    String cpkg = comp.substring(0, slash);
+                                    String cls = comp.substring(slash + 1);
+                                    if (cls.startsWith(".")) cls = cpkg + cls;
+                                    map.put(cpkg + "/" + cls, drawable);
+                                    if (!map.containsKey(cpkg)) {
+                                        map.put(cpkg, drawable);
+                                    }
+                                }
+                            }
+                        } else if ("iconback".equals(tag)) {
+                            back = parser.getAttributeValue(null, "img1");
+                        } else if ("iconmask".equals(tag)) {
+                            mask = parser.getAttributeValue(null, "img1");
+                        } else if ("iconupon".equals(tag)) {
+                            upon = parser.getAttributeValue(null, "img1");
+                        } else if ("scale".equals(tag)) {
+                            String factor = parser.getAttributeValue(
+                                    null, "factor");
+                            if (factor != null) {
+                                try {
+                                    scale = Float.parseFloat(factor);
+                                } catch (NumberFormatException ignored) { }
+                            }
+                        }
+                    }
+                    event = parser.next();
+                }
+                parser.close();
+                iconPackRes = res;
+                iconPackMap = map;
+                iconPackBack = back;
+                iconPackMask = mask;
+                iconPackUpon = upon;
+                iconPackScale = Math.max(0.4f, Math.min(1f, scale));
+                iconPackLoadedPkg = pkg;
+                return true;
+            } catch (Exception e) {
+                Log.w("MoraLauncher", "parse appfilter gagal " + pkg, e);
+                return false;
+            }
+        }
+    }
+
+    private Drawable packDrawable(String name) {
+        if (name == null || iconPackRes == null) return null;
+        try {
+            int id = iconPackRes.getIdentifier(name, "drawable",
+                    iconPackLoadedPkg);
+            return id == 0 ? null : iconPackRes.getDrawable(id, null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Bitmap drawDrawableSquare(Drawable d, int size) {
+        Bitmap bmp = Bitmap.createBitmap(size, size,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        if (d != null) {
+            d.setBounds(0, 0, size, size);
+            d.draw(canvas);
+        }
+        return bmp;
+    }
+
+    /** Ikon dari pack eksternal; null = fallback mono/asli. */
+    private Bitmap loadPackIcon(AppEntry e) {
+        String pkg = iconPackPkg();
+        if (pkg.isEmpty()) return null;
+        if (!pkg.equals(iconPackLoadedPkg)
+                && Looper.myLooper() == Looper.getMainLooper()) {
+            // Parse appfilter jangan di thread utama: fallback dulu,
+            // preload background yang menyegarkan ikon setelah siap.
+            preloadIconPackAsync();
+            return null;
+        }
+        if (!loadIconPackSync(pkg)) return null;
+        synchronized (iconPackLock) {
+            if (iconPackMap == null) return null;
+            String name = iconPackMap.get(e.pkg + "/" + e.cls);
+            if (name == null) name = iconPackMap.get(e.pkg);
+            int size = 168;
+            if (name != null) {
+                Drawable d = packDrawable(name);
+                if (d != null) return drawDrawableSquare(d, size);
+            }
+            // Tak terpetakan: iconback + ikon asli diskala + mask/upon.
+            Drawable back = packDrawable(iconPackBack);
+            if (back == null) return null;
+            Bitmap bmp = drawDrawableSquare(back, size);
+            Canvas canvas = new Canvas(bmp);
+            try {
+                Drawable original = getPackageManager()
+                        .getApplicationIcon(e.pkg);
+                int inner = Math.round(size * iconPackScale);
+                int off = (size - inner) / 2;
+                original.setBounds(off, off, off + inner, off + inner);
+                original.draw(canvas);
+            } catch (Exception ignored) { }
+            Drawable mask = packDrawable(iconPackMask);
+            if (mask != null) {
+                Bitmap maskBmp = drawDrawableSquare(mask, size);
+                Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                maskPaint.setXfermode(new android.graphics
+                        .PorterDuffXfermode(
+                                android.graphics.PorterDuff.Mode.DST_IN));
+                canvas.drawBitmap(maskBmp, 0, 0, maskPaint);
+            }
+            Drawable upon = packDrawable(iconPackUpon);
+            if (upon != null) {
+                upon.setBounds(0, 0, size, size);
+                upon.draw(canvas);
+            }
+            return bmp;
+        }
     }
 
     private void loadAppsAsync() {
@@ -3475,6 +4190,17 @@ public class MainActivity extends Activity {
             filterDirty = true;
             applyFilter();
         }
+        if (requestCode == 1331) {
+            if (hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                refreshWeather(true);
+            } else {
+                toast("Cuaca butuh izin lokasi kasar");
+                refreshGlanceNow();
+            }
+            if (settingsOpen && "glance".equals(settingsCategory)) {
+                showSettingsCategory("glance");
+            }
+        }
     }
 
     private void updateLocalSearch(String q) {
@@ -3791,6 +4517,8 @@ public class MainActivity extends Activity {
     private boolean monoIcons() { return pref("monoIcons", true); }
 
     private String iconThemeLabel() {
+        String pack = iconPackPkg();
+        if (!pack.isEmpty()) return "Tema ikon: " + iconPackLabel(pack);
         return monoIcons() ? "Tema ikon: Mono GrapheneOS" : "Tema ikon: Asli";
     }
 
@@ -3806,14 +4534,15 @@ public class MainActivity extends Activity {
     }
 
     private void setMonoIcons(boolean on) {
-        if (monoIcons() == on) return;
-        prefs.edit().putBoolean("monoIcons", on).apply();
-        applyIconTheme();
-        toast(on ? "Tema ikon mono GrapheneOS nyala"
-                : "Tema ikon asli nyala");
+        if (monoIcons() == on && iconPackPkg().isEmpty()) return;
+        setIconThemeChoice(on, "");
     }
 
     private Bitmap loadIconSync(AppEntry e) {
+        // Icon pack eksternal menang bila dipilih; gagal/tak
+        // terpetakan jatuh ke mono/asli, tidak pernah ikon kosong.
+        Bitmap packIcon = loadPackIcon(e);
+        if (packIcon != null) return packIcon;
         // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
         // bisa dimatikan di Settings > General).
         if (monoIcons()) return MonoIcons.render(e.pkg, e.label);
@@ -3838,7 +4567,7 @@ public class MainActivity extends Activity {
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = monoIcons()
+            placeholderIcon = monoIcons() && iconPackPkg().isEmpty()
                     ? MonoIcons.render("", "")
                     : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon));
         }
@@ -4264,6 +4993,7 @@ public class MainActivity extends Activity {
     private void showAppMenu(AppEntry e, View anchor) {
         if (appMenuOpen || rootView == null || e == null) return;
         appMenuOpen = true;
+        refreshWallpaperBlur();
         Set<String> pinned = csvSet("pinned");
         Set<String> dock = csvSet("dock");
         boolean hidden = csvSet("hidden").contains(e.pkg);
@@ -4273,7 +5003,7 @@ public class MainActivity extends Activity {
                 dock.contains(e.pkg) ? "Lepas dari dock" : "Pin ke dock",
                 hidden ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
                 "Uninstall",
-                "Customize · " + (monoIcons() ? "Mono" : "Asli")
+                "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
         String[] icons = {"ⓘ", pinned.contains(e.pkg) ? "✕" : "＋",
                 "▦", "◐", "🗑", "✎"};
@@ -4368,9 +5098,8 @@ public class MainActivity extends Activity {
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
                 if (which == 5) {
-                    setMonoIcons(!monoIcons());
-                    label.setText("Customize · "
-                            + (monoIcons() ? "Mono" : "Asli"));
+                    closeAppMenu();
+                    handler.postDelayed(this::chooseIconPack, 90);
                 } else {
                     closeAppMenu();
                     handler.postDelayed(() -> appMenuPick(e, which), 90);
@@ -4476,6 +5205,7 @@ public class MainActivity extends Activity {
     private void closeAppMenu() {
         if (!appMenuOpen) return;
         appMenuOpen = false;
+        refreshWallpaperBlur();
         final FrameLayout overlay = appMenuOverlay;
         appMenuOverlay = null;
         if (overlay == null) return;
@@ -4950,6 +5680,7 @@ public class MainActivity extends Activity {
     private void showHomeMenu() {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
+        refreshWallpaperBlur();
         String[] items = {"Wallpapers", "Apps list", iconThemeLabel(),
                 freeDragLabel(), "Style jam · " + clockStyleName(),
                 "Aplikasi tersembunyi", "Home settings", "Dot notifikasi"};
@@ -4989,11 +5720,10 @@ public class MainActivity extends Activity {
             labelLp.leftMargin = dp(10);
             row.addView(label, labelLp);
             if (which == 2) {
-                // Opsi on/off tema ikon: ketuk langsung ganti, menu tetap
-                // terbuka dan label berubah, ikon di belakang ikut ganti.
+                // Tema ikon: mono/asli/icon pack eksternal.
                 row.setOnClickListener(v -> {
-                    setMonoIcons(!monoIcons());
-                    label.setText(iconThemeLabel());
+                    closeHomeMenu();
+                    handler.postDelayed(this::chooseIconPack, 100);
                 });
             } else if (which == 3) {
                 // Tombol on/off drag bebas: ketuk langsung ganti, menu
@@ -5074,6 +5804,7 @@ public class MainActivity extends Activity {
     private void closeHomeMenu() {
         if (!homeMenuOpen) return;
         homeMenuOpen = false;
+        refreshWallpaperBlur();
         final FrameLayout overlay = homeMenuOverlay;
         homeMenuOverlay = null;
         if (home != null) {
@@ -5116,7 +5847,7 @@ public class MainActivity extends Activity {
                 }
                 break;
             case 1: openDrawer(false); break;
-            case 2: setMonoIcons(!monoIcons()); break;
+            case 2: chooseIconPack(); break;
             case 3: setFreeDrag(!freeDrag()); break;
             case 4: chooseClockStyle(); break;
             case 5: showHidden(); break;
@@ -5183,12 +5914,14 @@ public class MainActivity extends Activity {
     // ---------- Settings ala Lawnchair ----------
     private void openSettings() {
         settingsOpen = true;
+        refreshWallpaperBlur();
         settingsPage.setVisibility(View.VISIBLE);
         showSettingsList();
     }
 
     private void closeSettings() {
         settingsOpen = false;
+        refreshWallpaperBlur();
         settingsCategory = null;
         settingsPage.setVisibility(View.GONE);
         refreshHome();
@@ -5388,7 +6121,24 @@ public class MainActivity extends Activity {
                                 "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
                 toggleRow(card, "Tema ikon GrapheneOS",
                         "Nyala: semua aplikasi mono hitam-putih. Mati: ikon asli",
-                        "monoIcons", true, this::applyIconTheme);
+                        "monoIcons", true, () -> {
+                            prefs.edit().remove("iconPackPkg").apply();
+                            applyIconTheme();
+                            showSettingsCategory("general");
+                        });
+                valueRow(card, "Icon pack eksternal",
+                        iconPackPkg().isEmpty()
+                                ? "Mono/asli · ketuk untuk pilih pack terpasang"
+                                : iconPackLabel(iconPackPkg()),
+                        this::chooseIconPack);
+                valueRow(card, "Wallpaper blur", wallpaperBlurLabel()
+                                + (crossBlurEnabled() ? ""
+                                        : " · blur sistem nonaktif di ROM"),
+                        this::chooseWallpaperBlur);
+                valueRow(card, "Kekuatan blur",
+                        String.valueOf(prefs.getInt(
+                                "wallpaperBlurRadius", 40)),
+                        this::chooseWallpaperBlurRadius);
                 break;
             }
             case "home": {
@@ -5410,7 +6160,18 @@ public class MainActivity extends Activity {
                 toggleRow(card, "Label ikon", null, "labels", true, this::refreshAdapters);
                 toggleRow(card, "Tema ikon GrapheneOS",
                         "Nyala: mono hitam-putih. Mati: ikon asli",
-                        "monoIcons", true, this::applyIconTheme);
+                        "monoIcons", true, () -> {
+                            prefs.edit().remove("iconPackPkg").apply();
+                            applyIconTheme();
+                            showSettingsCategory("home");
+                        });
+                valueRow(card, "Icon pack eksternal",
+                        iconPackPkg().isEmpty()
+                                ? "Mono/asli · ketuk untuk pilih pack terpasang"
+                                : iconPackLabel(iconPackPkg()),
+                        this::chooseIconPack);
+                valueRow(card, "Wallpaper blur", wallpaperBlurLabel(),
+                        this::chooseWallpaperBlur);
                 toggleRow(card, "Drag bebas ikon (on/off)",
                         "Nyala: tekan lama lalu geser ke mana pun. "
                                 + "Mati: ikon snap ke grid simetris",
@@ -5441,6 +6202,26 @@ public class MainActivity extends Activity {
                         "glanceShow", true, this::applyGlanceVisibility);
                 toggleRow(card, "Baterai", null, "glanceBattery", true, this::tickClock);
                 toggleRow(card, "Sisa storage", null, "glanceStorage", true, this::tickClock);
+                toggleRow(card, "Widget cuaca",
+                        "Cuaca real Open-Meteo + jam di kartu At a Glance",
+                        "widgetWeather", true, () -> {
+                            refreshGlanceNow();
+                            if (pref("widgetWeather", true)) {
+                                if (!hasPerm(Manifest.permission
+                                        .ACCESS_COARSE_LOCATION)) {
+                                    requestWeatherPerm();
+                                } else {
+                                    refreshWeather(true);
+                                }
+                            }
+                            showSettingsCategory("glance");
+                        });
+                valueRow(card, "Perbarui cuaca sekarang",
+                        weatherStatusLabel(),
+                        () -> {
+                            refreshWeather(true);
+                            showSettingsCategory("glance");
+                        });
                 break;
             }
             case "dock": {
@@ -5584,7 +6365,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.32 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.33 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -5831,12 +6612,15 @@ public class MainActivity extends Activity {
             {"homePos", "s", ""}, {"launchCounts", "s", ""},
             {"searchUrl", "s", "https://duckduckgo.com/"},
             {"gestureDoubleTapAction", "s", "sleep"},
+            {"iconPackPkg", "s", ""},
             {"gestureSwipeRightAction", "s", "none"},
             {"gestureSwipeLeftAction", "s", "stats"},
             {"cols", "i", "5"}, {"iconDp", "i", "56"},
             {"drawerCols", "i", "4"}, {"drawerIconDp", "i", "62"},
             {"dockMax", "i", "4"}, {"longPressMs", "i", "450"},
             {"clockStyle", "i", "0"},
+            {"wallpaperBlurMode", "i", "1"},
+            {"wallpaperBlurRadius", "i", "40"},
             {"accent", "i", "-41846"}, // Color.rgb(255, 92, 138)
             {"hz120", "b", "true"}, {"drawerAnim", "b", "true"},
             {"batterySaver", "b", "false"}, {"labels", "b", "true"},
@@ -5848,6 +6632,7 @@ public class MainActivity extends Activity {
             {"suggestions", "b", "true"}, {"smartSearch", "b", "true"},
             {"webSuggestions", "b", "true"}, {"drawerGrid", "b", "true"},
             {"searchContacts", "b", "true"}, {"searchFiles", "b", "true"},
+            {"widgetWeather", "b", "true"},
             {"gestureSwipeUp", "b", "true"}, {"gestureSwipeDown", "b", "true"},
             {"gestureDoubleTap", "b", "true"},
             {"gestureSwipeRight", "b", "true"},
@@ -5862,6 +6647,8 @@ public class MainActivity extends Activity {
             case "dockMax": return new int[]{1, 8};
             case "longPressMs": return new int[]{200, 2000};
             case "clockStyle": return new int[]{0, 8};
+            case "wallpaperBlurMode": return new int[]{0, 2};
+            case "wallpaperBlurRadius": return new int[]{0, 100};
             default: return null;
         }
     }
@@ -5952,6 +6739,9 @@ public class MainActivity extends Activity {
                 }
                 return value;
             }
+            case "iconPackPkg":
+                return value.isEmpty() || validPkgToken(value)
+                        ? value : null;
             case "searchUrl":
                 return (value.startsWith("https://") || value.startsWith("http://"))
                         && value.length() <= 512 ? value : null;
@@ -6173,10 +6963,17 @@ public class MainActivity extends Activity {
                 frequentCache = null;
                 filterDirty = true;
                 applyRefreshRate();
+                appliedClockStyle = -1;
                 applyClockStyle();
                 applyGlanceVisibility();
                 applyDockSearchVisibility();
+                applySurfaceTranslucency();
+                appliedBlurRadius = -1;
+                refreshWallpaperBlur();
                 applyIconTheme();
+                preloadIconPackAsync();
+                refreshGlanceNow();
+                maybeRefreshWeather();
                 refreshAdapters();
                 toast("Layout + pengaturan dipulihkan");
                 showSettingsList();
@@ -6220,6 +7017,7 @@ public class MainActivity extends Activity {
             home.setAlpha(1f - 0.18f * p);
         }
         // Tanpa alpha drawer: layer besar full-screen mahal di 120Hz.
+        refreshWallpaperBlur();
     }
 
     private void prepareDrawerOpen() {
@@ -6276,6 +7074,8 @@ public class MainActivity extends Activity {
     }
 
     private void finishSettle(boolean open) {
+        drawerOpen = open;
+        refreshWallpaperBlur();
         lastDrawerProgress = -1f;
         if (home != null && !homeMenuOpen) home.setLayerType(View.LAYER_TYPE_NONE, null);
         if (open) {
@@ -6299,9 +7099,11 @@ public class MainActivity extends Activity {
     }
 
     private void openDrawer(boolean focusSearch) {
+        refreshWallpaperBlur();
         if (drawerOpen && !drawerDragging && !drawerSettling) return;
         boolean wasGone = drawer.getVisibility() != View.VISIBLE;
         drawerOpen = true;
+        refreshWallpaperBlur();
         if (wasGone) prepareDrawerOpen();
         if (pref("drawerAnim", true)) {
             if (wasGone) drawer.setTranslationY(drawerTravel());
@@ -6692,7 +7494,20 @@ public class MainActivity extends Activity {
 
     private void registerPkgReceiver() {
         pkgReceiver = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) {
+            public void onReceive(Context c, Intent i) {
+                String removed = i.getData() == null ? null
+                        : i.getData().getSchemeSpecificPart();
+                if (removed != null && removed.equals(iconPackPkg())
+                        && Intent.ACTION_PACKAGE_REMOVED.equals(
+                                i.getAction())) {
+                    prefs.edit().remove("iconPackPkg").apply();
+                    synchronized (iconPackLock) {
+                        iconPackLoadedPkg = null;
+                        iconPackMap = null;
+                        iconPackRes = null;
+                    }
+                    toast("Icon pack dicopot, kembali ke tema ikon");
+                }
                 iconCache.evictAll();
                 loadAppsAsync();
             }
@@ -6720,6 +7535,8 @@ public class MainActivity extends Activity {
             dragCancelAction.run();
         }
         applyRefreshRate();
+        refreshWallpaperBlur();
+        maybeRefreshWeather();
         tickClock();
         if (!allApps.isEmpty() && !drawerOpen) {
             refreshBadges();
