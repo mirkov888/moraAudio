@@ -140,6 +140,40 @@ public class MainActivity extends Activity
         return slash < 0 ? token : token.substring(0, slash);
     }
 
+    /**
+     * Bentuk kanonis token identitas. Validator backup menerima
+     * bentuk pendek pkg/.Class, pkg/Class, dan userId berawalan
+     * nol (pkg/Class#00), tetapi AppEntry.key selalu
+     * pkg/class.penuh#userId: tanpa normalisasi token bentuk
+     * pendek lolos restore namun tidak pernah cocok dengan ikon
+     * mana pun (pin/dock/folder/hidden/posisi/hitungan diam-diam
+     * tidak teraplikasi). Token lama tanpa '/' dipetakan ke ikon
+     * pertama paketnya; token tidak valid dibiarkan apa adanya.
+     */
+    static String normalizeAppKeyToken(String token,
+            java.util.Map<String, String> primary) {
+        if (token == null) return null;
+        int slash = token.indexOf('/');
+        if (slash < 0) {
+            String mapped = primary.get(token);
+            return mapped != null ? mapped : token;
+        }
+        if (!BackupManager.validAppKeyToken(token)) return token;
+        String pkg = token.substring(0, slash);
+        String rest = token.substring(slash + 1);
+        String user = "0";
+        int hash = rest.indexOf('#');
+        if (hash >= 0) {
+            user = rest.substring(hash + 1);
+            rest = rest.substring(0, hash);
+            int i = 0;
+            while (i < user.length() - 1 && user.charAt(i) == '0') i++;
+            user = user.substring(i);
+        }
+        String cls = rest.startsWith(".") ? pkg + rest : rest;
+        return pkg + "/" + cls + "#" + user;
+    }
+
 
     // v1.34: folder aplikasi di beranda (halaman 1 atau 2).
     static class Folder {
@@ -3278,6 +3312,9 @@ public class MainActivity extends Activity
      * entriesFor, lalu termigrasi saat aplikasi muncul lagi.
      * Tabrakan digabung: set didedupe, hitungan launch dijumlah,
      * posisi komponen yang sudah ada menang atas hasil migrasi.
+     * v1.41: token bentuk pendek yang diterima validator backup
+     * (pkg/.Class, tanpa #userId, #00) dinormalisasi ke bentuk
+     * kanonis AppEntry.key, bukan dibiarkan tidak cocok.
      */
     private void migrateIdentityKeys(List<AppEntry> loaded) {
         if (loaded == null || loaded.isEmpty()) return;
@@ -3289,8 +3326,7 @@ public class MainActivity extends Activity
             Set<String> before = csvSet(prefKey);
             Set<String> after = new LinkedHashSet<>();
             for (String t : before) {
-                String mapped = t.indexOf('/') < 0 ? primary.get(t) : null;
-                after.add(mapped != null ? mapped : t);
+                after.add(normalizeAppKeyToken(t, primary));
             }
             if (!after.equals(before)) {
                 if (editor == null) editor = prefs.edit();
@@ -3313,8 +3349,8 @@ public class MainActivity extends Activity
                     boolean bare = token.indexOf('/') < 0
                             && !token.startsWith("folder_");
                     if ((pass == 0) == bare) continue;
-                    String mapped = bare ? primary.get(token) : null;
-                    String next = mapped != null ? mapped : token;
+                    String next = token.startsWith("folder_") ? token
+                            : normalizeAppKeyToken(token, primary);
                     if (!next.equals(token)) changed = true;
                     after.putIfAbsent(next, part.substring(eq + 1));
                 }
@@ -3335,8 +3371,7 @@ public class MainActivity extends Activity
         for (Folder f : folderList) {
             Set<String> after = new LinkedHashSet<>();
             for (String t : f.pkgs) {
-                String mapped = t.indexOf('/') < 0 ? primary.get(t) : null;
-                after.add(mapped != null ? mapped : t);
+                after.add(normalizeAppKeyToken(t, primary));
             }
             if (!after.equals(f.pkgs)) {
                 f.pkgs.clear();
@@ -3351,9 +3386,7 @@ public class MainActivity extends Activity
         boolean countsChanged = false;
         for (java.util.Map.Entry<String, Integer> e : counts.entrySet()) {
             String token = e.getKey();
-            String mapped = token.indexOf('/') < 0
-                    ? primary.get(token) : null;
-            String next = mapped != null ? mapped : token;
+            String next = normalizeAppKeyToken(token, primary);
             if (!next.equals(token)) countsChanged = true;
             afterCounts.merge(next, e.getValue(), Integer::sum);
         }
@@ -9086,7 +9119,7 @@ public class MainActivity extends Activity
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.40 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.41 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
