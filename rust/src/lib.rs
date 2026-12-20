@@ -384,8 +384,9 @@ pub fn stat_thermal() -> [f32; 2] {
 
 const BACKUP_HEADER: &str = "# Mora Launcher backup";
 const BACKUP_KEYS: &[(&str, char)] = &[
-    ("pinned", 's'), ("dock", 's'), ("hidden", 's'),
-    ("homePos", 's'), ("launchCounts", 's'), ("searchUrl", 's'),
+    ("pinned", 's'), ("pinned2", 's'), ("dock", 's'), ("hidden", 's'),
+    ("homePos", 's'), ("homePos2", 's'), ("folders", 's'),
+    ("launchCounts", 's'), ("searchUrl", 's'),
     ("gestureDoubleTapAction", 's'), ("gestureSwipeRightAction", 's'),
     ("gestureSwipeLeftAction", 's'), ("iconPackPkg", 's'),
     ("cols", 'i'), ("iconDp", 'i'), ("drawerCols", 'i'),
@@ -433,7 +434,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
         return None;
     }
     match key {
-        "pinned" | "dock" | "hidden" => {
+        "pinned" | "pinned2" | "dock" | "hidden" => {
             if value.is_empty() {
                 return Some(value.to_string());
             }
@@ -443,7 +444,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
                 None
             }
         }
-        "homePos" => {
+        "homePos" | "homePos2" => {
             if value.is_empty() {
                 return Some(value.to_string());
             }
@@ -466,6 +467,44 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
                                  x.clamp(0.0, 1000.0), y.clamp(0.0, 1000.0)));
             }
             Some(out.join(";"))
+        }
+        "folders" => {
+            if value.is_empty() {
+                return Some(value.to_string());
+            }
+            let records: Vec<&str> = value.split(';').collect();
+            if records.len() > 64 {
+                return None;
+            }
+            let mut ids = std::collections::HashSet::new();
+            for rec in records {
+                let f: Vec<&str> = rec.split('~').collect();
+                if f.len() != 4 {
+                    return None;
+                }
+                if f[0].is_empty() || f[0].chars().count() > 32
+                        || !f[0].chars().all(|c| c.is_ascii_alphanumeric()
+                            || c == '_')
+                        || !ids.insert(f[0]) {
+                    return None;
+                }
+                if f[1] != "0" && f[1] != "1" {
+                    return None;
+                }
+                if f[2].is_empty() || f[2].chars().count() > 40
+                        || f[2].contains('=')
+                        || f[2].chars().any(|c| c.is_control()) {
+                    return None;
+                }
+                if !f[3].is_empty() {
+                    let pkgs: Vec<&str> = f[3].split(',').collect();
+                    if pkgs.len() > 256
+                            || !pkgs.iter().all(|t| valid_pkg_token(t)) {
+                        return None;
+                    }
+                }
+            }
+            Some(value.to_string())
         }
         "launchCounts" => {
             if value.is_empty() {
@@ -721,6 +760,14 @@ mod tests {
         let out133 = validate_backup(v133);
         assert!(out133.contains("wallpaperBlurMode=i:2"), "{}", out133);
         assert!(out133.contains("wallpaperBlurRadius=i:100"), "{}", out133);
+        let v134 = "# Mora Launcher backup\npinned2=s:com.whatsapp\nhomePos2=s:com.whatsapp=10:20\nfolders=s:f1~1~Sosial~com.whatsapp,org.telegram.messenger;f2~0~Kosong~\n";
+        assert!(validate_backup(v134).starts_with("OK\n"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nfolders=s:f1~2~Rusak~com.whatsapp\n")
+            .starts_with("ERR:"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nfolders=s:f1~1~A~com.whatsapp;f1~0~B~\n")
+            .starts_with("ERR:"));
         assert!(validate_backup(
             "# Mora Launcher backup\niconPackPkg=s:bad-pkg!\n")
             .starts_with("ERR:"));

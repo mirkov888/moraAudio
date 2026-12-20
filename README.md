@@ -265,3 +265,20 @@ tekan lama; aplikasi tak terpetakan memakai iconback pack atau
 fallback mono/asli, pack dicopot otomatis kembali ke tema ikon.
 Kunci backup baru iconPackPkg, wallpaperBlurMode,
 wallpaperBlurRadius, widgetWeather (validator Java + Rust).
+
+v1.34: halaman kedua + folder aplikasi. Beranda kini dua
+halaman dengan indikator titik di atas dock: geser kiri dari
+halaman 1 ke halaman 2, geser kiri lagi dari halaman 2 ke
+Statistik, geser kanan dari halaman 2 kembali ke halaman 1,
+Back dari halaman 2 kembali, dan tekan Home selalu kembali
+ke halaman 1. Pin dan posisi bebas tiap halaman terpisah
+(tekan lama aplikasi: Pin ke halaman 1 / Pin ke halaman 2;
+drag dari drawer masuk halaman yang sedang aktif). Folder
+aplikasi: buat dari menu tekan lama beranda, Settings >
+Folders/Home screen, atau tekan lama aplikasi > Tambah ke
+folder; sel folder menampilkan mini ikon 2x2 + badge gabungan,
+ketuk membuka panel folder (grid aplikasi, Tambah/Ganti nama/
+Hapus), tekan lama aplikasi di folder untuk mengeluarkan,
+tekan lama folder untuk atur/pindah halaman/hapus. Kunci
+backup baru pinned2, homePos2, folders (validator Java +
+Rust, restore penuh atomik).

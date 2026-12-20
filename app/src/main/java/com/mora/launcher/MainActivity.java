@@ -109,6 +109,16 @@ public class MainActivity extends Activity {
         AppEntry(String l, String p, String c) { label = l; pkg = p; cls = c; }
     }
 
+    // v1.34: folder aplikasi di beranda (halaman 1 atau 2).
+    static class Folder {
+        String id, name;
+        int page;
+        final LinkedHashSet<String> pkgs = new LinkedHashSet<>();
+        Folder(String id, String name, int page) {
+            this.id = id; this.name = name; this.page = page;
+        }
+    }
+
     private SharedPreferences prefs;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
@@ -130,6 +140,12 @@ public class MainActivity extends Activity {
     private Runnable undoDismissRunnable;
     private float lastDrawerProgress = -1f;
     private LinearLayout home, drawer, dockRow, suggestionsRow;
+    private LinearLayout pageDots;
+    private int homePage = 0; // 0 = halaman 1, 1 = halaman 2
+    private boolean pageAnimating = false;
+    private FrameLayout folderOverlay;
+    private boolean folderOpen = false;
+    private String openFolderId = null;
     private ScrollView drawerScroll;
     private LinearLayout webSuggestBox;
     private LinearLayout localSearchBox;
@@ -229,7 +245,7 @@ public class MainActivity extends Activity {
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
         if (swipeHandled || drawerDragging || statsDragging
-                || drawerOpen || statsOpen || homeMenuOpen) return;
+                || drawerOpen || statsOpen || homeMenuOpen || folderOpen) return;
         longPressFired = true;
         if (home != null) home.performHapticFeedback(
                 android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -822,6 +838,29 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         fp.topMargin = dp(10);
         home.addView(homeCanvas, fp);
+
+        // Indikator halaman 1/2: ketuk titik untuk pindah halaman.
+        pageDots = new LinearLayout(this);
+        pageDots.setOrientation(LinearLayout.HORIZONTAL);
+        pageDots.setGravity(Gravity.CENTER);
+        pageDots.setContentDescription("Halaman beranda");
+        for (int i = 0; i < 2; i++) {
+            final int page = i;
+            View dot = new View(this);
+            LinearLayout.LayoutParams dlp =
+                    new LinearLayout.LayoutParams(dp(8), dp(8));
+            dlp.leftMargin = dp(5);
+            dlp.rightMargin = dp(5);
+            dlp.topMargin = dp(8);
+            dlp.bottomMargin = dp(8);
+            dot.setLayoutParams(dlp);
+            dot.setOnClickListener(v -> setHomePage(page, true));
+            pageDots.addView(dot);
+        }
+        home.addView(pageDots, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        updatePageDots();
 
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2622,7 +2661,7 @@ public class MainActivity extends Activity {
         int mode = wallpaperBlurMode();
         boolean surfaceOpen = drawerOpen || drawerDragging || statsOpen
                 || statsDragging || settingsOpen || homeMenuOpen
-                || appMenuOpen;
+                || appMenuOpen || folderOpen;
         int radius = mode == 0 ? 0
                 : mode == 2 ? prefs.getInt("wallpaperBlurRadius", 40)
                 : surfaceOpen
@@ -2982,7 +3021,9 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             List<AppEntry> loaded = queryApps();
             Set<String> warm = csvSet("pinned");
+            warm.addAll(csvSet("pinned2"));
             warm.addAll(csvSet("dock"));
+            for (Folder f : folders()) warm.addAll(f.pkgs);
             for (AppEntry e : loaded) {
                 if (warm.contains(e.pkg) && iconCache.get(e.pkg) == null) {
                     Bitmap d = loadIconSync(e);
@@ -3155,6 +3196,7 @@ public class MainActivity extends Activity {
 
     private void refreshHome() {
         drawerDirty = true;
+        updatePageDots();
         updateFennecIcon();
         rebuildHomeCanvas();
         refreshDock();
@@ -3163,8 +3205,12 @@ public class MainActivity extends Activity {
 
     // ---------- Posisi bebas beranda (drag & drop) ----------
     private java.util.Map<String, float[]> homePositions() {
+        return homePositions(homePage);
+    }
+
+    private java.util.Map<String, float[]> homePositions(int page) {
         java.util.Map<String, float[]> map = new java.util.HashMap<>();
-        String raw = prefs.getString("homePos", "");
+        String raw = prefs.getString(page == 1 ? "homePos2" : "homePos", "");
         if (raw == null || raw.isEmpty()) return map;
         for (String part : raw.split(";")) {
             int eq = part.lastIndexOf('=');
@@ -3180,7 +3226,12 @@ public class MainActivity extends Activity {
     }
 
     private void saveHomePosition(String pkg, float xPermille, float yPermille) {
-        java.util.Map<String, float[]> map = homePositions();
+        saveHomePosition(homePage, pkg, xPermille, yPermille);
+    }
+
+    private void saveHomePosition(int page, String pkg,
+                                  float xPermille, float yPermille) {
+        java.util.Map<String, float[]> map = homePositions(page);
         map.put(pkg, new float[]{xPermille, yPermille});
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String, float[]> e : map.entrySet()) {
@@ -3189,7 +3240,8 @@ public class MainActivity extends Activity {
                     .append(String.format(Locale.US, "%.1f:%.1f",
                             e.getValue()[0], e.getValue()[1]));
         }
-        prefs.edit().putString("homePos", sb.toString()).apply();
+        prefs.edit().putString(page == 1 ? "homePos2" : "homePos",
+                sb.toString()).apply();
     }
 
     private boolean freeDrag() { return pref("freePos", true); }
@@ -3208,6 +3260,583 @@ public class MainActivity extends Activity {
         rebuildHomeCanvas();
         toast(on ? "Drag bebas nyala, tekan lama ikon lalu geser"
                 : "Drag bebas mati, ikon snap ke grid simetris");
+    }
+
+
+    // ---------- v1.34: halaman kedua + folder aplikasi ----------
+    private String pinnedKey(int page) {
+        return page == 1 ? "pinned2" : "pinned";
+    }
+
+    private void updatePageDots() {
+        if (pageDots == null) return;
+        for (int i = 0; i < pageDots.getChildCount(); i++) {
+            View dot = pageDots.getChildAt(i);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.OVAL);
+            bg.setColor(i == homePage ? accentColor()
+                    : Color.argb(110, 255, 255, 255));
+            dot.setBackground(bg);
+            dot.setAlpha(i == homePage ? 1f : 0.75f);
+            dot.setScaleX(i == homePage ? 1.35f : 1f);
+            dot.setScaleY(i == homePage ? 1.35f : 1f);
+        }
+        pageDots.setContentDescription(
+                "Halaman beranda " + (homePage + 1) + " dari 2");
+    }
+
+    private void setHomePage(int page, boolean animate) {
+        page = Math.max(0, Math.min(1, page));
+        if (page == homePage || pageAnimating || draggingIcon) return;
+        int dir = page > homePage ? 1 : -1;
+        homePage = page;
+        updatePageDots();
+        if (!animate || homeCanvas == null || !pref("drawerAnim", true)) {
+            rebuildHomeCanvas();
+            return;
+        }
+        pageAnimating = true;
+        homeCanvas.animate().cancel();
+        homeCanvas.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        homeCanvas.animate().alpha(0f).translationX(-dir * dp(46))
+                .setDuration(120)
+                .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .withEndAction(() -> {
+                    rebuildHomeCanvas();
+                    homeCanvas.setTranslationX(dir * dp(46));
+                    homeCanvas.animate().alpha(1f).translationX(0f)
+                            .setDuration(210)
+                            .setInterpolator(new PathInterpolator(
+                                    0.05f, 0.7f, 0.1f, 1f))
+                            .withEndAction(() -> {
+                                pageAnimating = false;
+                                homeCanvas.setLayerType(
+                                        View.LAYER_TYPE_NONE, null);
+                            }).start();
+                }).start();
+    }
+
+    private List<Folder> folders() {
+        List<Folder> out = new ArrayList<>();
+        String raw = prefs.getString("folders", "");
+        if (raw == null || raw.isEmpty()) return out;
+        Set<String> seen = new HashSet<>();
+        for (String rec : raw.split(";", -1)) {
+            String[] f = rec.split("~", -1);
+            if (f.length != 4 || !seen.add(f[0])) continue;
+            int page;
+            try { page = Integer.parseInt(f[1]); }
+            catch (NumberFormatException e) { continue; }
+            Folder folder = new Folder(f[0], f[2],
+                    Math.max(0, Math.min(1, page)));
+            if (!f[3].isEmpty()) {
+                for (String pkg : f[3].split(",", -1)) {
+                    if (validPkgToken(pkg)) folder.pkgs.add(pkg);
+                }
+            }
+            out.add(folder);
+        }
+        return out;
+    }
+
+    private void saveFolders(List<Folder> list) {
+        StringBuilder sb = new StringBuilder();
+        for (Folder f : list) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(f.id).append('~').append(f.page).append('~')
+                    .append(sanitizeFolderName(f.name)).append('~')
+                    .append(String.join(",", f.pkgs));
+        }
+        prefs.edit().putString("folders", sb.toString()).apply();
+    }
+
+    private static String sanitizeFolderName(String name) {
+        if (name == null) return "Folder";
+        String clean = name.replaceAll("[~;=\\r\\n]", " ").trim();
+        if (clean.isEmpty()) clean = "Folder";
+        return clean.length() > 40 ? clean.substring(0, 40).trim() : clean;
+    }
+
+    private Folder folderById(String id) {
+        for (Folder f : folders()) if (f.id.equals(id)) return f;
+        return null;
+    }
+
+    private void createFolderDialog(AppEntry include, int page) {
+        EditText input = new EditText(this);
+        input.setHint("Nama folder");
+        input.setText(include != null ? "Folder" : "");
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        int pad = dp(20);
+        input.setPadding(pad, dp(12), pad, dp(12));
+        new AlertDialog.Builder(this)
+                .setTitle("Folder baru · halaman " + (page + 1))
+                .setView(input)
+                .setPositiveButton("Buat", (d, w) -> {
+                    List<Folder> list = folders();
+                    Folder f = new Folder("f" + System.currentTimeMillis(),
+                            sanitizeFolderName(input.getText().toString()),
+                            page);
+                    if (include != null) f.pkgs.add(include.pkg);
+                    list.add(f);
+                    saveFolders(list);
+                    if (homePage != page) setHomePage(page, true);
+                    else refreshHome();
+                    toast("Folder " + f.name + " dibuat");
+                    if (include == null) {
+                        handler.postDelayed(
+                                () -> chooseFolderApps(f.id), 260);
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void chooseFolderForApp(AppEntry e) {
+        List<Folder> list = folders();
+        String[] labels = new String[list.size() + 1];
+        for (int i = 0; i < list.size(); i++) {
+            Folder f = list.get(i);
+            labels[i] = (f.pkgs.contains(e.pkg) ? "✓ " : "")
+                    + f.name + " · halaman " + (f.page + 1)
+                    + " (" + f.pkgs.size() + ")";
+        }
+        labels[list.size()] = "＋ Folder baru…";
+        new AlertDialog.Builder(this)
+                .setTitle("Tambah " + e.label + " ke folder")
+                .setItems(labels, (d, which) -> {
+                    if (which == list.size()) {
+                        createFolderDialog(e, homePage);
+                        return;
+                    }
+                    Folder f = list.get(which);
+                    if (f.pkgs.contains(e.pkg)) {
+                        toast(e.label + " sudah di folder " + f.name);
+                        return;
+                    }
+                    f.pkgs.add(e.pkg);
+                    saveFolders(list);
+                    refreshHome();
+                    toast(e.label + " masuk folder " + f.name);
+                })
+                .show();
+    }
+
+    private void chooseFolderApps(String folderId) {
+        Folder folder = folderById(folderId);
+        if (folder == null || allApps.isEmpty()) return;
+        Set<String> hidden = csvSet("hidden");
+        List<AppEntry> entries = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (AppEntry e : allApps) {
+            if (!hidden.contains(e.pkg) && seen.add(e.pkg)) entries.add(e);
+        }
+        Collections.sort(entries,
+                (a, b) -> a.label.compareToIgnoreCase(b.label));
+        String[] labels = new String[entries.size()];
+        boolean[] checked = new boolean[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            labels[i] = entries.get(i).label;
+            checked[i] = folder.pkgs.contains(entries.get(i).pkg);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Isi folder " + folder.name)
+                .setMultiChoiceItems(labels, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    List<Folder> list = folders();
+                    for (Folder f : list) {
+                        if (!f.id.equals(folderId)) continue;
+                        f.pkgs.clear();
+                        for (int i = 0; i < entries.size(); i++) {
+                            if (checked[i]) f.pkgs.add(entries.get(i).pkg);
+                        }
+                    }
+                    saveFolders(list);
+                    refreshHome();
+                    if (folderOpen && folderId.equals(openFolderId)) {
+                        closeFolder(false);
+                        openFolder(folderId);
+                    }
+                    if (settingsOpen && "folders".equals(settingsCategory)) {
+                        showSettingsCategory("folders");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void renameFolderDialog(String folderId) {
+        Folder folder = folderById(folderId);
+        if (folder == null) return;
+        EditText input = new EditText(this);
+        input.setText(folder.name);
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        int pad = dp(20);
+        input.setPadding(pad, dp(12), pad, dp(12));
+        new AlertDialog.Builder(this)
+                .setTitle("Ganti nama folder")
+                .setView(input)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    List<Folder> list = folders();
+                    for (Folder f : list) {
+                        if (f.id.equals(folderId)) {
+                            f.name = sanitizeFolderName(
+                                    input.getText().toString());
+                        }
+                    }
+                    saveFolders(list);
+                    refreshHome();
+                    if (folderOpen && folderId.equals(openFolderId)) {
+                        closeFolder(false);
+                        openFolder(folderId);
+                    }
+                    if (settingsOpen && "folders".equals(settingsCategory)) {
+                        showSettingsCategory("folders");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void deleteFolderDialog(String folderId) {
+        Folder folder = folderById(folderId);
+        if (folder == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus folder " + folder.name + "?")
+                .setMessage("Aplikasi di dalamnya tidak ikut terhapus.")
+                .setPositiveButton("Hapus", (d, w) -> {
+                    List<Folder> list = folders();
+                    list.removeIf(f -> f.id.equals(folderId));
+                    saveFolders(list);
+                    if (folderOpen && folderId.equals(openFolderId)) {
+                        closeFolder(true);
+                    }
+                    refreshHome();
+                    if (settingsOpen && "folders".equals(settingsCategory)) {
+                        showSettingsCategory("folders");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void folderMenu(String folderId) {
+        Folder folder = folderById(folderId);
+        if (folder == null) return;
+        String[] items = {"Buka folder", "Tambah / atur aplikasi",
+                "Ganti nama",
+                "Pindah ke halaman " + (folder.page == 0 ? "2" : "1"),
+                "Hapus folder"};
+        new AlertDialog.Builder(this)
+                .setTitle(folder.name + " · " + folder.pkgs.size()
+                        + " aplikasi")
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: openFolder(folderId); break;
+                        case 1: chooseFolderApps(folderId); break;
+                        case 2: renameFolderDialog(folderId); break;
+                        case 3: {
+                            List<Folder> list = folders();
+                            for (Folder f : list) {
+                                if (f.id.equals(folderId)) f.page = 1 - f.page;
+                            }
+                            saveFolders(list);
+                            refreshHome();
+                            if (settingsOpen
+                                    && "folders".equals(settingsCategory)) {
+                                showSettingsCategory("folders");
+                            }
+                            break;
+                        }
+                        default: deleteFolderDialog(folderId); break;
+                    }
+                })
+                .show();
+    }
+
+    private View makeFolderCell(Folder folder) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+        cell.setContentDescription("Folder " + folder.name);
+
+        FrameLayout wrap = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(105, 255, 255, 255));
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.argb(90, 255, 255, 255));
+        wrap.setBackground(bg);
+        int box = dp(iconDp());
+        LinearLayout mini = new LinearLayout(this);
+        mini.setOrientation(LinearLayout.VERTICAL);
+        mini.setGravity(Gravity.CENTER);
+        mini.setPadding(dp(7), dp(7), dp(7), dp(7));
+        Set<String> hidden = csvSet("hidden");
+        List<AppEntry> inside = new ArrayList<>();
+        for (AppEntry e : entriesFor(folder.pkgs)) {
+            if (!hidden.contains(e.pkg)) inside.add(e);
+        }
+        for (int row = 0; row < 2; row++) {
+            LinearLayout rowView = new LinearLayout(this);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            rowView.setGravity(Gravity.CENTER);
+            for (int col = 0; col < 2; col++) {
+                int idx = row * 2 + col;
+                ImageView iv = new ImageView(this);
+                if (idx < inside.size()) {
+                    iv.setImageBitmap(iconFor(inside.get(idx)));
+                } else {
+                    GradientDrawable empty = new GradientDrawable();
+                    empty.setShape(GradientDrawable.OVAL);
+                    empty.setColor(Color.argb(55, 255, 255, 255));
+                    iv.setBackground(empty);
+                }
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                        dp(21), dp(21));
+                ilp.leftMargin = dp(2);
+                ilp.rightMargin = dp(2);
+                ilp.topMargin = dp(2);
+                ilp.bottomMargin = dp(2);
+                rowView.addView(iv, ilp);
+            }
+            mini.addView(rowView);
+        }
+        wrap.addView(mini, new FrameLayout.LayoutParams(box, box));
+        int badge = 0;
+        if (pref("dots", true)) {
+            for (String pkg : folder.pkgs) badge += DotService.countFor(pkg);
+        }
+        if (badge > 0) {
+            TextView dot = text(badge > 99 ? "99+" : String.valueOf(badge),
+                    10, Color.WHITE, true);
+            dot.setShadowLayer(0, 0, 0, 0);
+            dot.setGravity(Gravity.CENTER);
+            dot.setPadding(dp(4), 0, dp(4), 0);
+            GradientDrawable dg = new GradientDrawable();
+            dg.setColor(accentColor());
+            dg.setCornerRadius(dp(999));
+            dg.setStroke(dp(2), Color.rgb(19, 47, 53));
+            dot.setBackground(dg);
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19));
+            dlp.gravity = Gravity.TOP | Gravity.END;
+            wrap.addView(dot, dlp);
+        }
+        cell.addView(wrap, new LinearLayout.LayoutParams(box, box));
+        if (showLabels()) {
+            TextView label = text(folder.name, 11, Color.WHITE, false);
+            label.setShadowLayer(0, 0, 0, 0);
+            label.setGravity(Gravity.CENTER);
+            label.setMaxLines(1);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            llp.topMargin = dp(3);
+            cell.addView(label, llp);
+        }
+        cell.setOnClickListener(v -> openFolder(folder.id));
+        cell.setOnLongClickListener(v -> {
+            folderMenu(folder.id);
+            return true;
+        });
+        return cell;
+    }
+
+    private TextView folderActionChip(String label, Runnable action) {
+        TextView chip = text(label, 13, Color.WHITE, true);
+        chip.setShadowLayer(0, 0, 0, 0);
+        chip.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(70, 255, 255, 255));
+        bg.setCornerRadius(dp(999));
+        chip.setBackground(bg);
+        chip.setPadding(dp(12), dp(9), dp(12), dp(9));
+        chip.setOnClickListener(v -> action.run());
+        return chip;
+    }
+
+    private void openFolder(String folderId) {
+        Folder folder = folderById(folderId);
+        if (folder == null || rootView == null) return;
+        if (folderOpen) closeFolder(false);
+        folderOpen = true;
+        openFolderId = folderId;
+        refreshWallpaperBlur();
+
+        folderOverlay = new FrameLayout(this);
+        folderOverlay.setBackgroundColor(Color.argb(120, 0, 0, 0));
+        folderOverlay.setOnClickListener(v -> closeFolder(true));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.argb(242, 24, 42, 46));
+        cardBg.setCornerRadius(dp(28));
+        cardBg.setStroke(dp(1), Color.argb(70, 255, 255, 255));
+        card.setBackground(cardBg);
+        card.setPadding(dp(20), dp(18), dp(20), dp(16));
+        card.setElevation(dp(14));
+        card.setOnClickListener(v -> { });
+
+        TextView title = text(folder.name, 21, Color.WHITE, true);
+        title.setShadowLayer(0, 0, 0, 0);
+        card.addView(title);
+        Set<String> hidden = csvSet("hidden");
+        List<AppEntry> inside = new ArrayList<>();
+        for (AppEntry e : entriesFor(folder.pkgs)) {
+            if (!hidden.contains(e.pkg)) inside.add(e);
+        }
+        TextView sub = text(inside.size() + " aplikasi · halaman "
+                + (folder.page + 1), 12,
+                Color.argb(190, 210, 235, 240), false);
+        sub.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        subLp.bottomMargin = dp(12);
+        card.addView(sub, subLp);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        if (inside.isEmpty()) {
+            TextView empty = text("Folder kosong.\nKetuk Tambah untuk "
+                    + "memilih aplikasi.", 14,
+                    Color.argb(205, 255, 255, 255), false);
+            empty.setShadowLayer(0, 0, 0, 0);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(28), 0, dp(28));
+            grid.addView(empty);
+        } else {
+            int cols = 4;
+            for (int row = 0; row * cols < inside.size(); row++) {
+                LinearLayout rowView = new LinearLayout(this);
+                rowView.setOrientation(LinearLayout.HORIZONTAL);
+                for (int col = 0; col < cols; col++) {
+                    int idx = row * cols + col;
+                    if (idx >= inside.size()) {
+                        rowView.addView(new View(this),
+                                new LinearLayout.LayoutParams(0, dp(94), 1f));
+                        continue;
+                    }
+                    AppEntry e = inside.get(idx);
+                    View cell = makeCell(e, true);
+                    cell.setOnClickListener(v -> {
+                        closeFolder(true);
+                        handler.postDelayed(() -> launch(e, v), 90);
+                    });
+                    cell.setOnLongClickListener(v -> {
+                        new AlertDialog.Builder(this)
+                                .setTitle(e.label)
+                                .setItems(new String[]{"Buka",
+                                        "Keluarkan dari folder",
+                                        "App info"}, (d, which) -> {
+                                    if (which == 0) {
+                                        closeFolder(true);
+                                        handler.postDelayed(
+                                                () -> launch(e, v), 90);
+                                    } else if (which == 1) {
+                                        List<Folder> list = folders();
+                                        for (Folder f : list) {
+                                            if (f.id.equals(folderId)) {
+                                                f.pkgs.remove(e.pkg);
+                                            }
+                                        }
+                                        saveFolders(list);
+                                        refreshHome();
+                                        closeFolder(false);
+                                        openFolder(folderId);
+                                    } else {
+                                        startActivity(new Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:" + e.pkg))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                                    }
+                                }).show();
+                        return true;
+                    });
+                    rowView.addView(cell, new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                grid.addView(rowView);
+            }
+        }
+        scroll.addView(grid, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(14);
+        TextView add = folderActionChip("＋ Tambah",
+                () -> chooseFolderApps(folderId));
+        TextView rename = folderActionChip("Ganti nama",
+                () -> renameFolderDialog(folderId));
+        TextView delete = folderActionChip("Hapus",
+                () -> deleteFolderDialog(folderId));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        chipLp.rightMargin = dp(8);
+        actions.addView(add, chipLp);
+        LinearLayout.LayoutParams chipLp2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        chipLp2.rightMargin = dp(8);
+        actions.addView(rename, chipLp2);
+        actions.addView(delete, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(actions, actLp);
+
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(dp(560), (int) (screenH * 0.74f)));
+        cardLp.gravity = Gravity.CENTER;
+        cardLp.leftMargin = dp(22);
+        cardLp.rightMargin = dp(22);
+        folderOverlay.addView(card, cardLp);
+        rootView.addView(folderOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        folderOverlay.setAlpha(0f);
+        card.setScaleX(0.92f);
+        card.setScaleY(0.92f);
+        folderOverlay.animate().alpha(1f).setDuration(130).start();
+        card.animate().scaleX(1f).scaleY(1f).setDuration(210)
+                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .start();
+    }
+
+    private void closeFolder(boolean animate) {
+        if (!folderOpen) return;
+        folderOpen = false;
+        openFolderId = null;
+        refreshWallpaperBlur();
+        final FrameLayout overlay = folderOverlay;
+        folderOverlay = null;
+        if (overlay == null) return;
+        if (!animate) {
+            if (rootView != null) rootView.removeView(overlay);
+            return;
+        }
+        overlay.animate().cancel();
+        overlay.animate().alpha(0f).setDuration(140)
+                .withEndAction(() -> {
+                    if (rootView != null) rootView.removeView(overlay);
+                }).start();
     }
 
     private void rebuildHomeCanvas() {
@@ -3233,12 +3862,37 @@ public class MainActivity extends Activity {
         homeCanvas.removeAllViews();
         Set<String> hidden = csvSet("hidden");
         List<AppEntry> pinned = new ArrayList<>();
-        for (AppEntry e : entriesFor(csvSet("pinned"))) {
+        for (AppEntry e : entriesFor(csvSet(pinnedKey(homePage)))) {
             if (!hidden.contains(e.pkg)) pinned.add(e);
+        }
+        List<Folder> pageFolders = new ArrayList<>();
+        for (Folder f : folders()) {
+            if (f.page == homePage) pageFolders.add(f);
+        }
+        int totalItems = pinned.size() + pageFolders.size();
+        if (totalItems == 0 && homePage == 1) {
+            TextView empty = text("Halaman 2 kosong\n\n"
+                    + "Tekan lama aplikasi lalu Pin ke halaman 2,\n"
+                    + "atau tekan lama area kosong untuk folder baru.\n\n"
+                    + "Ketuk di sini untuk membuka daftar aplikasi.",
+                    15, Color.argb(225, 255, 255, 255), false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackground(glass(80, 24));
+            empty.setPadding(dp(22), dp(24), dp(22), dp(24));
+            empty.setOnClickListener(v -> openDrawer(false));
+            FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            elp.gravity = Gravity.CENTER;
+            elp.leftMargin = dp(12);
+            elp.rightMargin = dp(12);
+            homeCanvas.addView(empty, elp);
+            snapAnimate = false;
+            return;
         }
         boolean free = freeDrag();
         java.util.Map<String, float[]> pos = free
-                ? homePositions() : new java.util.HashMap<>();
+                ? homePositions(homePage) : new java.util.HashMap<>();
         int canvasW = homeCanvas.getWidth();
         int canvasH = Math.max(homeCanvas.getHeight(), dp(200));
         int cellW = dp(78);
@@ -3259,7 +3913,7 @@ public class MainActivity extends Activity {
             } else {
                 int col = i % cols;
                 int row = i / cols;
-                int rowItems = Math.min(cols, pinned.size() - row * cols);
+                int rowItems = Math.min(cols, totalItems - row * cols);
                 int rowStart = (canvasW - rowItems * slotW) / 2;
                 x = rowStart + col * slotW + (slotW - cellW) / 2;
                 y = row * (cellH + dp(12));
@@ -3285,6 +3939,33 @@ public class MainActivity extends Activity {
                                 0.05f, 0.7f, 0.1f, 1f))
                         .start();
             }
+        }
+        // Folder sesudah aplikasi di grid halaman ini.
+        for (int fi = 0; fi < pageFolders.size(); fi++) {
+            Folder folder = pageFolders.get(fi);
+            int i = pinned.size() + fi;
+            View cell = makeFolderCell(folder);
+            float[] saved = pos.get("folder_" + folder.id);
+            int x, y;
+            if (saved != null) {
+                x = Math.round(saved[0] / 1000f * canvasW);
+                y = Math.round(saved[1] / 1000f * canvasH);
+            } else {
+                int col = i % cols;
+                int row = i / cols;
+                int rowItems = Math.min(cols, totalItems - row * cols);
+                int rowStart = (canvasW - rowItems * slotW) / 2;
+                x = rowStart + col * slotW + (slotW - cellW) / 2;
+                y = row * (cellH + dp(12));
+            }
+            x = Math.max(0, Math.min(x, Math.max(0, canvasW - cellW)));
+            y = Math.max(0, Math.min(y, Math.max(0, canvasH - cellH)));
+            FrameLayout.LayoutParams lp =
+                    new FrameLayout.LayoutParams(cellW, cellH);
+            lp.leftMargin = x;
+            lp.topMargin = y;
+            if (free) nudgeIfStacked(cell, lp);
+            homeCanvas.addView(cell, lp);
         }
         snapAnimate = false;
     }
@@ -3505,6 +4186,7 @@ public class MainActivity extends Activity {
     /** Tekan lama ikon beranda = drag bebas; lepas tanpa geser = menu.
      *  Posisi bebas mati: tekan lama tetap membuka menu aplikasi. */
     private void attachHomeDrag(View cell, AppEntry e) {
+        final int dragPage = homePage;
         final float[] downRaw = new float[2];
         final boolean[] dragStarted = {false};
         final boolean[] longPressed = {false};
@@ -3644,11 +4326,11 @@ public class MainActivity extends Activity {
                                 .start();
                         if (dropZone == 1) {
                             // Drop ke zona Remove: unpin + Undo ala video.
-                            float[] oldPos = homePositions().get(e.pkg);
-                            Set<String> pinned = csvSet("pinned");
+                            float[] oldPos = homePositions(dragPage).get(e.pkg);
+                            Set<String> pinned = csvSet(pinnedKey(dragPage));
                             pinned.remove(e.pkg);
-                            putCsv("pinned", pinned);
-                            showUndoRemove(e, oldPos);
+                            putCsv(pinnedKey(dragPage), pinned);
+                            showUndoRemove(e, oldPos, dragPage);
                             cell.animate().alpha(0f).scaleX(0.6f)
                                     .scaleY(0.6f).setDuration(180)
                                     .withEndAction(this::refreshHome)
@@ -3685,7 +4367,7 @@ public class MainActivity extends Activity {
                             if (homeCanvas != null
                                     && homeCanvas.getWidth() > 0
                                     && homeCanvas.getHeight() > 0) {
-                                saveHomePosition(e.pkg,
+                                saveHomePosition(dragPage, e.pkg,
                                         lp.leftMargin * 1000f
                                                 / homeCanvas.getWidth(),
                                         lp.topMargin * 1000f
@@ -3836,6 +4518,7 @@ public class MainActivity extends Activity {
         List<AppEntry> pool = new ArrayList<>(
                 entriesFor(new LinkedHashSet<>(frequentPkgs(8))));
         pool.addAll(entriesFor(csvSet("pinned")));
+        pool.addAll(entriesFor(csvSet("pinned2")));
         pool.addAll(entriesFor(csvSet("dock")));
         pool.addAll(allApps);
         for (AppEntry e : pool) {
@@ -3967,6 +4650,7 @@ public class MainActivity extends Activity {
             // alias (wa/ig/tt/yt), lalu aplikasi tersering/pin naik.
             java.util.Map<String, Integer> counts = launchCounts();
             Set<String> pinned = csvSet("pinned");
+            pinned.addAll(csvSet("pinned2"));
             Set<String> dock = csvSet("dock");
             List<AppEntry> scored = new ArrayList<>();
             java.util.Map<String, Integer> scores = new java.util.HashMap<>();
@@ -4995,17 +5679,23 @@ public class MainActivity extends Activity {
         appMenuOpen = true;
         refreshWallpaperBlur();
         Set<String> pinned = csvSet("pinned");
+        Set<String> pinned2 = csvSet("pinned2");
         Set<String> dock = csvSet("dock");
         boolean hidden = csvSet("hidden").contains(e.pkg);
         String[] items = {
                 "App info",
-                pinned.contains(e.pkg) ? "Remove" : "Pin ke beranda",
+                pinned.contains(e.pkg)
+                        ? "Remove dari halaman 1" : "Pin ke halaman 1",
+                pinned2.contains(e.pkg)
+                        ? "Remove dari halaman 2" : "Pin ke halaman 2",
+                "Tambah ke folder",
                 dock.contains(e.pkg) ? "Lepas dari dock" : "Pin ke dock",
                 hidden ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
                 "Uninstall",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
         String[] icons = {"ⓘ", pinned.contains(e.pkg) ? "✕" : "＋",
+                pinned2.contains(e.pkg) ? "✕" : "＋", "▭",
                 "▦", "◐", "🗑", "✎"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
@@ -5097,7 +5787,7 @@ public class MainActivity extends Activity {
             labelLp.leftMargin = dp(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
-                if (which == 5) {
+                if (which == 7) {
                     closeAppMenu();
                     handler.postDelayed(this::chooseIconPack, 90);
                 } else {
@@ -5228,7 +5918,6 @@ public class MainActivity extends Activity {
     }
 
     private void appMenuPick(AppEntry e, int which) {
-        Set<String> pinned = csvSet("pinned");
         Set<String> dock = csvSet("dock");
         switch (which) {
             case 0:
@@ -5238,19 +5927,27 @@ public class MainActivity extends Activity {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 break;
             case 1:
+            case 2: {
+                int page = which - 1;
+                Set<String> pinned = csvSet(pinnedKey(page));
                 if (pinned.contains(e.pkg)) {
-                    float[] oldPos = homePositions().get(e.pkg);
+                    float[] oldPos = homePositions(page).get(e.pkg);
                     pinned.remove(e.pkg);
-                    putCsv("pinned", pinned);
+                    putCsv(pinnedKey(page), pinned);
                     refreshHome();
-                    showUndoRemove(e, oldPos);
+                    showUndoRemove(e, oldPos, page);
                 } else {
                     pinned.add(e.pkg);
-                    putCsv("pinned", pinned);
+                    putCsv(pinnedKey(page), pinned);
                     refreshHome();
+                    toast(e.label + " dipin ke halaman " + (page + 1));
                 }
                 break;
-            case 2:
+            }
+            case 3:
+                chooseFolderForApp(e);
+                break;
+            case 4:
                 if (dock.contains(e.pkg)) dock.remove(e.pkg);
                 else {
                     int max = prefs.getInt("dockMax", 4);
@@ -5262,7 +5959,7 @@ public class MainActivity extends Activity {
                 putCsv("dock", dock);
                 refreshHome();
                 break;
-            case 3: {
+            case 5: {
                 Set<String> hidden = csvSet("hidden");
                 if (hidden.contains(e.pkg)) hidden.remove(e.pkg);
                 else hidden.add(e.pkg);
@@ -5275,7 +5972,7 @@ public class MainActivity extends Activity {
                         : e.label + " ditampilkan lagi");
                 break;
             }
-            case 4:
+            case 6:
                 try {
                     startActivity(new Intent(Intent.ACTION_DELETE,
                             Uri.parse("package:" + e.pkg))
@@ -5291,6 +5988,10 @@ public class MainActivity extends Activity {
 
     /** Snackbar "Item removed · Undo" ala video. */
     private void showUndoRemove(AppEntry e, float[] oldPos) {
+        showUndoRemove(e, oldPos, homePage);
+    }
+
+    private void showUndoRemove(AppEntry e, float[] oldPos, int page) {
         if (rootView == null) return;
         hideUndoBar(false);
         undoBar = new LinearLayout(this);
@@ -5310,10 +6011,12 @@ public class MainActivity extends Activity {
         undo.setShadowLayer(0, 0, 0, 0);
         undo.setPadding(dp(14), dp(6), dp(14), dp(6));
         undo.setOnClickListener(v -> {
-            Set<String> pinned = csvSet("pinned");
+            Set<String> pinned = csvSet(pinnedKey(page));
             pinned.add(e.pkg);
-            putCsv("pinned", pinned);
-            if (oldPos != null) saveHomePosition(e.pkg, oldPos[0], oldPos[1]);
+            putCsv(pinnedKey(page), pinned);
+            if (oldPos != null) {
+                saveHomePosition(page, e.pkg, oldPos[0], oldPos[1]);
+            }
             refreshHome();
             hideUndoBar(true);
         });
@@ -5645,9 +6348,9 @@ public class MainActivity extends Activity {
                     && relX <= homeCanvas.getWidth()
                     && relY <= homeCanvas.getHeight();
             if (inside) {
-                Set<String> pinned = csvSet("pinned");
+                Set<String> pinned = csvSet(pinnedKey(homePage));
                 pinned.add(e.pkg);
-                putCsv("pinned", pinned);
+                putCsv(pinnedKey(homePage), pinned);
                 int cols = Math.max(1, cols());
                 int slotW = homeCanvas.getWidth() / cols;
                 int cellW = dp(78);
@@ -5663,11 +6366,11 @@ public class MainActivity extends Activity {
                         Math.max(0, homeCanvas.getWidth() - cellW)));
                 py = Math.max(0, Math.min(py,
                         Math.max(0, homeCanvas.getHeight() - cellH)));
-                saveHomePosition(e.pkg,
+                saveHomePosition(homePage, e.pkg,
                         px * 1000f / homeCanvas.getWidth(),
                         py * 1000f / homeCanvas.getHeight());
                 refreshHome();
-                toast(e.label + " ditambah ke beranda");
+                toast(e.label + " ditambah ke halaman " + (homePage + 1));
             }
         }
     }
@@ -5683,8 +6386,11 @@ public class MainActivity extends Activity {
         refreshWallpaperBlur();
         String[] items = {"Wallpapers", "Apps list", iconThemeLabel(),
                 freeDragLabel(), "Style jam · " + clockStyleName(),
-                "Aplikasi tersembunyi", "Home settings", "Dot notifikasi"};
-        String[] icons = {"▦", "⠿", "◐", "✥", "◷", "◑", "⌂", "●"};
+                "Aplikasi tersembunyi", "Home settings", "Dot notifikasi",
+                "Folder baru",
+                homePage == 0 ? "Halaman kedua" : "Halaman pertama"};
+        String[] icons = {"▦", "⠿", "◐", "✥", "◷", "◑", "⌂", "●",
+                "▭", "▦"};
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
@@ -5856,6 +6562,8 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(
                         "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                 break;
+            case 8: createFolderDialog(null, homePage); break;
+            case 9: setHomePage(1 - homePage, true); break;
         }
     }
 
@@ -5986,7 +6694,7 @@ public class MainActivity extends Activity {
         categoryRow("☆", "Dock", "Search bar, icon count", "dock");
         categoryRow("▦", "App drawer", "Hidden apps, column count, icons", "drawer");
         categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
-        categoryRow("▭", "Folders", "Row and column count", "folders");
+        categoryRow("▭", "Folders", "Folder aplikasi halaman 1 & 2", "folders");
         categoryRow("∿", "Gestures", "Taps and swipes", "gestures");
         categoryRow("↺", "Backup and restore", "Save current setup, restore backups", "backup");
         categoryRow("ⓘ", "About", "Mora Launcher", "about");
@@ -6181,13 +6889,27 @@ public class MainActivity extends Activity {
                         });
                 valueRow(card, "Atur ulang posisi ikon",
                         "Kembali ke susunan grid", () -> {
-                            prefs.edit().remove("homePos").apply();
+                            prefs.edit().remove("homePos")
+                                    .remove("homePos2").apply();
                             rebuildHomeCanvas();
                             toast("Posisi ikon diatur ulang");
                         });
+                valueRow(card, "Halaman beranda",
+                        "Halaman " + (homePage + 1) + " dari 2 · geser kiri "
+                                + "ke halaman 2, sekali lagi ke Statistik",
+                        () -> {
+                            setHomePage(1 - homePage, true);
+                            showSettingsCategory("home");
+                        });
+                valueRow(card, "Folder baru",
+                        "Di halaman " + (homePage + 1),
+                        () -> createFolderDialog(null, homePage));
                 valueRow(card, "Reset beranda & dock", null, () -> {
-                    prefs.edit().remove("pinned").remove("dock")
-                            .remove("homePos").apply();
+                    prefs.edit().remove("pinned").remove("pinned2")
+                            .remove("dock").remove("homePos")
+                            .remove("homePos2").remove("folders").apply();
+                    homePage = 0;
+                    updatePageDots();
                     ensureDefaults(); refreshHome(); toast("Beranda direset");
                 });
                 break;
@@ -6307,8 +7029,23 @@ public class MainActivity extends Activity {
             case "folders": {
                 settingsHeader("Folders");
                 LinearLayout card = settingCard();
-                valueRow(card, "Folder", "Belum didukung di Mora Launcher",
-                        () -> toast("Folder belum didukung"));
+                valueRow(card, "Folder baru",
+                        "Di halaman " + (homePage + 1)
+                                + " · atau tekan lama aplikasi",
+                        () -> createFolderDialog(null, homePage));
+                List<Folder> folderList = folders();
+                if (folderList.isEmpty()) {
+                    valueRow(card, "Belum ada folder",
+                            "Buat folder lalu pilih aplikasinya", null);
+                }
+                for (Folder f : folderList) {
+                    final String fid = f.id;
+                    valueRow(card, f.name,
+                            f.pkgs.size() + " aplikasi · halaman "
+                                    + (f.page + 1)
+                                    + " · ketuk untuk kelola",
+                            () -> folderMenu(fid));
+                }
                 break;
             }
             case "gestures": {
@@ -6353,7 +7090,10 @@ public class MainActivity extends Activity {
                 settingsHeader("Backup and restore");
                 LinearLayout card = settingCard();
                 valueRow(card, "Backup layout + pengaturan",
-                        csvSet("pinned").size() + " pin beranda · "
+                        csvSet("pinned").size() + " pin halaman 1 · "
+                                + csvSet("pinned2").size()
+                                + " pin halaman 2 · "
+                                + folders().size() + " folder · "
                                 + csvSet("dock").size() + " dock · "
                                 + csvSet("hidden").size() + " tersembunyi · "
                                 + "posisi ikon, tema, gestur ikut tersimpan",
@@ -6365,7 +7105,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.33 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.34 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -6608,8 +7348,10 @@ public class MainActivity extends Activity {
     private static final String BACKUP_HEADER = "# Mora Launcher backup";
     private static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}
-            {"pinned", "s", ""}, {"dock", "s", ""}, {"hidden", "s", ""},
-            {"homePos", "s", ""}, {"launchCounts", "s", ""},
+            {"pinned", "s", ""}, {"pinned2", "s", ""},
+            {"dock", "s", ""}, {"hidden", "s", ""},
+            {"homePos", "s", ""}, {"homePos2", "s", ""},
+            {"folders", "s", ""}, {"launchCounts", "s", ""},
             {"searchUrl", "s", "https://duckduckgo.com/"},
             {"gestureDoubleTapAction", "s", "sleep"},
             {"iconPackPkg", "s", ""},
@@ -6698,14 +7440,14 @@ public class MainActivity extends Activity {
     private static String validateBackupString(String key, String value) {
         if (value.length() > 65536) return null;
         switch (key) {
-            case "pinned": case "dock": case "hidden": {
+            case "pinned": case "pinned2": case "dock": case "hidden": {
                 if (value.isEmpty()) return value;
                 for (String t : value.split(",", -1)) {
                     if (!validPkgToken(t)) return null;
                 }
                 return value;
             }
-            case "homePos": {
+            case "homePos": case "homePos2": {
                 if (value.isEmpty()) return value;
                 StringBuilder out = new StringBuilder();
                 for (String part : value.split(";", -1)) {
@@ -6726,6 +7468,34 @@ public class MainActivity extends Activity {
                     } catch (NumberFormatException e) { return null; }
                 }
                 return out.toString();
+            }
+            case "folders": {
+                if (value.isEmpty()) return value;
+                String[] records = value.split(";", -1);
+                if (records.length > 64) return null;
+                Set<String> ids = new HashSet<>();
+                for (String rec : records) {
+                    String[] f = rec.split("~", -1);
+                    if (f.length != 4) return null;
+                    if (!f[0].matches("[A-Za-z0-9_]{1,32}")
+                            || !ids.add(f[0])) return null;
+                    if (!"0".equals(f[1]) && !"1".equals(f[1])) return null;
+                    if (f[2].isEmpty() || f[2].length() > 40
+                            || f[2].contains("=")) return null;
+                    for (int i = 0; i < f[2].length(); i++) {
+                        if (Character.isISOControl(f[2].charAt(i))) {
+                            return null;
+                        }
+                    }
+                    if (!f[3].isEmpty()) {
+                        String[] pkgs = f[3].split(",", -1);
+                        if (pkgs.length > 256) return null;
+                        for (String t : pkgs) {
+                            if (!validPkgToken(t)) return null;
+                        }
+                    }
+                }
+                return value;
             }
             case "launchCounts": {
                 if (value.isEmpty()) return value;
@@ -6962,6 +7732,9 @@ public class MainActivity extends Activity {
                 }
                 frequentCache = null;
                 filterDirty = true;
+                homePage = 0;
+                if (folderOpen) closeFolder(false);
+                updatePageDots();
                 applyRefreshRate();
                 appliedClockStyle = -1;
                 applyClockStyle();
@@ -7203,7 +7976,8 @@ public class MainActivity extends Activity {
             handler.removeCallbacks(longPressRunnable);
             return true;
         }
-        if (settingsOpen || homeMenuOpen || appMenuOpen || draggingIcon) {
+        if (settingsOpen || homeMenuOpen || appMenuOpen || folderOpen
+                || draggingIcon) {
             return super.dispatchTouchEvent(ev);
         }
         switch (ev.getActionMasked()) {
@@ -7263,6 +8037,25 @@ public class MainActivity extends Activity {
                 // Geser kiri dari beranda = halaman statistik,
                 // geser kanan di statistik = kembali, mengikuti jari.
                 boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
+                // Halaman 2 -> geser kanan kembali halaman 1.
+                if (horizontal && !drawerOpen && !statsOpen
+                        && homePage == 1 && dx > dp(56)) {
+                    setHomePage(0, true);
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
+                // Halaman 1 -> geser kiri halaman 2 dulu; dari
+                // halaman 2 geser kiri lagi baru Statistik.
+                if (horizontal && !drawerOpen && !statsOpen
+                        && homePage == 0 && dx < -dp(56)
+                        && "stats".equals(prefs.getString(
+                                "gestureSwipeLeftAction", "stats"))) {
+                    setHomePage(1, true);
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
                 // Geser kanan dari beranda: aksi pilihan user
                 // (default pencarian aplikasi).
                 if (horizontal && !drawerOpen && !statsOpen && dx > dp(56)
@@ -7284,7 +8077,7 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 if (horizontal && !drawerOpen && pref("drawerAnim", true)) {
-                    if (!statsOpen && dx < -dp(10)
+                    if (!statsOpen && homePage == 1 && dx < -dp(10)
                             && "stats".equals(prefs.getString(
                                     "gestureSwipeLeftAction", "stats"))) {
                         beginStatsDrag(dx);
@@ -7303,7 +8096,14 @@ public class MainActivity extends Activity {
                 }
                 if (horizontal && !drawerOpen && !pref("drawerAnim", true)
                         && Math.abs(dx) > dp(56)) {
-                    if (!statsOpen && dx < 0) openStats();
+                    if (!statsOpen && dx < 0) {
+                        if (homePage == 0 && "stats".equals(prefs.getString(
+                                "gestureSwipeLeftAction", "stats"))) {
+                            setHomePage(1, true);
+                        } else {
+                            openStats();
+                        }
+                    }
                     else if (statsOpen && dx > 0) closeStats();
                     swipeHandled = true;
                     sendCancel(ev);
@@ -7552,6 +8352,12 @@ public class MainActivity extends Activity {
         if (introOpen) finishOpeningIntro(true);
         if (appMenuOpen) closeAppMenu();
         if (homeMenuOpen) closeHomeMenu();
+        if (folderOpen) closeFolder(false);
+        if (homePage != 0) {
+            homePage = 0;
+            updatePageDots();
+            rebuildHomeCanvas();
+        }
         closeStats();
         closeDrawer();
         // Tekan Home dari drawer/statistik: segarkan jam sekarang,
@@ -7563,6 +8369,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (introOpen) finishOpeningIntro(true);
+        else if (folderOpen) closeFolder(true);
         else if (appMenuOpen) closeAppMenu();
         else if (homeMenuOpen) closeHomeMenu();
         else if (settingsOpen) {
@@ -7571,6 +8378,7 @@ public class MainActivity extends Activity {
         } else if (statsOpen) closeStats();
         else if (drawerOpen && searchActive()) cancelSearch();
         else if (drawerOpen) closeDrawer();
+        else if (homePage == 1) setHomePage(0, true);
     }
 
     @Override protected void onDestroy() {
