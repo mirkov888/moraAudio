@@ -344,3 +344,17 @@ disimpan supaya proses mati di tengah dialog tidak kehilangan ID;
 pending basi >10 menit dibersihkan. Widget tidak ikut backup/
 restore karena ID widget khusus perangkat/host ini; reset
 beranda menghapus semua widget.
+
+v1.37: patch audit widget v1.36.
+Pending konfigurasi ulang yang basi tidak lagi menghapus widget
+yang sudah terpasang; pending lama yang ditimpa pending baru
+dibuang ID-nya supaya tidak bocor jadi widget yatim; reset
+beranda ikut membersihkan pending. Tekan lama kini bekerja di
+seluruh permukaan widget termasuk area non-klik dan placeholder
+provider dicopot. Rebuild canvas (mis. badge notifikasi) ditunda
+selama sentuhan widget aktif dan drag widget yang UP-nya hilang
+dipulihkan di onResume, jadi rebuild tidak terkunci. HostView
+basi dibuang saat provider dicopot, diikat ulang bila provider
+berubah, dan kegagalan createView jadi placeholder, bukan crash.
+Preset ukuran tidak mengubah dimensi yang tidak boleh di-resize
+dan batas maksimum provider diterapkan terakhir.

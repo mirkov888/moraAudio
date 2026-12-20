@@ -147,6 +147,7 @@ public class MainActivity extends Activity {
     private boolean pendingWidgetExisting = false;
     private boolean widgetTouchActive = false;
     private boolean draggingWidget = false;
+    private boolean widgetRebuildDeferred = false;
     private final java.util.Map<Integer, AppWidgetHostView> widgetViewCache =
             new java.util.HashMap<>();
     private final java.util.Map<Integer, String> widgetSizeCache =
@@ -4058,8 +4059,16 @@ public class MainActivity extends Activity {
         if (id <= 0) return;
         long at = prefs.getLong("pendingWidgetAt", 0L);
         if (System.currentTimeMillis() - at > 10 * 60 * 1000L) {
-            try { widgetHost.deleteAppWidgetId(id); }
-            catch (Exception ignored) { }
+            // Pending konfigurasi ulang widget yang sudah terpasang
+            // tidak boleh menghapus ID-nya: widget itu masih hidup
+            // di beranda, hanya hasil konfigurasinya yang basi.
+            boolean existing = prefs.getBoolean(
+                    "pendingWidgetExisting", false)
+                    || widgetById(id) != null;
+            if (!existing) {
+                try { widgetHost.deleteAppWidgetId(id); }
+                catch (Exception ignored) { }
+            }
             clearPendingWidget();
             return;
         }
@@ -4068,6 +4077,22 @@ public class MainActivity extends Activity {
                 prefs.getInt("pendingWidgetPage", 0)));
         pendingWidgetExisting =
                 prefs.getBoolean("pendingWidgetExisting", false);
+    }
+
+    /** Pending lama yang ditimpa pending baru (user tekan Home di
+     *  tengah bind/configure lalu menambah widget lain) harus
+     *  dibuang ID-nya, bukan bocor jadi widget yatim di sistem.
+     *  Widget yang sudah terpasang tidak pernah dihapus di sini. */
+    private void discardPendingWidget() {
+        int id = pendingWidgetId;
+        boolean existing = pendingWidgetExisting;
+        clearPendingWidget();
+        if (id > 0 && !existing && widgetById(id) == null) {
+            try { widgetHost.deleteAppWidgetId(id); }
+            catch (Exception ignored) { }
+            widgetViewCache.remove(id);
+            widgetSizeCache.remove(id);
+        }
     }
 
     /** Picker widget asli dari semua aplikasi terpasang, bisa dicari.
@@ -4259,6 +4284,7 @@ public class MainActivity extends Activity {
             toast("Widget gagal ditambah");
             return;
         }
+        discardPendingWidget();
         pendingWidgetId = id;
         pendingWidgetPage = page;
         pendingWidgetExisting = false;
@@ -4385,6 +4411,7 @@ public class MainActivity extends Activity {
     }
 
     private void removeWidget(WidgetItem item) {
+        if (pendingWidgetId == item.id) clearPendingWidget();
         List<WidgetItem> list = widgetItems();
         list.removeIf(w -> w.id == item.id);
         saveWidgetItems(list);
@@ -4429,6 +4456,7 @@ public class MainActivity extends Activity {
                         } else rebuildHomeCanvas();
                         toast("Widget pindah halaman");
                     } else if (pick.startsWith("Konfigurasi")) {
+                        discardPendingWidget();
                         pendingWidgetId = item.id;
                         pendingWidgetPage = item.page;
                         pendingWidgetExisting = true;
@@ -4481,22 +4509,26 @@ public class MainActivity extends Activity {
         List<int[]> options = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         for (int[] preset : presets) {
-            int w = canW ? preset[0] : item.wDp;
-            int h = canH ? preset[1] : item.hDp;
-            w = Math.max(w, info.minWidth);
-            h = Math.max(h, info.minHeight);
+            // Dimensi yang tidak boleh di-resize tidak disentuh
+            // sama sekali, termasuk oleh minWidth/minHeight.
+            int w = canW ? Math.max(preset[0], info.minWidth)
+                    : item.wDp;
+            int h = canH ? Math.max(preset[1], info.minHeight)
+                    : item.hDp;
             if (Build.VERSION.SDK_INT >= 31) {
-                if (info.maxResizeWidth > 0) {
-                    w = Math.min(w, info.maxResizeWidth);
-                }
-                if (info.maxResizeHeight > 0) {
-                    h = Math.min(h, info.maxResizeHeight);
-                }
-                if (info.minResizeWidth > 0) {
+                if (canW && info.minResizeWidth > 0) {
                     w = Math.max(w, info.minResizeWidth);
                 }
-                if (info.minResizeHeight > 0) {
+                if (canH && info.minResizeHeight > 0) {
                     h = Math.max(h, info.minResizeHeight);
+                }
+                // Batas maksimum provider diterapkan terakhir supaya
+                // hasil tidak pernah melanggarnya.
+                if (canW && info.maxResizeWidth > 0) {
+                    w = Math.min(w, info.maxResizeWidth);
+                }
+                if (canH && info.maxResizeHeight > 0) {
+                    h = Math.min(h, info.maxResizeHeight);
                 }
             }
             boolean dup = false;
@@ -4617,8 +4649,28 @@ public class MainActivity extends Activity {
             setScaleY(1f);
         }
 
+        @Override protected void onDetachedFromWindow() {
+            // Wrapper dilepas di tengah sentuhan (rebuild/ganti
+            // halaman): runnable tekan lama jangan menembak di
+            // view yatim dan mengunci draggingWidget selamanya.
+            handler.removeCallbacks(longRunnable);
+            if (longFired || dragging) {
+                longFired = false;
+                dragging = false;
+                draggingWidget = false;
+                clearDragVisual();
+            }
+            super.onDetachedFromWindow();
+        }
+
         @Override public boolean onTouchEvent(MotionEvent ev) {
             switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    // Hanya sampai sini bila widget/placeholder tidak
+                    // mengonsumsi DOWN (area non-klik). Konsumsi
+                    // supaya MOVE/UP tetap datang dan tekan lama
+                    // untuk menu/geser bekerja di seluruh permukaan.
+                    return true;
                 case MotionEvent.ACTION_MOVE: {
                     if (!longFired) return false;
                     float dx = ev.getRawX() - downRawX;
@@ -4695,6 +4747,11 @@ public class MainActivity extends Activity {
         AppWidgetProviderInfo info =
                 widgetManager.getAppWidgetInfo(item.id);
         if (info == null) {
+            // HostView lama dibuang (ID dipertahankan): bila aplikasi
+            // dipasang lagi, view dibuat ulang dari provider baru,
+            // bukan RemoteViews basi dari sebelum dicopot.
+            widgetViewCache.remove(item.id);
+            widgetSizeCache.remove(item.id);
             // Provider dicopot/nonaktif: keadaan jujur, bukan kosong
             // diam-diam. ID dipertahankan sampai user menghapus,
             // supaya widget kembali bila aplikasinya dipasang lagi.
@@ -4711,9 +4768,41 @@ public class MainActivity extends Activity {
             return wrapper;
         }
         AppWidgetHostView hostView = widgetViewCache.get(item.id);
+        if (hostView != null) {
+            AppWidgetProviderInfo current = hostView.getAppWidgetInfo();
+            if (current == null || current.provider == null
+                    || !current.provider.equals(info.provider)) {
+                // Provider di balik ID ini berubah (pasang ulang/
+                // update): ikat ulang, jangan tampilkan yang lama.
+                try {
+                    hostView.setAppWidget(item.id, info);
+                    widgetSizeCache.remove(item.id);
+                } catch (Exception e) {
+                    Log.w("MoraLauncher", "setAppWidget gagal", e);
+                    widgetViewCache.remove(item.id);
+                    hostView = null;
+                }
+            }
+        }
         if (hostView == null) {
-            hostView = widgetHost.createView(this, item.id, info);
-            hostView.setAppWidget(item.id, info);
+            try {
+                hostView = widgetHost.createView(this, item.id, info);
+                hostView.setAppWidget(item.id, info);
+            } catch (Exception e) {
+                // Provider rusak tidak boleh crash-loop launcher
+                // tiap rebuild canvas: placeholder jujur saja.
+                Log.w("MoraLauncher", "createView widget gagal", e);
+                TextView failed = text("Widget gagal dimuat\n"
+                        + "Tekan lama untuk hapus.", 14,
+                        Color.argb(225, 255, 255, 255), false);
+                failed.setGravity(Gravity.CENTER);
+                failed.setBackground(glass(90, 20));
+                failed.setPadding(dp(16), dp(16), dp(16), dp(16));
+                wrapper.addView(failed, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+                return wrapper;
+            }
             widgetViewCache.put(item.id, hostView);
         }
         if (hostView.getParent() instanceof ViewGroup) {
@@ -4764,6 +4853,19 @@ public class MainActivity extends Activity {
 
     private void rebuildHomeCanvas() {
         if (homeCanvas == null || draggingIcon || draggingWidget) return;
+        if (widgetTouchActive) {
+            // Rebuild (mis. badge notifikasi) di tengah sentuhan
+            // widget melepas wrapper dari jari: ketuk hilang dan
+            // tekan lama bisa nyangkut. Tunda sampai sentuhan lepas.
+            if (!widgetRebuildDeferred) {
+                widgetRebuildDeferred = true;
+                handler.postDelayed(() -> {
+                    widgetRebuildDeferred = false;
+                    rebuildHomeCanvas();
+                }, 800);
+            }
+            return;
+        }
         if (homeCanvas.getWidth() == 0) {
             homeCanvas.post(this::rebuildHomeCanvas);
             return;
@@ -8390,6 +8492,9 @@ public class MainActivity extends Activity {
                     }
                     widgetViewCache.clear();
                     widgetSizeCache.clear();
+                    // Pending bind/configure ikut reset: hasil dialog
+                    // lama tidak boleh memasang widget sesudah reset.
+                    discardPendingWidget();
                     prefs.edit().remove("appWidgets")
                             .remove("pinned").remove("pinned2")
                             .remove("dock").remove("homePos")
@@ -8655,7 +8760,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.35 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.37 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -9124,7 +9229,8 @@ public class MainActivity extends Activity {
         // Bind/configure widget: data sering null walau RESULT_OK,
         // jadi ditangani sebelum guard file backup di bawah.
         if (requestCode == REQ_WIDGET_BIND) {
-            if (resultCode == RESULT_OK && pendingWidgetId > 0) {
+            if (pendingWidgetId <= 0) return;
+            if (resultCode == RESULT_OK) {
                 configureOrFinishWidget();
             } else {
                 cancelPendingWidget("Penambahan widget dibatalkan");
@@ -9132,14 +9238,14 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQ_WIDGET_CONFIG) {
+            if (pendingWidgetId <= 0) return;
             if (pendingWidgetExisting) {
                 clearPendingWidget();
                 rebuildHomeCanvas();
                 if (resultCode == RESULT_OK) {
                     toast("Konfigurasi widget disimpan");
                 }
-            } else if (resultCode == RESULT_OK
-                    && pendingWidgetId > 0) {
+            } else if (resultCode == RESULT_OK) {
                 AppWidgetProviderInfo info = widgetManager
                         .getAppWidgetInfo(pendingWidgetId);
                 if (info != null) finishAddWidget(info);
@@ -10012,6 +10118,13 @@ public class MainActivity extends Activity {
         // sistem) jangan mengunci overlay/gesture selamanya.
         if (draggingIcon && dragCancelAction != null) {
             dragCancelAction.run();
+        }
+        // Sama untuk drag widget: UP hilang (power/telepon masuk)
+        // jangan mengunci rebuild canvas selamanya.
+        widgetTouchActive = false;
+        if (draggingWidget) {
+            draggingWidget = false;
+            rebuildHomeCanvas();
         }
         applyRefreshRate();
         refreshWallpaperBlur();
