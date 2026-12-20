@@ -114,16 +114,69 @@ public class MainActivity extends Activity {
 
     static class AppEntry {
         String label, pkg, cls;
+        // v1.39 (Fase 0.1): identitas per ikon launcher, bukan per
+        // paket. Format pkg/class#userId; userId selalu 0 untuk
+        // sekarang, disiapkan agar kelak siap work profile.
+        // Pin/dock/folder/hidden/posisi/cache/hitungan memakai key;
+        // pkg tetap untuk hal per paket (badge, info, copot,
+        // shortcut, glyph mono, kata kunci kategori).
+        final String key;
         boolean system;
         int category = -1; // ApplicationInfo.category (API 26+)
         int drawerCat = -1; // cache kategori tab drawer (v1.38)
-        AppEntry(String l, String p, String c) { label = l; pkg = p; cls = c; }
+        AppEntry(String l, String p, String c) {
+            label = l; pkg = p; cls = c; key = appKey(p, c);
+        }
+    }
+
+    static String appKey(String pkg, String cls) {
+        return pkg + "/" + cls + "#0";
+    }
+
+    /** Paket dari kunci identitas; token lama tanpa '/' = paket. */
+    static String pkgOfAppKey(String token) {
+        int slash = token == null ? -1 : token.indexOf('/');
+        return slash < 0 ? token : token.substring(0, slash);
+    }
+
+    /** Token identitas valid: pkg lama, atau pkg/class[#userId]. */
+    static boolean validAppKeyToken(String t) {
+        if (t == null || t.isEmpty() || t.length() > 512) return false;
+        int slash = t.indexOf('/');
+        if (slash < 0) return validPkgToken(t);
+        if (!validPkgToken(t.substring(0, slash))) return false;
+        String rest = t.substring(slash + 1);
+        int hash = rest.indexOf('#');
+        if (hash >= 0) {
+            String user = rest.substring(hash + 1);
+            if (user.isEmpty() || user.length() > 10) return false;
+            for (int i = 0; i < user.length(); i++) {
+                if (!Character.isDigit(user.charAt(i))) return false;
+            }
+            rest = rest.substring(0, hash);
+        }
+        if (rest.startsWith(".")) rest = rest.substring(1);
+        if (rest.isEmpty()) return false;
+        for (String part : rest.split("\\.", -1)) {
+            if (part.isEmpty()) return false;
+            for (int i = 0; i < part.length(); i++) {
+                char ch = part.charAt(i);
+                boolean ascii = (ch >= 'a' && ch <= 'z')
+                        || (ch >= 'A' && ch <= 'Z')
+                        || (ch >= '0' && ch <= '9');
+                if (!ascii && ch != '_' && ch != '$') {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     // v1.34: folder aplikasi di beranda (halaman 1 atau 2).
     static class Folder {
         String id, name;
         int page;
+        // Isi: kunci identitas aplikasi (v1.39), bukan paket.
         final LinkedHashSet<String> pkgs = new LinkedHashSet<>();
         Folder(String id, String name, int page) {
             this.id = id; this.name = name; this.page = page;
@@ -3147,16 +3200,18 @@ public class MainActivity extends Activity {
             warm.addAll(csvSet("dock"));
             for (Folder f : folders()) warm.addAll(f.pkgs);
             for (AppEntry e : loaded) {
-                if (warm.contains(e.pkg) && iconCache.get(e.pkg) == null) {
+                if ((warm.contains(e.key) || warm.contains(e.pkg))
+                        && iconCache.get(e.key) == null) {
                     Bitmap d = loadIconSync(e);
                     // Tema ikon bisa ganti di tengah warm-up: hasil
                     // generasi lama jangan masuk cache tema baru.
-                    if (d != null && gen == iconGen) iconCache.put(e.pkg, d);
+                    if (d != null && gen == iconGen) iconCache.put(e.key, d);
                 }
             }
             handler.post(() -> {
                 allApps.clear();
                 allApps.addAll(loaded);
+                migrateIdentityKeys(loaded);
                 ensureDefaults();
                 filterDirty = true;
                 applyFilter();
@@ -3167,9 +3222,9 @@ public class MainActivity extends Activity {
             int warmed = 0;
             for (AppEntry e : loaded) {
                 if (gen != iconGen) break; // tema ganti: berhenti, ikon dimuat lazy
-                if (iconCache.get(e.pkg) != null) continue;
+                if (iconCache.get(e.key) != null) continue;
                 Bitmap d = loadIconSync(e);
-                if (d != null && gen == iconGen) iconCache.put(e.pkg, d);
+                if (d != null && gen == iconGen) iconCache.put(e.key, d);
                 if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
             }
             handler.post(this::scheduleIconRefresh);
@@ -3229,21 +3284,135 @@ public class MainActivity extends Activity {
                 "com.android.chrome", "org.mozilla.firefox",
                 "com.android.vending", "com.google.android.youtube",
                 "com.whatsapp", "org.telegram.messenger"));
-        Set<String> have = new HashSet<>();
-        for (AppEntry e : allApps) have.add(e.pkg);
+        java.util.Map<String, String> primary = new java.util.HashMap<>();
+        for (AppEntry e : allApps) primary.putIfAbsent(e.pkg, e.key);
         Set<String> pinned = new LinkedHashSet<>();
-        for (String c : candidates) if (have.contains(c)) pinned.add(c);
+        for (String c : candidates) {
+            String k = primary.get(c);
+            if (k != null) pinned.add(k);
+        }
         putCsv("pinned", pinned);
         Set<String> dock = new LinkedHashSet<>();
         for (String c : pinned) { dock.add(c); if (dock.size() >= 4) break; }
         putCsv("dock", dock);
     }
 
-    private List<AppEntry> entriesFor(Set<String> pkgs) {
+    /**
+     * v1.39: migrasi data lama kunci paket ke kunci komponen.
+     * Idempoten dan hanya menulis bila ada yang berubah, jadi aman
+     * dipanggil tiap daftar aplikasi termuat dan sesudah restore
+     * backup lama: token pkg lama dipetakan ke ikon launcher
+     * pertama paket itu (perilaku entriesFor lama), token yang
+     * aplikasinya belum terpasang dibiarkan dan tetap dikenali
+     * entriesFor, lalu termigrasi saat aplikasi muncul lagi.
+     * Tabrakan digabung: set didedupe, hitungan launch dijumlah,
+     * posisi komponen yang sudah ada menang atas hasil migrasi.
+     */
+    private void migrateIdentityKeys(List<AppEntry> loaded) {
+        if (loaded == null || loaded.isEmpty()) return;
+        java.util.Map<String, String> primary = new java.util.HashMap<>();
+        for (AppEntry e : loaded) primary.putIfAbsent(e.pkg, e.key);
+        SharedPreferences.Editor editor = null;
+        for (String prefKey : new String[]{"pinned", "pinned2", "dock",
+                "hidden"}) {
+            Set<String> before = csvSet(prefKey);
+            Set<String> after = new LinkedHashSet<>();
+            for (String t : before) {
+                String mapped = t.indexOf('/') < 0 ? primary.get(t) : null;
+                after.add(mapped != null ? mapped : t);
+            }
+            if (!after.equals(before)) {
+                if (editor == null) editor = prefs.edit();
+                editor.putString(prefKey, String.join(",", after));
+            }
+        }
+        for (String prefKey : new String[]{"homePos", "homePos2"}) {
+            String raw = prefs.getString(prefKey, "");
+            if (raw == null || raw.isEmpty()) continue;
+            java.util.Map<String, String> after =
+                    new java.util.LinkedHashMap<>();
+            boolean changed = false;
+            // Dua pass: kunci komponen/folder dulu agar posisinya
+            // menang atas token paket lama yang termigrasi ke sana.
+            for (int pass = 0; pass < 2; pass++) {
+                for (String part : raw.split(";", -1)) {
+                    int eq = part.lastIndexOf('=');
+                    if (eq <= 0) continue;
+                    String token = part.substring(0, eq);
+                    boolean bare = token.indexOf('/') < 0
+                            && !token.startsWith("folder_");
+                    if ((pass == 0) == bare) continue;
+                    String mapped = bare ? primary.get(token) : null;
+                    String next = mapped != null ? mapped : token;
+                    if (!next.equals(token)) changed = true;
+                    after.putIfAbsent(next, part.substring(eq + 1));
+                }
+            }
+            if (changed) {
+                StringBuilder sb = new StringBuilder();
+                for (java.util.Map.Entry<String, String> e
+                        : after.entrySet()) {
+                    if (sb.length() > 0) sb.append(';');
+                    sb.append(e.getKey()).append('=').append(e.getValue());
+                }
+                if (editor == null) editor = prefs.edit();
+                editor.putString(prefKey, sb.toString());
+            }
+        }
+        List<Folder> folderList = folders();
+        boolean foldersChanged = false;
+        for (Folder f : folderList) {
+            Set<String> after = new LinkedHashSet<>();
+            for (String t : f.pkgs) {
+                String mapped = t.indexOf('/') < 0 ? primary.get(t) : null;
+                after.add(mapped != null ? mapped : t);
+            }
+            if (!after.equals(f.pkgs)) {
+                f.pkgs.clear();
+                f.pkgs.addAll(after);
+                foldersChanged = true;
+            }
+        }
+        if (foldersChanged) saveFolders(folderList);
+        java.util.Map<String, Integer> counts = launchCounts();
+        java.util.Map<String, Integer> afterCounts =
+                new java.util.LinkedHashMap<>();
+        boolean countsChanged = false;
+        for (java.util.Map.Entry<String, Integer> e : counts.entrySet()) {
+            String token = e.getKey();
+            String mapped = token.indexOf('/') < 0
+                    ? primary.get(token) : null;
+            String next = mapped != null ? mapped : token;
+            if (!next.equals(token)) countsChanged = true;
+            afterCounts.merge(next, e.getValue(), Integer::sum);
+        }
+        if (countsChanged) {
+            StringBuilder sb = new StringBuilder();
+            for (java.util.Map.Entry<String, Integer> e
+                    : afterCounts.entrySet()) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(e.getKey()).append('=').append(e.getValue());
+            }
+            if (editor == null) editor = prefs.edit();
+            editor.putString("launchCounts", sb.toString());
+            frequentCache = null;
+        }
+        if (editor != null) editor.apply();
+    }
+
+    private List<AppEntry> entriesFor(Set<String> keys) {
         List<AppEntry> out = new ArrayList<>();
-        for (String pkg : pkgs) {
+        Set<String> seen = new HashSet<>();
+        for (String token : keys) {
             for (AppEntry e : allApps) {
-                if (e.pkg.equals(pkg)) { out.add(e); break; }
+                // Token lama tanpa '/' (aplikasi belum terpasang
+                // saat migrasi) cocok ke ikon pertama paketnya.
+                boolean match = e.key.equals(token)
+                        || (token.indexOf('/') < 0 && e.pkg.equals(token));
+                if (match) {
+                    if (seen.add(e.key)) out.add(e);
+                    break;
+                }
             }
         }
         return out;
@@ -3254,10 +3423,10 @@ public class MainActivity extends Activity {
         if (webSearchIcon == null) return;
         for (AppEntry e : allApps) {
             if (e.pkg.equals("org.mozilla.fennec_fdroid")) {
-                Bitmap bmp = iconCache.get(e.pkg);
+                Bitmap bmp = iconCache.get(e.key);
                 if (bmp == null) {
                     bmp = loadIconSync(e);
-                    if (bmp != null) iconCache.put(e.pkg, bmp);
+                    if (bmp != null) iconCache.put(e.key, bmp);
                 }
                 if (bmp != null) {
                     webSearchIcon.clearColorFilter();
@@ -3286,12 +3455,12 @@ public class MainActivity extends Activity {
         return map;
     }
 
-    private void recordLaunch(String pkg) {
+    private void recordLaunch(String key) {
         frequentCache = null;
         drawerDirty = true;
         java.util.Map<String, Integer> map = launchCounts();
-        Integer cur = map.get(pkg);
-        map.put(pkg, (cur == null ? 0 : cur) + 1);
+        Integer cur = map.get(key);
+        map.put(key, (cur == null ? 0 : cur) + 1);
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String, Integer> e : map.entrySet()) {
             if (sb.length() > 0) sb.append(',');
@@ -3300,8 +3469,8 @@ public class MainActivity extends Activity {
         prefs.edit().putString("launchCounts", sb.toString()).apply();
     }
 
-    /** Paket paling sering dibuka (min. 2x), urut dari yang tersering. */
-    private List<String> frequentPkgs(int limit) {
+    /** Ikon paling sering dibuka (min. 2x), urut tersering. */
+    private List<String> frequentKeys(int limit) {
         if (frequentCache != null) {
             return frequentCache.size() <= limit ? frequentCache
                     : frequentCache.subList(0, limit);
@@ -3319,8 +3488,8 @@ public class MainActivity extends Activity {
         return out.size() <= limit ? out : out.subList(0, limit);
     }
 
-    private boolean isFrequent(String pkg) {
-        return pref("dockRing", true) && frequentPkgs(4).contains(pkg);
+    private boolean isFrequent(String key) {
+        return pref("dockRing", true) && frequentKeys(4).contains(key);
     }
 
     private void refreshHome() {
@@ -3358,14 +3527,14 @@ public class MainActivity extends Activity {
         return map;
     }
 
-    private void saveHomePosition(String pkg, float xPermille, float yPermille) {
-        saveHomePosition(homePage, pkg, xPermille, yPermille);
+    private void saveHomePosition(String key, float xPermille, float yPermille) {
+        saveHomePosition(homePage, key, xPermille, yPermille);
     }
 
-    private void saveHomePosition(int page, String pkg,
+    private void saveHomePosition(int page, String key,
                                   float xPermille, float yPermille) {
         java.util.Map<String, float[]> map = homePositions(page);
-        map.put(pkg, new float[]{xPermille, yPermille});
+        map.put(key, new float[]{xPermille, yPermille});
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String, float[]> e : map.entrySet()) {
             if (sb.length() > 0) sb.append(';');
@@ -3464,7 +3633,7 @@ public class MainActivity extends Activity {
                     Math.max(0, Math.min(1, page)));
             if (!f[3].isEmpty()) {
                 for (String pkg : f[3].split(",", -1)) {
-                    if (validPkgToken(pkg)) folder.pkgs.add(pkg);
+                    if (validAppKeyToken(pkg)) folder.pkgs.add(pkg);
                 }
             }
             out.add(folder);
@@ -3512,7 +3681,7 @@ public class MainActivity extends Activity {
                     Folder f = new Folder("f" + System.currentTimeMillis(),
                             sanitizeFolderName(input.getText().toString()),
                             page);
-                    if (include != null) f.pkgs.add(include.pkg);
+                    if (include != null) f.pkgs.add(include.key);
                     list.add(f);
                     saveFolders(list);
                     if (homePage != page) setHomePage(page, true);
@@ -3532,7 +3701,7 @@ public class MainActivity extends Activity {
         String[] labels = new String[list.size() + 1];
         for (int i = 0; i < list.size(); i++) {
             Folder f = list.get(i);
-            labels[i] = (f.pkgs.contains(e.pkg) ? "✓ " : "")
+            labels[i] = (f.pkgs.contains(e.key) ? "✓ " : "")
                     + f.name + " · halaman " + (f.page + 1)
                     + " (" + f.pkgs.size() + ")";
         }
@@ -3545,11 +3714,11 @@ public class MainActivity extends Activity {
                         return;
                     }
                     Folder f = list.get(which);
-                    if (f.pkgs.contains(e.pkg)) {
+                    if (f.pkgs.contains(e.key)) {
                         toast(e.label + " sudah di folder " + f.name);
                         return;
                     }
-                    f.pkgs.add(e.pkg);
+                    f.pkgs.add(e.key);
                     saveFolders(list);
                     refreshHome();
                     toast(e.label + " masuk folder " + f.name);
@@ -3562,9 +3731,8 @@ public class MainActivity extends Activity {
         if (folder == null || allApps.isEmpty()) return;
         Set<String> hidden = csvSet("hidden");
         List<AppEntry> entries = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
         for (AppEntry e : allApps) {
-            if (!hidden.contains(e.pkg) && seen.add(e.pkg)) entries.add(e);
+            if (!hidden.contains(e.key)) entries.add(e);
         }
         Collections.sort(entries,
                 (a, b) -> a.label.compareToIgnoreCase(b.label));
@@ -3572,7 +3740,7 @@ public class MainActivity extends Activity {
         boolean[] checked = new boolean[entries.size()];
         for (int i = 0; i < entries.size(); i++) {
             labels[i] = entries.get(i).label;
-            checked[i] = folder.pkgs.contains(entries.get(i).pkg);
+            checked[i] = folder.pkgs.contains(entries.get(i).key);
         }
         new AlertDialog.Builder(this)
                 .setTitle("Isi folder " + folder.name)
@@ -3584,7 +3752,7 @@ public class MainActivity extends Activity {
                         if (!f.id.equals(folderId)) continue;
                         f.pkgs.clear();
                         for (int i = 0; i < entries.size(); i++) {
-                            if (checked[i]) f.pkgs.add(entries.get(i).pkg);
+                            if (checked[i]) f.pkgs.add(entries.get(i).key);
                         }
                     }
                     saveFolders(list);
@@ -3713,7 +3881,7 @@ public class MainActivity extends Activity {
         Set<String> hidden = csvSet("hidden");
         List<AppEntry> inside = new ArrayList<>();
         for (AppEntry e : entriesFor(folder.pkgs)) {
-            if (!hidden.contains(e.pkg)) inside.add(e);
+            if (!hidden.contains(e.key)) inside.add(e);
         }
         for (int row = 0; row < 2; row++) {
             LinearLayout rowView = new LinearLayout(this);
@@ -3742,7 +3910,13 @@ public class MainActivity extends Activity {
         }
         wrap.addView(mini, new FrameLayout.LayoutParams(box, box));
         int badge = 0;
-        for (String pkg : folder.pkgs) badge += badgeCountFor(pkg);
+        Set<String> badgePkgs = new HashSet<>();
+        for (String token : folder.pkgs) {
+            // Badge per paket: dua ikon satu paket jangan dobel.
+            if (badgePkgs.add(pkgOfAppKey(token))) {
+                badge += badgeCountFor(pkgOfAppKey(token));
+            }
+        }
         if (badge > 0) {
             TextView dot = text(badgeStyle() == 1 ? ""
                             : badge > 99 ? "99+" : String.valueOf(badge),
@@ -3824,7 +3998,7 @@ public class MainActivity extends Activity {
         Set<String> hidden = csvSet("hidden");
         List<AppEntry> inside = new ArrayList<>();
         for (AppEntry e : entriesFor(folder.pkgs)) {
-            if (!hidden.contains(e.pkg)) inside.add(e);
+            if (!hidden.contains(e.key)) inside.add(e);
         }
         TextView sub = text(inside.size() + " aplikasi · halaman "
                 + (folder.page + 1), 12,
@@ -3882,7 +4056,7 @@ public class MainActivity extends Activity {
                                         List<Folder> list = folders();
                                         for (Folder f : list) {
                                             if (f.id.equals(folderId)) {
-                                                f.pkgs.remove(e.pkg);
+                                                f.pkgs.remove(e.key);
                                             }
                                         }
                                         saveFolders(list);
@@ -4890,7 +5064,7 @@ public class MainActivity extends Activity {
                 if (tag instanceof Holder && ((Holder) tag).entry != null) {
                     FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams)
                             child.getLayoutParams();
-                    oldPos.put(((Holder) tag).entry.pkg,
+                    oldPos.put(((Holder) tag).entry.key,
                             new int[]{olp.leftMargin, olp.topMargin});
                 }
             }
@@ -4899,7 +5073,7 @@ public class MainActivity extends Activity {
         Set<String> hidden = csvSet("hidden");
         List<AppEntry> pinned = new ArrayList<>();
         for (AppEntry e : entriesFor(csvSet(pinnedKey(homePage)))) {
-            if (!hidden.contains(e.pkg)) pinned.add(e);
+            if (!hidden.contains(e.key)) pinned.add(e);
         }
         List<Folder> pageFolders = new ArrayList<>();
         for (Folder f : folders()) {
@@ -4945,7 +5119,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < pinned.size(); i++) {
             AppEntry e = pinned.get(i);
             View cell = makeCell(e, true);
-            float[] saved = pos.get(e.pkg);
+            float[] saved = pos.get(e.key);
             int x, y;
             if (saved != null) {
                 x = Math.round(saved[0] / 1000f * canvasW);
@@ -4968,7 +5142,7 @@ public class MainActivity extends Activity {
             if (free) nudgeIfStacked(cell, lp);
             attachHomeDrag(cell, e);
             homeCanvas.addView(cell, lp);
-            int[] old = oldPos.get(e.pkg);
+            int[] old = oldPos.get(e.key);
             if (snapAnimate && old != null
                     && (old[0] != lp.leftMargin || old[1] != lp.topMargin)) {
                 cell.setTranslationX(old[0] - lp.leftMargin);
@@ -5381,9 +5555,9 @@ public class MainActivity extends Activity {
                                 .start();
                         if (dropZone == 1) {
                             // Drop ke zona Remove: unpin + Undo ala video.
-                            float[] oldPos = homePositions(dragPage).get(e.pkg);
+                            float[] oldPos = homePositions(dragPage).get(e.key);
                             Set<String> pinned = csvSet(pinnedKey(dragPage));
-                            pinned.remove(e.pkg);
+                            pinned.remove(e.key);
                             putCsv(pinnedKey(dragPage), pinned);
                             showUndoRemove(e, oldPos, dragPage);
                             cell.animate().alpha(0f).scaleX(0.6f)
@@ -5422,7 +5596,7 @@ public class MainActivity extends Activity {
                             if (homeCanvas != null
                                     && homeCanvas.getWidth() > 0
                                     && homeCanvas.getHeight() > 0) {
-                                saveHomePosition(dragPage, e.pkg,
+                                saveHomePosition(dragPage, e.key,
                                         lp.leftMargin * 1000f
                                                 / homeCanvas.getWidth(),
                                         lp.topMargin * 1000f
@@ -5518,8 +5692,8 @@ public class MainActivity extends Activity {
                             java.util.Map<String, Integer> counts,
                             Set<String> pinned, Set<String> dock) {
         int nativeScore = NativeCore.searchScore(e.label, e.pkg, q,
-                counts.getOrDefault(e.pkg, 0),
-                pinned.contains(e.pkg), dock.contains(e.pkg));
+                counts.getOrDefault(e.key, 0),
+                pinned.contains(e.key), dock.contains(e.key));
         if (nativeScore != Integer.MIN_VALUE) return nativeScore;
         String label = normalizeSearch(e.label);
         String pkg = normalizeSearch(e.pkg);
@@ -5557,9 +5731,9 @@ public class MainActivity extends Activity {
             }
         }
         if (score < 0) return -1;
-        score += Math.min(60, counts.getOrDefault(e.pkg, 0) * 4);
-        if (pinned.contains(e.pkg)) score += 25;
-        if (dock.contains(e.pkg)) score += 20;
+        score += Math.min(60, counts.getOrDefault(e.key, 0) * 4);
+        if (pinned.contains(e.key)) score += 25;
+        if (dock.contains(e.key)) score += 20;
         return score;
     }
 
@@ -5571,13 +5745,13 @@ public class MainActivity extends Activity {
         List<AppEntry> picks = new ArrayList<>();
         Set<String> used = new HashSet<>();
         List<AppEntry> pool = new ArrayList<>(
-                entriesFor(new LinkedHashSet<>(frequentPkgs(8))));
+                entriesFor(new LinkedHashSet<>(frequentKeys(8))));
         pool.addAll(entriesFor(csvSet("pinned")));
         pool.addAll(entriesFor(csvSet("pinned2")));
         pool.addAll(entriesFor(csvSet("dock")));
         pool.addAll(allApps);
         for (AppEntry e : pool) {
-            if (hidden.contains(e.pkg) || !used.add(e.pkg)) continue;
+            if (hidden.contains(e.key) || !used.add(e.key)) continue;
             picks.add(e);
             if (picks.size() >= 4) break;
         }
@@ -5600,16 +5774,20 @@ public class MainActivity extends Activity {
         int dockMax = prefs.getInt("dockMax", 4);
         Set<String> hidden = csvSet("hidden");
         Set<String> installed = new HashSet<>();
-        for (AppEntry e : allApps) installed.add(e.pkg);
+        for (AppEntry e : allApps) installed.add(e.key);
         List<String> dock = new ArrayList<>();
         for (String pkg : csvSet("dock")) {
-            if (installed.contains(pkg) && !hidden.contains(pkg)
+            boolean present = installed.contains(pkg)
+                    || (pkg.indexOf('/') < 0 && entriesFor(
+                            new LinkedHashSet<>(Arrays.asList(pkg)))
+                            .size() == 1);
+            if (present && !hidden.contains(pkg)
                     && !dock.contains(pkg)) dock.add(pkg);
             if (dock.size() >= dockMax) break;
         }
         if (!pref("dockAuto", true)) return dock;
         java.util.Map<String, Integer> counts = launchCounts();
-        for (String cand : frequentPkgs(8)) {
+        for (String cand : frequentKeys(8)) {
             if (dock.contains(cand) || hidden.contains(cand)
                     || !installed.contains(cand)) continue;
             int candCount = counts.getOrDefault(cand, 0);
@@ -5699,9 +5877,9 @@ public class MainActivity extends Activity {
             int tab = pref("drawerTabs", true) ? drawerTab : 0;
             java.util.Map<String, Integer> counts = launchCounts();
             for (AppEntry e : allApps) {
-                if (hidden.contains(e.pkg)) continue;
+                if (hidden.contains(e.key)) continue;
                 if (tab == 1) {
-                    if (counts.getOrDefault(e.pkg, 0) > 0) filtered.add(e);
+                    if (counts.getOrDefault(e.key, 0) > 0) filtered.add(e);
                 } else if (tab == 0 || drawerCategory(e) == tab) {
                     filtered.add(e);
                 }
@@ -5710,8 +5888,8 @@ public class MainActivity extends Activity {
                 // Urutan pintar ala Smart Launcher: yang sering
                 // dipakai naik dulu di dalam kategori.
                 Collections.sort(filtered, (a, b) -> {
-                    int byCount = counts.getOrDefault(b.pkg, 0)
-                            - counts.getOrDefault(a.pkg, 0);
+                    int byCount = counts.getOrDefault(b.key, 0)
+                            - counts.getOrDefault(a.key, 0);
                     return byCount != 0 ? byCount
                             : a.label.compareToIgnoreCase(b.label);
                 });
@@ -5726,23 +5904,23 @@ public class MainActivity extends Activity {
             List<AppEntry> scored = new ArrayList<>();
             java.util.Map<String, Integer> scores = new java.util.HashMap<>();
             for (AppEntry e : allApps) {
-                if (hidden.contains(e.pkg)) continue;
+                if (hidden.contains(e.key)) continue;
                 int score = searchScore(e, q, counts, pinned, dock);
                 if (score >= 0) {
                     scored.add(e);
-                    scores.put(e.pkg, score);
+                    scores.put(e.key, score);
                 }
             }
             Collections.sort(scored, (a, b) -> {
-                int byScore = scores.getOrDefault(b.pkg, 0)
-                        - scores.getOrDefault(a.pkg, 0);
+                int byScore = scores.getOrDefault(b.key, 0)
+                        - scores.getOrDefault(a.key, 0);
                 return byScore != 0 ? byScore
                         : a.label.compareToIgnoreCase(b.label);
             });
             filtered.addAll(scored);
         } else {
             for (AppEntry e : allApps) {
-                if (hidden.contains(e.pkg)) continue;
+                if (hidden.contains(e.key)) continue;
                 if (normalizeSearch(e.label).contains(q)
                         || normalizeSearch(e.pkg).contains(q)) filtered.add(e);
             }
@@ -6353,9 +6531,9 @@ public class MainActivity extends Activity {
             Set<String> hidden = csvSet("hidden");
             java.util.Map<String, Integer> counts = launchCounts();
             for (AppEntry e : allApps) {
-                if (hidden.contains(e.pkg)) continue;
+                if (hidden.contains(e.key)) continue;
                 tabCounts[0]++;
-                if (counts.getOrDefault(e.pkg, 0) > 0) tabCounts[1]++;
+                if (counts.getOrDefault(e.key, 0) > 0) tabCounts[1]++;
                 int cat = drawerCategory(e);
                 if (cat >= 2 && cat < tabCounts.length) tabCounts[cat]++;
             }
@@ -6442,7 +6620,7 @@ public class MainActivity extends Activity {
         // v1.38: satu pass untuk semua kategori (sebelumnya 5x).
         int[] catCounts = new int[DRAWER_TABS.length];
         for (AppEntry e : allApps) {
-            if (hidden.contains(e.pkg)) continue;
+            if (hidden.contains(e.key)) continue;
             int cat = drawerCategory(e);
             if (cat >= 2 && cat < catCounts.length) catCounts[cat]++;
         }
@@ -6779,23 +6957,30 @@ public class MainActivity extends Activity {
         // bisa dimatikan di Settings > General).
         if (monoIcons()) return shapedIcon(MonoIcons.render(e.pkg, e.label));
         try {
-            return shapedIcon(makeCircular(
-                    getPackageManager().getApplicationIcon(e.pkg)));
+            // Ikon per activity: aplikasi dua ikon bisa beda ikon.
+            Drawable icon;
+            try {
+                icon = getPackageManager().getActivityIcon(
+                        new ComponentName(e.pkg, e.cls));
+            } catch (Exception noActivityIcon) {
+                icon = getPackageManager().getApplicationIcon(e.pkg);
+            }
+            return shapedIcon(makeCircular(icon));
         } catch (Exception ex) { return null; }
     }
 
     /** Ikon dimuat di background: bind sel tidak lagi blokir thread utama. */
     private Bitmap iconFor(AppEntry e) {
-        Bitmap bmp = iconCache.get(e.pkg);
+        Bitmap bmp = iconCache.get(e.key);
         if (bmp != null) return bmp;
-        if (pendingIcons.add(e.pkg)) {
+        if (pendingIcons.add(e.key)) {
             final int gen = iconGen;
             iconExecutor.execute(() -> {
                 Bitmap loaded = loadIconSync(e);
                 handler.post(() -> {
-                    pendingIcons.remove(e.pkg);
+                    pendingIcons.remove(e.key);
                     if (gen != iconGen) return; // tema sudah ganti
-                    if (loaded != null) iconCache.put(e.pkg, loaded);
+                    if (loaded != null) iconCache.put(e.key, loaded);
                     scheduleIconRefresh();
                 });
             });
@@ -7070,7 +7255,7 @@ public class MainActivity extends Activity {
             rlp.height = ringSize;
             h.ring.setLayoutParams(rlp);
         }
-        h.ring.setVisibility(h.showRing && isFrequent(e.pkg)
+        h.ring.setVisibility(h.showRing && isFrequent(e.key)
                 ? View.VISIBLE : View.GONE);
         int count = badgeCountFor(e.pkg);
         if (count > 0) {
@@ -7148,7 +7333,7 @@ public class MainActivity extends Activity {
                         from, 0, 0, from.getWidth(), from.getHeight()).toBundle();
             }
             startActivity(intent, opts);
-            recordLaunch(e.pkg);
+            recordLaunch(e.key);
             closeDrawer();
         } catch (Exception ex) {
             Toast.makeText(this, "Tidak bisa membuka " + e.label, Toast.LENGTH_SHORT).show();
@@ -7250,21 +7435,21 @@ public class MainActivity extends Activity {
         Set<String> pinned = csvSet("pinned");
         Set<String> pinned2 = csvSet("pinned2");
         Set<String> dock = csvSet("dock");
-        boolean hidden = csvSet("hidden").contains(e.pkg);
+        boolean hidden = csvSet("hidden").contains(e.key);
         String[] items = {
                 "App info",
-                pinned.contains(e.pkg)
+                pinned.contains(e.key)
                         ? "Remove dari halaman 1" : "Pin ke halaman 1",
-                pinned2.contains(e.pkg)
+                pinned2.contains(e.key)
                         ? "Remove dari halaman 2" : "Pin ke halaman 2",
                 "Tambah ke folder",
-                dock.contains(e.pkg) ? "Lepas dari dock" : "Pin ke dock",
+                dock.contains(e.key) ? "Lepas dari dock" : "Pin ke dock",
                 hidden ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
                 "Uninstall",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
-        String[] icons = {"ⓘ", pinned.contains(e.pkg) ? "✕" : "＋",
-                pinned2.contains(e.pkg) ? "✕" : "＋", "▭",
+        String[] icons = {"ⓘ", pinned.contains(e.key) ? "✕" : "＋",
+                pinned2.contains(e.key) ? "✕" : "＋", "▭",
                 "▦", "◐", "🗑", "✎"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
@@ -7453,7 +7638,14 @@ public class MainActivity extends Activity {
                     getSystemService(Context.LAUNCHER_APPS_SERVICE);
             if (la == null) return;
             la.startShortcut(sc, null, null);
-            recordLaunch(sc.getPackage());
+            String launchKey = sc.getPackage();
+            for (AppEntry entry : allApps) {
+                if (entry.pkg.equals(launchKey)) {
+                    launchKey = entry.key;
+                    break;
+                }
+            }
+            recordLaunch(launchKey);
             hideKeyboard();
             closeDrawer();
         } catch (Exception ex) {
@@ -7503,14 +7695,14 @@ public class MainActivity extends Activity {
             case 2: {
                 int page = which - 1;
                 Set<String> pinned = csvSet(pinnedKey(page));
-                if (pinned.contains(e.pkg)) {
-                    float[] oldPos = homePositions(page).get(e.pkg);
-                    pinned.remove(e.pkg);
+                if (pinned.contains(e.key)) {
+                    float[] oldPos = homePositions(page).get(e.key);
+                    pinned.remove(e.key);
                     putCsv(pinnedKey(page), pinned);
                     refreshHome();
                     showUndoRemove(e, oldPos, page);
                 } else {
-                    pinned.add(e.pkg);
+                    pinned.add(e.key);
                     putCsv(pinnedKey(page), pinned);
                     refreshHome();
                     toast(e.label + " dipin ke halaman " + (page + 1));
@@ -7521,26 +7713,26 @@ public class MainActivity extends Activity {
                 chooseFolderForApp(e);
                 break;
             case 4:
-                if (dock.contains(e.pkg)) dock.remove(e.pkg);
+                if (dock.contains(e.key)) dock.remove(e.key);
                 else {
                     int max = prefs.getInt("dockMax", 4);
                     while (dock.size() >= max) {
                         dock.remove(dock.iterator().next());
                     }
-                    dock.add(e.pkg);
+                    dock.add(e.key);
                 }
                 putCsv("dock", dock);
                 refreshHome();
                 break;
             case 5: {
                 Set<String> hidden = csvSet("hidden");
-                if (hidden.contains(e.pkg)) hidden.remove(e.pkg);
-                else hidden.add(e.pkg);
+                if (hidden.contains(e.key)) hidden.remove(e.key);
+                else hidden.add(e.key);
                 putCsv("hidden", hidden);
                 filterDirty = true;
                 applyFilter();
                 refreshHome();
-                toast(hidden.contains(e.pkg)
+                toast(hidden.contains(e.key)
                         ? e.label + " disembunyikan"
                         : e.label + " ditampilkan lagi");
                 break;
@@ -7585,10 +7777,10 @@ public class MainActivity extends Activity {
         undo.setPadding(dp(14), dp(6), dp(14), dp(6));
         undo.setOnClickListener(v -> {
             Set<String> pinned = csvSet(pinnedKey(page));
-            pinned.add(e.pkg);
+            pinned.add(e.key);
             putCsv(pinnedKey(page), pinned);
             if (oldPos != null) {
-                saveHomePosition(page, e.pkg, oldPos[0], oldPos[1]);
+                saveHomePosition(page, e.key, oldPos[0], oldPos[1]);
             }
             refreshHome();
             hideUndoBar(true);
@@ -7923,7 +8115,7 @@ public class MainActivity extends Activity {
                     && relY <= homeCanvas.getHeight();
             if (inside) {
                 Set<String> pinned = csvSet(pinnedKey(homePage));
-                pinned.add(e.pkg);
+                pinned.add(e.key);
                 putCsv(pinnedKey(homePage), pinned);
                 int cols = Math.max(1, cols());
                 int slotW = homeCanvas.getWidth() / cols;
@@ -7940,7 +8132,7 @@ public class MainActivity extends Activity {
                         Math.max(0, homeCanvas.getWidth() - cellW)));
                 py = Math.max(0, Math.min(py,
                         Math.max(0, homeCanvas.getHeight() - cellH)));
-                saveHomePosition(homePage, e.pkg,
+                saveHomePosition(homePage, e.key,
                         px * 1000f / homeCanvas.getWidth(),
                         py * 1000f / homeCanvas.getHeight());
                 refreshHome();
@@ -8296,13 +8488,9 @@ public class MainActivity extends Activity {
             toast("Daftar aplikasi belum termuat");
             return;
         }
-        // Satu baris per paket: aplikasi multi-activity tidak dobel,
-        // label activity pertama yang dipakai, simpan per paket.
-        List<AppEntry> entries = new ArrayList<>();
-        Set<String> seenPkgs = new HashSet<>();
-        for (AppEntry e : allApps) {
-            if (seenPkgs.add(e.pkg)) entries.add(e);
-        }
+        // Satu baris per ikon launcher (v1.39): aplikasi dua ikon
+        // bisa disembunyikan per ikon.
+        List<AppEntry> entries = new ArrayList<>(allApps);
         Collections.sort(entries,
                 (a, b) -> a.label.compareToIgnoreCase(b.label));
         Set<String> hidden = csvSet("hidden");
@@ -8310,7 +8498,7 @@ public class MainActivity extends Activity {
         boolean[] checked = new boolean[entries.size()];
         for (int i = 0; i < entries.size(); i++) {
             labels[i] = entries.get(i).label;
-            checked[i] = hidden.contains(entries.get(i).pkg);
+            checked[i] = hidden.contains(entries.get(i).key);
         }
         new AlertDialog.Builder(this)
                 .setTitle("Aplikasi tersembunyi (" + hidden.size() + ")")
@@ -8319,7 +8507,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Simpan", (d, w) -> {
                     Set<String> next = new LinkedHashSet<>();
                     for (int i = 0; i < entries.size(); i++) {
-                        if (checked[i]) next.add(entries.get(i).pkg);
+                        if (checked[i]) next.add(entries.get(i).key);
                     }
                     putCsv("hidden", next);
                     filterDirty = true;
@@ -9283,7 +9471,7 @@ public class MainActivity extends Activity {
             case "pinned": case "pinned2": case "dock": case "hidden": {
                 if (value.isEmpty()) return value;
                 for (String t : value.split(",", -1)) {
-                    if (!validPkgToken(t)) return null;
+                    if (!validAppKeyToken(t)) return null;
                 }
                 return value;
             }
@@ -9292,7 +9480,7 @@ public class MainActivity extends Activity {
                 StringBuilder out = new StringBuilder();
                 for (String part : value.split(";", -1)) {
                     int eq = part.lastIndexOf('=');
-                    if (eq <= 0 || !validPkgToken(part.substring(0, eq))) return null;
+                    if (eq <= 0 || !validAppKeyToken(part.substring(0, eq))) return null;
                     String[] xy = part.substring(eq + 1).split(":", -1);
                     if (xy.length != 2) return null;
                     try {
@@ -9331,7 +9519,7 @@ public class MainActivity extends Activity {
                         String[] pkgs = f[3].split(",", -1);
                         if (pkgs.length > 256) return null;
                         for (String t : pkgs) {
-                            if (!validPkgToken(t)) return null;
+                            if (!validAppKeyToken(t)) return null;
                         }
                     }
                 }
@@ -9341,7 +9529,7 @@ public class MainActivity extends Activity {
                 if (value.isEmpty()) return value;
                 for (String part : value.split(",", -1)) {
                     int eq = part.lastIndexOf('=');
-                    if (eq <= 0 || !validPkgToken(part.substring(0, eq))) return null;
+                    if (eq <= 0 || !validAppKeyToken(part.substring(0, eq))) return null;
                     try {
                         int n = Integer.parseInt(part.substring(eq + 1));
                         if (n < 0 || n > 1000000) return null;
@@ -9604,6 +9792,10 @@ public class MainActivity extends Activity {
                     return;
                 }
                 frequentCache = null;
+                // Backup lama kunci paket dimigrasi sekarang juga;
+                // bila daftar aplikasi belum termuat, loadAppsAsync
+                // memigrasi saat daftar tiba.
+                migrateIdentityKeys(allApps);
                 drawerTab = 0;
                 refreshAmbientColor();
                 buildDrawerTabs();

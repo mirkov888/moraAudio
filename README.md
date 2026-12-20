@@ -375,3 +375,16 @@ ikon dibatasi 24MB berbasis byte (sebelumnya 384 entri
 bisa +-55MB), dan cache ikon dilepas saat onTrimMemory /
 onLowMemory. Menu memakai satu animasi kartu tanpa stagger
 per baris.
+
+v1.39: Fase 0.1 identitas komponen + user (branch
+mora-launcher-fitur). Identitas aplikasi kini per ikon launcher
+dengan kunci pkg/class#userId (userId 0, disiapkan untuk work
+profile), bukan per paket: aplikasi dua ikon muncul sebagai
+entri terpisah dan bisa di-pin, masuk dock/folder, dan
+disembunyikan per ikon. Pin, dock, folder, hidden, posisi
+beranda, cache ikon, dan hitungan launch memakai kunci baru;
+badge, info, copot, dan shortcut tetap per paket. Data lama
+kunci paket dimigrasi otomatis ke ikon launcher pertama
+paketnya (tabrakan digabung), dan backup lama tetap bisa
+direstore lalu dimigrasi. Validasi backup Java + Rust menerima
+format lama dan baru. Tampilan tidak berubah.

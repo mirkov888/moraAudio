@@ -436,6 +436,38 @@ fn valid_pkg_token(t: &str) -> bool {
     })
 }
 
+/// v1.39: token identitas aplikasi. Format lama `pkg` tetap valid
+/// (backup lama direstore lalu dimigrasi Java), format baru
+/// `pkg/class#userId`. Aturan sama persis dengan validAppKeyToken
+/// di MainActivity.java.
+fn valid_app_key_token(t: &str) -> bool {
+    if t.is_empty() || t.chars().count() > 512 {
+        return false;
+    }
+    let slash = match t.find('/') {
+        Some(i) => i,
+        None => return valid_pkg_token(t),
+    };
+    if !valid_pkg_token(&t[..slash]) {
+        return false;
+    }
+    let mut rest = &t[slash + 1..];
+    if let Some(hash) = rest.find('#') {
+        let user = &rest[hash + 1..];
+        if user.is_empty() || user.len() > 10
+                || !user.chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        rest = &rest[..hash];
+    }
+    let rest = rest.strip_prefix('.').unwrap_or(rest);
+    !rest.is_empty() && rest.split('.').all(|part| {
+        !part.is_empty() && part.chars().all(|c| {
+            c.is_ascii_alphanumeric() || c == '_' || c == '$'
+        })
+    })
+}
+
 fn validate_backup_string(key: &str, value: &str) -> Option<String> {
     if value.chars().count() > 65536 {
         return None;
@@ -445,7 +477,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
             if value.is_empty() {
                 return Some(value.to_string());
             }
-            if value.split(',').all(valid_pkg_token) {
+            if value.split(',').all(valid_app_key_token) {
                 Some(value.to_string())
             } else {
                 None
@@ -458,7 +490,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
             let mut out: Vec<String> = Vec::new();
             for part in value.split(';') {
                 let eq = part.rfind('=')?;
-                if eq == 0 || !valid_pkg_token(&part[..eq]) {
+                if eq == 0 || !valid_app_key_token(&part[..eq]) {
                     return None;
                 }
                 let xy: Vec<&str> = part[eq + 1..].split(':').collect();
@@ -506,7 +538,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
                 if !f[3].is_empty() {
                     let pkgs: Vec<&str> = f[3].split(',').collect();
                     if pkgs.len() > 256
-                            || !pkgs.iter().all(|t| valid_pkg_token(t)) {
+                            || !pkgs.iter().all(|t| valid_app_key_token(t)) {
                         return None;
                     }
                 }
@@ -519,7 +551,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
             }
             for part in value.split(',') {
                 let eq = part.rfind('=')?;
-                if eq == 0 || !valid_pkg_token(&part[..eq]) {
+                if eq == 0 || !valid_app_key_token(&part[..eq]) {
                     return None;
                 }
                 let n: i64 = part[eq + 1..].parse().ok()?;
@@ -796,6 +828,25 @@ mod tests {
         assert!(validate_backup("# Mora Launcher backup\ncols=i:5\ncols=i:6\n")
             .starts_with("ERR:kunci dobel"));
         assert!(validate_backup("# Mora Launcher backup\npinned=s:bad-pkg!\n")
+            .starts_with("ERR:nilai tidak valid"));
+        // v1.39: kunci komponen+user valid di semua kunci identitas,
+        // kunci paket lama tetap valid untuk migrasi saat restore.
+        let v139 = "# Mora Launcher backup\npinned=s:com.whatsapp/com.whatsapp.Main#0,com.whatsapp/com.whatsapp.Second#0\npinned2=s:com.whatsapp\ndock=s:org.mozilla.fennec_fdroid/org.mozilla.fennec_fdroid.App#0\nhidden=s:com.example/com.example.Hidden#0\nhomePos=s:com.whatsapp/com.whatsapp.Main#0=10:20;folder_f1=30:40\nfolders=s:f1~0~Sosial~com.whatsapp/com.whatsapp.Main#0,com.whatsapp\nlaunchCounts=s:com.whatsapp/com.whatsapp.Main#0=7,com.whatsapp=3\n";
+        let out139 = validate_backup(v139);
+        assert!(out139.starts_with("OK\n"), "{}", out139);
+        assert!(out139.contains(
+            "pinned=s:com.whatsapp/com.whatsapp.Main#0,com.whatsapp/com.whatsapp.Second#0"),
+            "{}", out139);
+        assert!(valid_app_key_token("com.example/.Main#0"));
+        assert!(valid_app_key_token("com.example/com.example.Outer$Inner#10"));
+        assert!(!valid_app_key_token("com.example/"));
+        assert!(!valid_app_key_token("com.example/com.example.Main#x"));
+        assert!(!valid_app_key_token("bad-pkg!/com.example.Main#0"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinned=s:com.example/com.example.Main#x\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nlaunchCounts=s:com.example/=3\n")
             .starts_with("ERR:nilai tidak valid"));
     }
 
