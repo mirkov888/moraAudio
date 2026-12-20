@@ -1,0 +1,1067 @@
+package com.mora.launcher;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.provider.Settings;
+import android.util.LruCache;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+
+/**
+ * Layar Settings ala Lawnchair + semua pemilih (Fase 0.2 langkah 2,
+ * v1.42). Dipindah utuh dari MainActivity tanpa mengubah perilaku:
+ * daftar kategori, isi tiap kategori, pemilih style jam/blur/icon
+ * pack/gestur/badge/bentuk ikon/aksen/mesin pencari/angka, preset
+ * sweet2, dan Ekosistem Mora (root KazeSU + modul). State Settings
+ * (halaman, kategori aktif, status root, daftar modul) milik class
+ * ini; akses ke Activity/prefs/refresh permukaan lain lewat
+ * interface Host supaya tidak ada referensi melingkar ke state
+ * MainActivity. Membangun layar hanya membaca state, tidak pernah
+ * mengubahnya (toggle hanya berubah saat diketuk pengguna).
+ */
+final class SettingsScreens {
+
+    interface MenuChoice { void pick(int which); }
+
+    interface Host {
+        Activity activity();
+        SharedPreferences prefs();
+        BackupManager backupManager();
+        Handler handler();
+        ExecutorService iconExecutor();
+        LruCache<String, Bitmap> iconCache();
+        int dp(float v);
+        boolean pref(String k, boolean def);
+        TextView text(String s, float sp, int color, boolean bold);
+        void toast(String s);
+        void prettyMenu(String title, String subtitle, String[] items,
+                        String[] icons, MenuChoice cb);
+        // Label/state yang dibaca layar Settings
+        int cols(); int iconDp(); int drawerCols(); int drawerIconDp();
+        String clockStyleName(); int clockStyle(); String[] clockStyleNames();
+        String wallpaperBlurLabel(); boolean crossBlurEnabled();
+        String iconPackPkg(); String iconPackLabel(String pkg);
+        boolean monoIcons(); String badgeStyleName(); int badgeStyle();
+        String iconShapeName(); int iconShape(); int accentColor();
+        int ambientColor(); void setAmbientColor(int c);
+        String gestureActionLabel(String action);
+        String weatherStatusLabel(); boolean hasPerm(String perm);
+        Set<String> csvSet(String key);
+        int allAppsSize(); int currentHomePage();
+        List<MainActivity.WidgetItem> widgetItems();
+        String widgetItemLabel(MainActivity.WidgetItem item);
+        List<MainActivity.Folder> folders();
+        // Aksi/refresh permukaan lain
+        void setClockStyle(int style);
+        void applySurfaceTranslucency(); void refreshWallpaperBlur();
+        void resetBlurRadius();
+        List<String[]> discoverIconPacks();
+        void setIconThemeChoice(boolean mono, String packPkg);
+        void refreshBadges(); void refreshHome(); void refreshAdapters();
+        void refreshDock(); void applyIconTheme(); void applyRefreshRate();
+        void loadAppsAsync(); void refreshAmbientColor();
+        void buildCategoryBubbles(); void rebuildHomeCanvas();
+        void setHomePage(int page, boolean animate);
+        void createFolderDialog(MainActivity.AppEntry include, int page);
+        void updatePageDots(); void ensureDefaults(); void resetHomePage();
+        void deleteAllWidgets(); void setSnapAnimate(boolean on);
+        void markFilterDirty(); void applyFilter(); void applyDrawerLayout();
+        void applyGlanceVisibility(); void applyDockSearchVisibility();
+        void tickClock(); void requestWeatherPerm();
+        void refreshWeather(boolean force); void refreshGlanceNow();
+        void requestSearchPerms(boolean contacts);
+        void openDrawer(boolean focusSearch);
+        void showWidgetPicker(int page);
+        void showWidgetMenu(MainActivity.WidgetItem item);
+        void folderMenu(String folderId); void showHidden();
+        void showOpeningIntro();
+    }
+
+    private final Host host;
+    private LinearLayout settingsPage, settingsContent;
+    private boolean settingsOpen = false;
+    private String settingsCategory = null;
+    private boolean rootGranted = false;
+    private String rootStatus = "Belum diminta · ketuk untuk minta akses root";
+    private final List<String[]> moraModules = new ArrayList<>();
+
+    SettingsScreens(Host host) {
+        this.host = host;
+    }
+
+    void attach(LinearLayout page, LinearLayout content) {
+        settingsPage = page;
+        settingsContent = content;
+    }
+
+    LinearLayout page() { return settingsPage; }
+    LinearLayout content() { return settingsContent; }
+    boolean isOpen() { return settingsOpen; }
+    String category() { return settingsCategory; }
+    boolean rootGranted() { return rootGranted; }
+    void setRootGranted(boolean granted) { rootGranted = granted; }
+
+    void openSettings() {
+        settingsOpen = true;
+        host.refreshWallpaperBlur();
+        settingsPage.setVisibility(View.VISIBLE);
+        showSettingsList();
+    }
+
+    void closeSettings() {
+        settingsOpen = false;
+        host.refreshWallpaperBlur();
+        settingsCategory = null;
+        settingsPage.setVisibility(View.GONE);
+        host.refreshHome();
+        host.tickClock();
+    }
+
+    TextView sText(String s, float sp, int color, boolean bold) {
+        TextView t = host.text(s, sp, color, bold);
+        t.setShadowLayer(0, 0, 0, 0);
+        return t;
+    }
+
+    LinearLayout settingCard() {
+        LinearLayout card = new LinearLayout(host.activity());
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(28, 33, 32));
+        bg.setCornerRadius(host.dp(18));
+        card.setBackground(bg);
+        card.setPadding(host.dp(18), host.dp(6), host.dp(18), host.dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = host.dp(4);
+        lp.bottomMargin = host.dp(4);
+        settingsContent.addView(card, lp);
+        return card;
+    }
+
+    void categoryRow(String icon, String title, String subtitle, String category) {
+        LinearLayout card = settingCard();
+        LinearLayout row = new LinearLayout(host.activity());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, host.dp(14), 0, host.dp(14));
+        TextView ic = sText(icon, 20, Color.argb(220, 255, 255, 255), false);
+        ic.setGravity(Gravity.CENTER);
+        row.addView(ic, new LinearLayout.LayoutParams(host.dp(44),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout texts = new LinearLayout(host.activity());
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(title, 18, Color.WHITE, false));
+        texts.addView(sText(subtitle, 14, Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.setOnClickListener(v -> showSettingsCategory(category));
+        card.addView(row);
+    }
+
+    void showSettingsList() {
+        settingsCategory = null;
+        settingsContent.removeAllViews();
+        TextView title = sText("Settings", 34, Color.WHITE, false);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = host.dp(18);
+        settingsContent.addView(title, titleLp);
+        categoryRow("✦", "Sweet2 Tweaks", "Preset optimal Redmi Note 12 Pro 4G", "sweet2");
+        categoryRow("⬢", "Ekosistem Mora", "Root KazeSU · modul Mora", "ecosystem");
+        categoryRow("⚙", "General", "Colors, icon packs, notification dots", "general");
+        categoryRow("⌂", "Home screen", "Style jam, grid, icons", "home");
+        categoryRow("◉", "At a Glance", "Style jam, what to show", "glance");
+        categoryRow("☆", "Dock", "Search bar, icon count", "dock");
+        categoryRow("▦", "App drawer", "Tab kategori, hidden apps, icons", "drawer");
+        categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
+        categoryRow("▭", "Folders", "MainActivity.Folder aplikasi halaman 1 & 2", "folders");
+        categoryRow("▦", "Widgets", "Widget Android asli halaman 1 & 2", "widgets");
+        categoryRow("∿", "Gestures", "Taps, swipes, cubit, dua jari", "gestures");
+        categoryRow("↺", "Backup and restore", "Save current setup, restore backups", "backup");
+        categoryRow("ⓘ", "About", "Mora Launcher", "about");
+    }
+
+    void settingsHeader(String title) {
+        LinearLayout header = new LinearLayout(host.activity());
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = sText("‹", 34, Color.WHITE, false);
+        back.setPadding(0, 0, host.dp(14), 0);
+        back.setOnClickListener(v -> showSettingsList());
+        header.addView(back);
+        header.addView(sText(title, 26, Color.WHITE, false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = host.dp(14);
+        settingsContent.addView(header, lp);
+    }
+
+    interface RowAction { void run(); }
+
+    void valueRow(LinearLayout card, String title, String value, RowAction action) {
+        LinearLayout row = new LinearLayout(host.activity());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, host.dp(14), 0, host.dp(14));
+        LinearLayout texts = new LinearLayout(host.activity());
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(title, 16, Color.WHITE, false));
+        if (value != null) texts.addView(sText(value, 13,
+                Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(sText("›", 20, Color.argb(150, 255, 255, 255), false));
+        if (action != null) row.setOnClickListener(v -> action.run());
+        card.addView(row);
+    }
+
+    void toggleRow(LinearLayout card, String title, String subtitle,
+                           String key, boolean def, RowAction after) {
+        LinearLayout row = new LinearLayout(host.activity());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, host.dp(12), 0, host.dp(12));
+        LinearLayout texts = new LinearLayout(host.activity());
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(title, 16, Color.WHITE, false));
+        if (subtitle != null) texts.addView(sText(subtitle, 13,
+                Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch sw = new android.widget.Switch(host.activity());
+        sw.setChecked(host.pref(key, def));
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            host.prefs().edit().putBoolean(key, checked).apply();
+            if (after != null) after.run();
+        });
+        row.addView(sw);
+        card.addView(row);
+    }
+
+    void showSettingsCategory(String category) {
+        settingsCategory = category;
+        settingsContent.removeAllViews();
+        switch (category) {
+            case "sweet2": {
+                settingsHeader("Sweet2 Tweaks");
+                LinearLayout card = settingCard();
+                valueRow(card, "Terapkan preset optimal sweet2",
+                        "120Hz, grid 5, ikon 56dp, drawer 4 kolom 62dp spacing Lawnchair, gestur nyala",
+                        this::applySweet2Preset);
+                toggleRow(card, "Refresh 120Hz", "Panel AMOLED sweet2",
+                        "hz120", true, host::applyRefreshRate);
+                toggleRow(card, "Animasi drawer", "Matikan untuk rasa paling ringan",
+                        "drawerAnim", true, null);
+                toggleRow(card, "Mode hemat", "60Hz + animasi drawer mati",
+                        "batterySaver", false, () -> {
+                            boolean saver = host.pref("batterySaver", false);
+                            host.prefs().edit().putBoolean("hz120", !saver)
+                                    .putBoolean("drawerAnim", !saver).apply();
+                            host.applyRefreshRate();
+                            showSettingsCategory("sweet2");
+                        });
+                valueRow(card, "Bersihkan cache ikon", host.iconCache().size() + " ikon tersimpan",
+                        () -> {
+                            host.iconCache().evictAll();
+                            host.refreshAdapters();
+                            showSettingsCategory("sweet2");
+                        });
+                valueRow(card, "Muat ulang daftar aplikasi", host.allAppsSize() + " aplikasi",
+                        () -> { host.loadAppsAsync(); host.toast("Memuat ulang aplikasi"); });
+                valueRow(card, "Perangkat", Build.MODEL + " · Android "
+                        + Build.VERSION.RELEASE, null);
+                break;
+            }
+            case "ecosystem": {
+                settingsHeader("Ekosistem Mora");
+                LinearLayout card = settingCard();
+                valueRow(card, "Akses root (KazeSU)", rootStatus, this::requestRootEcosystem);
+                valueRow(card, rootGranted ? "Muat ulang modul Mora" : "Minta akses root",
+                        "Root hanya diminta saat kamu mengetuk ini",
+                        this::requestRootEcosystem);
+                valueRow(card, "Buka KazeSU Manager", "Kelola modul, WebUI, dan izin root",
+                        this::openKazeSu);
+                valueRow(card, "Reboot perangkat",
+                        "Perlu setelah mengaktifkan/menonaktifkan modul",
+                        this::confirmRebootRoot);
+                LinearLayout mods = settingCard();
+                if (!rootGranted) {
+                    valueRow(mods, "Modul Mora",
+                            "Minta akses root dulu untuk melihat modul terpasang", null);
+                } else if (moraModules.isEmpty()) {
+                    valueRow(mods, "Modul Mora",
+                            "Tidak ada modul Mora terdeteksi di /data/adb/modules", null);
+                } else {
+                    for (String[] m : moraModules) moduleRow(mods, m);
+                }
+                break;
+            }
+            case "general": {
+                settingsHeader("General");
+                LinearLayout card = settingCard();
+                valueRow(card, "Warna aksen", accentName(), () -> chooseAccent());
+                toggleRow(card, "Aksen ambient wallpaper",
+                        "Warna aksen mengikuti wallpaper ala Smart "
+                                + "Launcher",
+                        "ambientAccent", false, () -> {
+                            host.refreshAmbientColor();
+                            host.refreshHome();
+                            showSettingsCategory("general");
+                        });
+                toggleRow(card, "Label ikon", "Nama aplikasi di beranda",
+                        "labels", true, host::refreshAdapters);
+                toggleRow(card, "Notification dots + angka",
+                        "Badge jumlah notifikasi di semua aplikasi",
+                        "dots", true, host::refreshAdapters);
+                valueRow(card, "Gaya badge", host.badgeStyleName()
+                                + " · angka / titik saja / mati",
+                        this::chooseBadgeStyle);
+                valueRow(card, "Bentuk ikon", host.iconShapeName()
+                                + " · ala Lawnchair",
+                        this::chooseIconShape);
+                valueRow(card, "Akses notification dots", "Aktifkan akses listener",
+                        () -> host.activity().startActivity(new Intent(
+                                "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
+                toggleRow(card, "Tema ikon GrapheneOS",
+                        "Nyala: semua aplikasi mono hitam-putih. Mati: ikon asli",
+                        "monoIcons", true, () -> {
+                            host.prefs().edit().remove("iconPackPkg").apply();
+                            host.applyIconTheme();
+                            showSettingsCategory("general");
+                        });
+                valueRow(card, "Icon pack eksternal",
+                        host.iconPackPkg().isEmpty()
+                                ? "Mono/asli · ketuk untuk pilih pack terpasang"
+                                : host.iconPackLabel(host.iconPackPkg()),
+                        this::chooseIconPack);
+                valueRow(card, "Wallpaper blur", host.wallpaperBlurLabel()
+                                + (host.crossBlurEnabled() ? ""
+                                        : " · blur sistem nonaktif di ROM"),
+                        this::chooseWallpaperBlur);
+                valueRow(card, "Kekuatan blur",
+                        String.valueOf(host.prefs().getInt(
+                                "wallpaperBlurRadius", 40)),
+                        this::chooseWallpaperBlurRadius);
+                break;
+            }
+            case "home": {
+                settingsHeader("Home screen");
+                LinearLayout card = settingCard();
+                valueRow(card, "Style jam", host.clockStyleName()
+                                + " · Default tetap tampilan sekarang",
+                        this::chooseClockStyle);
+                valueRow(card, "Kolom grid", String.valueOf(host.cols()),
+                        () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, host.cols(), v -> {
+                            host.prefs().edit().putInt("cols", v).apply();
+                            host.refreshHome(); showSettingsCategory("home");
+                        }));
+                valueRow(card, "Ukuran ikon", host.iconDp() + "dp",
+                        () -> chooseInt("Ukuran ikon (dp)", new int[]{48, 56, 64}, host.iconDp(), v -> {
+                            host.prefs().edit().putInt("iconDp", v).apply();
+                            host.refreshAdapters(); showSettingsCategory("home");
+                        }));
+                toggleRow(card, "Label ikon", null, "labels", true, host::refreshAdapters);
+                toggleRow(card, "Tema ikon GrapheneOS",
+                        "Nyala: mono hitam-putih. Mati: ikon asli",
+                        "monoIcons", true, () -> {
+                            host.prefs().edit().remove("iconPackPkg").apply();
+                            host.applyIconTheme();
+                            showSettingsCategory("home");
+                        });
+                valueRow(card, "Icon pack eksternal",
+                        host.iconPackPkg().isEmpty()
+                                ? "Mono/asli · ketuk untuk pilih pack terpasang"
+                                : host.iconPackLabel(host.iconPackPkg()),
+                        this::chooseIconPack);
+                valueRow(card, "Wallpaper blur", host.wallpaperBlurLabel(),
+                        this::chooseWallpaperBlur);
+                valueRow(card, "Bentuk ikon", host.iconShapeName()
+                                + " · bulat/squircle/tetes/segi enam",
+                        this::chooseIconShape);
+                toggleRow(card, "Gelembung kategori Smart",
+                        "Chip Sosial/Media/Game/Sistem/Lainnya di "
+                                + "beranda, ketuk membuka kategorinya",
+                        "smartBubbles", false, host::buildCategoryBubbles);
+                toggleRow(card, "Kunci desktop",
+                        "Layout tidak bisa diubah: drag, pin, folder, "
+                                + "dock & uninstall dari menu dikunci",
+                        "lockDesktop", false, null);
+                toggleRow(card, "Drag bebas ikon (on/off)",
+                        "Nyala: tekan lama lalu geser ke mana pun. "
+                                + "Mati: ikon snap ke grid simetris",
+                        "freePos", true, () -> {
+                            host.setSnapAnimate(true);
+                            host.rebuildHomeCanvas();
+                        });
+                valueRow(card, "Atur ulang posisi ikon",
+                        "Kembali ke susunan grid", () -> {
+                            host.prefs().edit().remove("homePos")
+                                    .remove("homePos2").apply();
+                            host.rebuildHomeCanvas();
+                            host.toast("Posisi ikon diatur ulang");
+                        });
+                valueRow(card, "Halaman beranda",
+                        "Halaman " + (host.currentHomePage() + 1) + " dari 2 · geser kiri "
+                                + "ke halaman 2, sekali lagi ke Statistik",
+                        () -> {
+                            host.setHomePage(1 - host.currentHomePage(), true);
+                            showSettingsCategory("home");
+                        });
+                valueRow(card, "MainActivity.Folder baru",
+                        "Di halaman " + (host.currentHomePage() + 1),
+                        () -> host.createFolderDialog(null, host.currentHomePage()));
+                valueRow(card, "Reset beranda & dock", null, () -> {
+                    host.deleteAllWidgets();
+                    host.prefs().edit().remove("appWidgets")
+                            .remove("pinned").remove("pinned2")
+                            .remove("dock").remove("homePos")
+                            .remove("homePos2").remove("folders").apply();
+                    host.resetHomePage();
+                    host.updatePageDots();
+                    host.ensureDefaults(); host.refreshHome(); host.toast("Beranda direset");
+                });
+                break;
+            }
+            case "glance": {
+                settingsHeader("At a Glance");
+                LinearLayout card = settingCard();
+                valueRow(card, "Style jam", host.clockStyleName()
+                                + " · Default tetap tampilan sekarang",
+                        this::chooseClockStyle);
+                toggleRow(card, "Tampilkan kartu At a Glance", null,
+                        "glanceShow", true, host::applyGlanceVisibility);
+                toggleRow(card, "Baterai", null, "glanceBattery", true, host::tickClock);
+                toggleRow(card, "Sisa storage", null, "glanceStorage", true, host::tickClock);
+                toggleRow(card, "Widget cuaca",
+                        "Cuaca real Open-Meteo + jam di kartu At a Glance",
+                        "widgetWeather", true, () -> {
+                            host.refreshGlanceNow();
+                            if (host.pref("widgetWeather", true)) {
+                                if (!host.hasPerm(Manifest.permission
+                                        .ACCESS_COARSE_LOCATION)) {
+                                    host.requestWeatherPerm();
+                                } else {
+                                    host.refreshWeather(true);
+                                }
+                            }
+                            showSettingsCategory("glance");
+                        });
+                valueRow(card, "Perbarui cuaca sekarang",
+                        host.weatherStatusLabel(),
+                        () -> {
+                            host.refreshWeather(true);
+                            showSettingsCategory("glance");
+                        });
+                break;
+            }
+            case "dock": {
+                settingsHeader("Dock");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Search bar Fennec", "Di bawah dock",
+                        "dockSearch", true, host::applyDockSearchVisibility);
+                toggleRow(card, "Dock otomatis tersering",
+                        "Aplikasi tersering menggantikan yang paling jarang dipakai",
+                        "dockAuto", true, host::refreshDock);
+                toggleRow(card, "Ring aplikasi sering dipakai",
+                        "Lingkaran aksen di ikon dock tersering",
+                        "dockRing", true, host::refreshDock);
+                valueRow(card, "Jumlah ikon dock",
+                        String.valueOf(host.prefs().getInt("dockMax", 4)),
+                        () -> chooseInt("Jumlah ikon dock", new int[]{3, 4, 5},
+                                host.prefs().getInt("dockMax", 4), v -> {
+                                    host.prefs().edit().putInt("dockMax", v).apply();
+                                    host.refreshDock(); showSettingsCategory("dock");
+                                }));
+                break;
+            }
+            case "drawer": {
+                settingsHeader("App drawer");
+                LinearLayout card = settingCard();
+                valueRow(card, "Aplikasi tersembunyi",
+                        host.csvSet("hidden").size()
+                                + " disembunyikan · ketuk untuk kelola",
+                        host::showHidden);
+                valueRow(card, "Kolom drawer", String.valueOf(host.drawerCols()),
+                        () -> chooseInt("Kolom drawer", new int[]{4, 5}, host.drawerCols(), v -> {
+                            host.prefs().edit().putInt("drawerCols", v).apply();
+                            host.applyDrawerLayout();
+                            showSettingsCategory("drawer");
+                        }));
+                valueRow(card, "Ukuran ikon drawer", host.drawerIconDp() + "dp",
+                        () -> chooseInt("Ukuran ikon drawer", new int[]{56, 62, 64, 72},
+                                host.drawerIconDp(), v -> {
+                                    host.prefs().edit().putInt("drawerIconDp", v).apply();
+                                    host.applyDrawerLayout();
+                                    showSettingsCategory("drawer");
+                                }));
+                toggleRow(card, "Baris saran", "4 ikon di atas All apps",
+                        "suggestions", true, null);
+                toggleRow(card, "Tab kategori drawer",
+                        "Semua/Sering/Sosial/Media/Game/Sistem/Lainnya "
+                                + "ala Nova",
+                        "drawerTabs", true, () -> {
+                            host.markFilterDirty();
+                            host.applyFilter();
+                        });
+                toggleRow(card, "Label ikon drawer",
+                        "Nama aplikasi di bawah ikon drawer ala Nova",
+                        "drawerLabels", false, host::applyDrawerLayout);
+                break;
+            }
+            case "search": {
+                settingsHeader("Search bar");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Search bar Fennec", "Di bawah dock",
+                        "dockSearch", true, host::applyDockSearchVisibility);
+                toggleRow(card, "Smart Search kalkulator & konverter",
+                        "Ketik 12*8 atau 10 km ke mil di drawer",
+                        "smartCalc", true, null);
+                toggleRow(card, "Pencarian pintar",
+                        "Alias wa/ig/tt, inisial, fuzzy, aplikasi tersering naik",
+                        "smartSearch", true, () -> {
+                            host.markFilterDirty(); host.applyFilter();
+                        });
+                toggleRow(card, "Web suggestions",
+                        "Saran pencarian web di drawer (DuckDuckGo)",
+                        "webSuggestions", true, null);
+                toggleRow(card, "Cari kontak",
+                        "Kontak ikut muncul saat mencari di drawer",
+                        "searchContacts", true, () -> {
+                            if (host.pref("searchContacts", true)
+                                    && !host.hasPerm(
+                                            Manifest.permission.READ_CONTACTS)) {
+                                host.requestSearchPerms(true);
+                            }
+                        });
+                toggleRow(card, "Cari file",
+                        "Foto, video, audio & unduhan ikut dicari",
+                        "searchFiles", true, () -> {
+                            if (host.pref("searchFiles", true)
+                                    && !host.hasPerm(Manifest.permission
+                                            .READ_MEDIA_IMAGES)) {
+                                host.requestSearchPerms(false);
+                            }
+                        });
+                valueRow(card, "Mesin pencari", searchEngineName(), this::chooseSearchEngine);
+                valueRow(card, "Cari aplikasi", "Buka drawer dengan pencarian",
+                        () -> { closeSettings(); host.openDrawer(true); });
+                break;
+            }
+            case "widgets": {
+                settingsHeader("Widgets");
+                LinearLayout card = settingCard();
+                valueRow(card, "Tambah widget Android",
+                        "Di halaman " + (host.currentHomePage() + 1)
+                                + " · widget asli aplikasi terpasang",
+                        () -> host.showWidgetPicker(host.currentHomePage()));
+                valueRow(card, "Tambah di halaman "
+                                + (2 - host.currentHomePage()), null,
+                        () -> host.showWidgetPicker(1 - host.currentHomePage()));
+                List<MainActivity.WidgetItem> widgets = host.widgetItems();
+                if (widgets.isEmpty()) {
+                    valueRow(card, "Belum ada widget",
+                            "Tekan lama area kosong beranda lalu "
+                                    + "pilih Widget Android", null);
+                } else {
+                    for (MainActivity.WidgetItem w : widgets) {
+                        valueRow(card, host.widgetItemLabel(w),
+                                "Halaman " + (w.page + 1) + " · "
+                                        + w.wDp + "×" + w.hDp
+                                        + "dp · ketuk untuk atur/hapus",
+                                () -> host.showWidgetMenu(w));
+                    }
+                }
+                valueRow(card, "Cara mengatur",
+                        "Tekan lama widget: geser untuk pindah, "
+                                + "lepas untuk ukuran/halaman/hapus. "
+                                + "Widget tidak ikut backup karena ID "
+                                + "widget khusus perangkat ini.", null);
+                break;
+            }
+            case "folders": {
+                settingsHeader("Folders");
+                LinearLayout card = settingCard();
+                valueRow(card, "MainActivity.Folder baru",
+                        "Di halaman " + (host.currentHomePage() + 1)
+                                + " · atau tekan lama aplikasi",
+                        () -> host.createFolderDialog(null, host.currentHomePage()));
+                List<MainActivity.Folder> folderList = host.folders();
+                if (folderList.isEmpty()) {
+                    valueRow(card, "Belum ada folder",
+                            "Buat folder lalu pilih aplikasinya", null);
+                }
+                for (MainActivity.Folder f : folderList) {
+                    final String fid = f.id;
+                    valueRow(card, f.name,
+                            f.pkgs.size() + " aplikasi · halaman "
+                                    + (f.page + 1)
+                                    + " · ketuk untuk kelola",
+                            () -> host.folderMenu(fid));
+                }
+                break;
+            }
+            case "gestures": {
+                settingsHeader("Gestures");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Geser atas", "Buka app drawer",
+                        "gestureSwipeUp", true, null);
+                toggleRow(card, "Geser bawah", "Panel notifikasi dari area atas",
+                        "gestureSwipeDown", true, null);
+                toggleRow(card, "Ketuk dua kali", "Aksi di beranda",
+                        "gestureDoubleTap", true, null);
+                valueRow(card, "Aksi ketuk dua kali",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gestureDoubleTapAction", "sleep")),
+                        () -> chooseGestureAction("Aksi ketuk dua kali",
+                                "gestureDoubleTapAction", "sleep"));
+                toggleRow(card, "Geser kanan", "Aksi dari beranda",
+                        "gestureSwipeRight", true, null);
+                valueRow(card, "Aksi geser kanan",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gestureSwipeRightAction", "none")),
+                        () -> chooseGestureAction("Aksi geser kanan",
+                                "gestureSwipeRightAction", "none"));
+                valueRow(card, "Aksi geser kiri",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gestureSwipeLeftAction", "stats")),
+                        () -> chooseGestureAction("Aksi geser kiri",
+                                "gestureSwipeLeftAction", "stats"));
+                valueRow(card, "Cubit masuk (pinch in)",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gesturePinchInAction", "settings")),
+                        () -> chooseGestureAction("Cubit masuk",
+                                "gesturePinchInAction", "settings"));
+                valueRow(card, "Cubit keluar (pinch out)",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gesturePinchOutAction", "drawer")),
+                        () -> chooseGestureAction("Cubit keluar",
+                                "gesturePinchOutAction", "drawer"));
+                valueRow(card, "Dua jari geser bawah",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gestureTwoDownAction", "notifications")),
+                        () -> chooseGestureAction("Dua jari geser bawah",
+                                "gestureTwoDownAction", "notifications"));
+                valueRow(card, "Dua jari geser atas",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "gestureTwoUpAction", "search")),
+                        () -> chooseGestureAction("Dua jari geser atas",
+                                "gestureTwoUpAction", "search"));
+                toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
+                        "gestureLongPress", true, null);
+                valueRow(card, "Durasi tekan lama",
+                        host.prefs().getInt("longPressMs", 450) + "ms",
+                        () -> chooseInt("Durasi tekan lama (ms)",
+                                new int[]{400, 650, 1000},
+                                host.prefs().getInt("longPressMs", 450), v -> {
+                                    host.prefs().edit().putInt("longPressMs", v).apply();
+                                    showSettingsCategory("gestures");
+                                }));
+                break;
+            }
+            case "backup": {
+                settingsHeader("Backup and restore");
+                LinearLayout card = settingCard();
+                valueRow(card, "Backup layout + pengaturan",
+                        host.csvSet("pinned").size() + " pin halaman 1 · "
+                                + host.csvSet("pinned2").size()
+                                + " pin halaman 2 · "
+                                + host.folders().size() + " folder · "
+                                + host.csvSet("dock").size() + " dock · "
+                                + host.csvSet("hidden").size() + " tersembunyi · "
+                                + "posisi ikon, tema, gestur ikut tersimpan",
+                        host.backupManager()::exportSettings);
+                valueRow(card, "Restore layout + pengaturan",
+                        "Pilih file backup Mora Launcher", host.backupManager()::importSettings);
+                break;
+            }
+            default: {
+                settingsHeader("About");
+                LinearLayout card = settingCard();
+                valueRow(card, "Mora Launcher", "v1.42 · dibuat oleh Mora", null);
+                valueRow(card, "Opening intro",
+                        "Putar lagi animasi pembuka", host::showOpeningIntro);
+                valueRow(card, "Native core", NativeCore.version()
+                        + " · pencarian, ikon, statistik, backup", null);
+                valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
+                valueRow(card, "Jadikan launcher bawaan", null, () -> {
+                    try { host.activity().startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
+                    catch (Exception e) { host.activity().startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+                });
+                break;
+            }
+        }
+    }
+
+    interface RootCallback { void done(boolean ok, String out); }
+
+    void runRoot(String cmd, RootCallback cb) {
+        new Thread(() -> {
+            StringBuilder out = new StringBuilder();
+            boolean ok = false;
+            try {
+                Process proc = new ProcessBuilder("su", "-c", cmd)
+                        .redirectErrorStream(true).start();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) out.append(line).append('\n');
+                }
+                ok = proc.waitFor() == 0;
+            } catch (Exception e) {
+                out.append(String.valueOf(e.getMessage()));
+            }
+            boolean fOk = ok;
+            String fOut = out.toString();
+            host.handler().post(() -> cb.done(fOk, fOut));
+        }, "mora-root").start();
+    }
+
+    void requestRootEcosystem() {
+        rootStatus = "Meminta akses root ke KazeSU…";
+        if ("ecosystem".equals(settingsCategory)) showSettingsCategory("ecosystem");
+        String script = "id; echo __MORA_MODULES__; "
+                + "for d in /data/adb/modules/*/; do "
+                + "[ -f \"$d/module.prop\" ] || continue; "
+                + "mid=$(basename \"$d\"); "
+                + "name=$(grep -m1 '^name=' \"$d/module.prop\" | cut -d= -f2-); "
+                + "ver=$(grep -m1 '^version=' \"$d/module.prop\" | cut -d= -f2-); "
+                + "author=$(grep -m1 '^author=' \"$d/module.prop\" | cut -d= -f2-); "
+                + "dis=0; [ -e \"$d/disable\" ] && dis=1; "
+                + "rem=0; [ -e \"$d/remove\" ] && rem=1; "
+                + "printf '%s\t%s\t%s\t%s\t%s\t%s\n' \"$mid\" \"$name\" \"$ver\" \"$author\" \"$dis\" \"$rem\"; "
+                + "done";
+        runRoot(script, (ok, out) -> {
+            rootGranted = ok && out.contains("uid=0");
+            moraModules.clear();
+            if (rootGranted) {
+                boolean inMods = false;
+                for (String line : out.split("\n")) {
+                    if (line.contains("__MORA_MODULES__")) { inMods = true; continue; }
+                    if (!inMods || line.trim().isEmpty()) continue;
+                    String[] f = line.split("\t", -1);
+                    if (f.length < 6) continue;
+                    String id = f[0].trim(), name = f[1].trim(), author = f[3].trim();
+                    boolean mora = "Mora".equalsIgnoreCase(author)
+                            || name.toLowerCase(Locale.ROOT).contains("mora")
+                            || id.startsWith("mora_") || id.equals("bindhosts")
+                            || id.equals("hybrid_mount") || id.equals("zygisksu")
+                            || id.equals("privacy_shield");
+                    if (mora) moraModules.add(f);
+                }
+                Collections.sort(moraModules,
+                        (a, b) -> a[1].compareToIgnoreCase(b[1]));
+                rootStatus = "Root aktif · " + moraModules.size() + " modul Mora terdeteksi";
+                host.toast("Root aktif, " + moraModules.size() + " modul Mora");
+            } else {
+                rootStatus = "Root ditolak/tidak tersedia · cek izin di KazeSU";
+                host.toast("Akses root ditolak");
+            }
+            if (settingsOpen && "ecosystem".equals(settingsCategory)) {
+                showSettingsCategory("ecosystem");
+            }
+        });
+    }
+
+    void moduleRow(LinearLayout card, String[] m) {
+        String id = m[0].trim(), name = m[1].trim(), ver = m[2].trim();
+        boolean disabled = "1".equals(m[4].trim());
+        boolean remove = "1".equals(m[5].trim());
+        LinearLayout row = new LinearLayout(host.activity());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, host.dp(12), 0, host.dp(12));
+        LinearLayout texts = new LinearLayout(host.activity());
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(sText(name.isEmpty() ? id : name, 16, Color.WHITE, false));
+        texts.addView(sText(id + (ver.isEmpty() ? "" : " · " + ver)
+                        + (remove ? " · akan dihapus saat reboot"
+                        : disabled ? " · nonaktif" : " · aktif"),
+                13, Color.argb(190, 220, 230, 228), false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch sw = new android.widget.Switch(host.activity());
+        sw.setChecked(!disabled && !remove);
+        sw.setEnabled(!remove);
+        sw.setOnCheckedChangeListener((b, checked) -> toggleModule(id, checked));
+        row.addView(sw);
+        card.addView(row);
+    }
+
+    void toggleModule(String id, boolean enable) {
+        if (!id.matches("[A-Za-z0-9_.-]+")) { host.toast("ID modul tidak valid"); return; }
+        String cmd = enable
+                ? "rm -f /data/adb/modules/" + id + "/disable"
+                : "touch /data/adb/modules/" + id + "/disable";
+        runRoot(cmd, (ok, out) -> {
+            host.toast(ok ? (enable ? "Modul diaktifkan, reboot untuk menerapkan"
+                    : "Modul dinonaktifkan, reboot untuk menerapkan")
+                    : "Gagal mengubah modul");
+            requestRootEcosystem();
+        });
+    }
+
+    void openKazeSu() {
+        Intent i = host.activity().getPackageManager().getLaunchIntentForPackage("com.kazesu.manager");
+        if (i != null) host.activity().startActivity(i);
+        else host.toast("KazeSU Manager tidak ditemukan");
+    }
+
+    void confirmRebootRoot() {
+        new AlertDialog.Builder(host.activity())
+                .setTitle("Reboot perangkat?")
+                .setMessage("Perubahan modul Mora diterapkan setelah reboot.")
+                .setPositiveButton("Reboot", (d, w) ->
+                        runRoot("reboot", (ok, out) -> {
+                            if (!ok) host.toast("Reboot gagal, cek izin root");
+                        }))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    String accentName() {
+        if (host.pref("ambientAccent", false) && host.ambientColor() != 0) {
+            return "Ambient wallpaper";
+        }
+        int a = host.accentColor();
+        if (a == Color.rgb(143, 216, 232)) return "Cyan";
+        if (a == Color.rgb(64, 200, 180)) return "Teal";
+        if (a == Color.rgb(255, 200, 90)) return "Emas";
+        return "Pink";
+    }
+
+    void chooseAccent() {
+        String[] names = {"Pink", "Cyan", "Teal", "Emas"};
+        int[] colors = {Color.rgb(255, 92, 138), Color.rgb(143, 216, 232),
+                Color.rgb(64, 200, 180), Color.rgb(255, 200, 90)};
+        host.prettyMenu("Warna aksen", null, names,
+                new String[]{"●", "●", "●", "●"}, which -> {
+                    host.prefs().edit().putInt("accent", colors[which])
+                            .putBoolean("ambientAccent", false).apply();
+                    host.setAmbientColor(0);
+                    host.refreshAdapters();
+                    showSettingsCategory("general");
+                });
+    }
+
+    String searchEngineName() {
+        String url = host.prefs().getString("searchUrl", "https://duckduckgo.com/");
+        if (url.contains("google")) return "Google";
+        if (url.contains("bing")) return "Bing";
+        return "DuckDuckGo";
+    }
+
+    void chooseSearchEngine() {
+        String[] names = {"DuckDuckGo", "Google", "Bing"};
+        String[] urls = {"https://duckduckgo.com/", "https://www.google.com/",
+                "https://www.bing.com/"};
+        host.prettyMenu("Mesin pencari", null, names,
+                new String[]{"⌕", "⌕", "⌕"}, which -> {
+                    host.prefs().edit().putString("searchUrl", urls[which]).apply();
+                    showSettingsCategory("search");
+                });
+    }
+
+    void applySweet2Preset() {
+        host.prefs().edit()
+                .putBoolean("hz120", true)
+                .putBoolean("drawerAnim", true)
+                .putBoolean("batterySaver", false)
+                .putInt("cols", 5)
+                .putInt("iconDp", 56)
+                .putBoolean("labels", true)
+                .putInt("drawerCols", 4)
+                .putInt("drawerIconDp", 62)
+                .putBoolean("suggestions", true)
+                .putBoolean("dockSearch", true)
+                .putBoolean("dockButton", false)
+                .putInt("dockMax", 4)
+                .putBoolean("glanceShow", true)
+                .putBoolean("gestureSwipeUp", true)
+                .putBoolean("gestureSwipeDown", true)
+                .putBoolean("gestureDoubleTap", true)
+                .putBoolean("gestureLongPress", true)
+                .putBoolean("gestureSwipeRight", true)
+                .putString("gestureSwipeRightAction", "none")
+                .putString("gestureSwipeLeftAction", "stats")
+                .putString("gestureDoubleTapAction", "sleep")
+                .putBoolean("freePos", true)
+                .putBoolean("smartSearch", true)
+                .putInt("longPressMs", 450)
+                .apply();
+        host.applyRefreshRate();
+        host.applyGlanceVisibility();
+        host.applyDockSearchVisibility();
+        host.refreshAdapters();
+        host.toast("Preset optimal sweet2 diterapkan");
+        showSettingsCategory("sweet2");
+    }
+
+    interface IntChoice { void pick(int v); }
+
+    void chooseInt(String title, int[] values, int current, IntChoice cb) {
+        String[] labels = new String[values.length];
+        for (int i = 0; i < values.length; i++)
+            labels[i] = values[i] + (values[i] == current ? "  ✓" : "");
+        new AlertDialog.Builder(host.activity()).setTitle(title)
+                .setItems(labels, (d, which) -> cb.pick(values[which])).show();
+    }
+
+    void chooseClockStyle() {
+        int current = host.clockStyle();
+        String[] labels = new String[host.clockStyleNames().length];
+        String[] icons = new String[host.clockStyleNames().length];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = host.clockStyleNames()[i] + (i == current ? "  ✓" : "");
+            icons[i] = i == 0 ? "◷" : String.valueOf(i);
+        }
+        host.prettyMenu("Style jam",
+                "Default tetap tampilan sekarang, lainnya opsi kostumisasi",
+                labels, icons, which -> {
+                    host.setClockStyle(which);
+                    if (settingsOpen && ("home".equals(settingsCategory)
+                            || "glance".equals(settingsCategory))) {
+                        showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    void chooseWallpaperBlur() {
+        String[] names = {"Mati", "Otomatis (drawer/menu)", "Selalu"};
+        host.prettyMenu("Wallpaper blur",
+                host.crossBlurEnabled()
+                        ? "Blur sistem di belakang launcher"
+                        : "Blur sistem nonaktif di ROM/hemat baterai",
+                names, new String[]{"○", "◐", "●"}, which -> {
+                    host.prefs().edit().putInt("wallpaperBlurMode", which).apply();
+                    host.applySurfaceTranslucency();
+                    host.refreshWallpaperBlur();
+                    if (settingsOpen && settingsCategory != null) {
+                        showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    void chooseWallpaperBlurRadius() {
+        int[] values = {20, 40, 70};
+        String[] names = {"Lembut (20)", "Sedang (40)", "Kuat (70)"};
+        host.prettyMenu("Kekuatan blur", null, names,
+                new String[]{"○", "◐", "●"}, which -> {
+                    host.prefs().edit().putInt("wallpaperBlurRadius",
+                            values[which]).apply();
+                    host.resetBlurRadius();
+                    host.refreshWallpaperBlur();
+                    if (settingsOpen && settingsCategory != null) {
+                        showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    void chooseIconPack() {
+        host.toast("Mencari icon pack terpasang…");
+        host.iconExecutor().execute(() -> {
+            List<String[]> packs = host.discoverIconPacks();
+            host.handler().post(() -> {
+                List<String> labels = new ArrayList<>();
+                labels.add("Mono GrapheneOS"
+                        + (host.iconPackPkg().isEmpty() && host.monoIcons()
+                                ? "  ✓" : ""));
+                labels.add("Ikon asli"
+                        + (host.iconPackPkg().isEmpty() && !host.monoIcons()
+                                ? "  ✓" : ""));
+                for (String[] pack : packs) {
+                    labels.add(pack[1]
+                            + (pack[0].equals(host.iconPackPkg()) ? "  ✓" : ""));
+                }
+                String title = packs.isEmpty()
+                        ? "Tema ikon (tidak ada icon pack terpasang)"
+                        : "Tema ikon / icon pack";
+                new AlertDialog.Builder(host.activity())
+                        .setTitle(title)
+                        .setItems(labels.toArray(new String[0]),
+                                (d, which) -> {
+                                    if (which == 0) {
+                                        host.setIconThemeChoice(true, "");
+                                    } else if (which == 1) {
+                                        host.setIconThemeChoice(false, "");
+                                    } else {
+                                        String[] pack = packs.get(which - 2);
+                                        host.setIconThemeChoice(false, pack[0]);
+                                    }
+                                    if (settingsOpen
+                                            && settingsCategory != null) {
+                                        showSettingsCategory(
+                                                settingsCategory);
+                                    }
+                                })
+                        .show();
+            });
+        });
+    }
+
+    void chooseGestureAction(String title, String key, String def) {
+        String[] actions = {"none", "sleep", "drawer", "search",
+                "notifications", "settings", "stats", "hidden"};
+        String[] labels = new String[actions.length];
+        String current = host.prefs().getString(key, def);
+        for (int i = 0; i < actions.length; i++) {
+            labels[i] = host.gestureActionLabel(actions[i])
+                    + (actions[i].equals(current) ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(host.activity()).setTitle(title)
+                .setItems(labels, (d, which) -> {
+                    host.prefs().edit().putString(key, actions[which]).apply();
+                    showSettingsCategory("gestures");
+                }).show();
+    }
+
+    void chooseBadgeStyle() {
+        String[] names = {"Angka", "Titik saja", "Mati"};
+        String[] labels = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            labels[i] = names[i] + (i == host.badgeStyle() ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(host.activity()).setTitle("Gaya badge notifikasi")
+                .setItems(labels, (d, which) -> {
+                    host.prefs().edit().putInt("badgeStyle", which).apply();
+                    host.refreshBadges();
+                    host.refreshHome();
+                    if (settingsOpen) showSettingsCategory(settingsCategory);
+                }).show();
+    }
+
+    void chooseIconShape() {
+        String[] names = {"Bulat", "Squircle", "Kotak membulat",
+                "Tetes", "Segi enam", "Kotak"};
+        String[] labels = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            labels[i] = names[i] + (i == host.iconShape() ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(host.activity()).setTitle("Bentuk ikon")
+                .setItems(labels, (d, which) -> {
+                    host.prefs().edit().putInt("iconShape", which).apply();
+                    host.applyIconTheme();
+                    if (settingsOpen) showSettingsCategory(settingsCategory);
+                }).show();
+    }
+}

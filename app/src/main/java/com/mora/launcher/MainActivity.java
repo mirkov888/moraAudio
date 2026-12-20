@@ -111,7 +111,7 @@ import java.util.concurrent.Executors;
  * on Snapdragon 732G / Adreno 618 (819 driver kit).
  */
 public class MainActivity extends Activity
-        implements BackupManager.Host {
+        implements BackupManager.Host, SettingsScreens.Host {
 
     static class AppEntry {
         String label, pkg, cls;
@@ -214,6 +214,7 @@ public class MainActivity extends Activity
 
     private SharedPreferences prefs;
     private BackupManager backupManager;
+    private SettingsScreens settingsScreens;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
     // v1.38: cache ikon dibatasi byte (24MB), bukan jumlah entri.
@@ -273,12 +274,6 @@ public class MainActivity extends Activity
     private float multiSpan0 = 0f;
     private float multiCentroidY0 = 0f;
     private LinearLayout webSearchBar;
-    private LinearLayout settingsPage, settingsContent;
-    private boolean settingsOpen = false;
-    private String settingsCategory = null;
-    private boolean rootGranted = false;
-    private String rootStatus = "Belum diminta · ketuk untuk minta akses root";
-    private final List<String[]> moraModules = new ArrayList<>();
     private ImageView webSearchIcon;
     private GridView drawerGrid;
     private FrameLayout homeCanvas;
@@ -373,7 +368,7 @@ public class MainActivity extends Activity
         t.setDaemon(true);
         return t;
     });
-    private final Runnable tickRunnable = this::tickClock;
+    private final Runnable tickRunnable = this::tickClockInternal;
     // v1.33: widget cuaca, blur wallpaper, icon pack eksternal.
     private GradientDrawable drawerBgRef, statsBgRef;
     private int appliedBlurRadius = -1;
@@ -394,15 +389,15 @@ public class MainActivity extends Activity
     private String iconPackUpon = null;
     private float iconPackScale = 1f;
 
-    private int cols() { return prefs.getInt("cols", 5); }
-    private int iconDp() { return prefs.getInt("iconDp", 56); }
+    private int homeCols() { return prefs.getInt("cols", 5); }
+    private int homeIconDp() { return prefs.getInt("iconDp", 56); }
     private boolean showLabels() { return prefs.getBoolean("labels", true); }
     private boolean drawerAsGrid() { return prefs.getBoolean("drawerGrid", true); }
-    private int drawerCols() { return prefs.getInt("drawerCols", 4); }
-    private int drawerIconDp() { return prefs.getInt("drawerIconDp", 62); }
+    private int drawerColumnCount() { return prefs.getInt("drawerCols", 4); }
+    private int drawerIconSizeDp() { return prefs.getInt("drawerIconDp", 62); }
     private int ambientColor = 0;
-    private int accentColor() {
-        if (pref("ambientAccent", false) && ambientColor != 0) {
+    private int currentAccentColor() {
+        if (prefInternal("ambientAccent", false) && ambientColor != 0) {
             return ambientColor;
         }
         return prefs.getInt("accent", Color.rgb(255, 92, 138));
@@ -411,8 +406,8 @@ public class MainActivity extends Activity
     /** Aksen ambient ala Smart Launcher: warna utama wallpaper
      *  (WallpaperColors, tanpa izin), kecerahan dijepit supaya
      *  tetap terbaca sebagai aksen di UI gelap/terang. */
-    private void refreshAmbientColor() {
-        if (!pref("ambientAccent", false)) { ambientColor = 0; return; }
+    private void refreshAmbientColorInternal() {
+        if (!prefInternal("ambientAccent", false)) { ambientColor = 0; return; }
         try {
             android.app.WallpaperColors colors = WallpaperManager
                     .getInstance(this).getWallpaperColors(
@@ -427,18 +422,18 @@ public class MainActivity extends Activity
             if (next != ambientColor) {
                 ambientColor = next;
                 if (home != null) {
-                    updatePageDots();
+                    updatePageDotsInternal();
                     buildDrawerTabs();
-                    buildCategoryBubbles();
-                    refreshBadges();
+                    buildCategoryBubblesInternal();
+                    refreshBadgeViews();
                 }
             }
         } catch (Exception ignored) { }
     }
-    private boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
-    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private boolean prefInternal(String k, boolean def) { return prefs.getBoolean(k, def); }
+    private int dpInternal(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private Set<String> csvSet(String key) {
+    private Set<String> csvSetInternal(String key) {
         String s = prefs.getString(key, "");
         Set<String> out = new LinkedHashSet<>();
         if (s != null && !s.isEmpty()) out.addAll(Arrays.asList(s.split(",")));
@@ -452,6 +447,7 @@ public class MainActivity extends Activity
         super.onCreate(saved);
         prefs = getSharedPreferences("mora_launcher", MODE_PRIVATE);
         backupManager = new BackupManager(this);
+        settingsScreens = new SettingsScreens(this);
         widgetManager = AppWidgetManager.getInstance(this);
         widgetHost = new AppWidgetHost(this, WIDGET_HOST_ID);
         restorePendingWidget();
@@ -460,27 +456,27 @@ public class MainActivity extends Activity
         migrateV123();
         migrateV126();
         applyEdgeToEdge();
-        applyRefreshRate();
+        applyRefreshRateInternal();
         buildUi();
-        refreshAmbientColor();
-        buildCategoryBubbles();
-        applyGlanceVisibility();
-        applyDockSearchVisibility();
-        applySurfaceTranslucency();
-        refreshWallpaperBlur();
+        refreshAmbientColorInternal();
+        buildCategoryBubblesInternal();
+        applyGlanceVisibilityInternal();
+        applyDockSearchVisibilityInternal();
+        updateSurfaceTranslucency();
+        updateWallpaperBlur();
         preloadIconPackAsync();
         maybeRefreshWeather();
-        loadAppsAsync();
+        loadAppsAsyncInternal();
         registerPkgReceiver();
         DotService.listener = () -> {
             if (refreshScheduled) return;
             refreshScheduled = true;
             handler.postDelayed(() -> {
                 refreshScheduled = false;
-                refreshBadges();
+                refreshBadgeViews();
             }, 400);
         };
-        tickClock();
+        tickClockInternal();
         showOpeningIntroIfFirstLaunch();
     }
 
@@ -494,12 +490,12 @@ public class MainActivity extends Activity
     private void showOpeningIntroIfFirstLaunch() {
         if (prefs.getBoolean("introV127Shown", false)) return;
         prefs.edit().putBoolean("introV127Shown", true).commit();
-        showOpeningIntro();
+        showOpeningIntroInternal();
     }
 
     private TextView introText(String value, float sp, int color,
             boolean bold) {
-        TextView t = text(value, sp, color, bold);
+        TextView t = makeText(value, sp, color, bold);
         t.setShadowLayer(0, 0, 0, 0);
         t.setGravity(Gravity.CENTER);
         return t;
@@ -507,7 +503,7 @@ public class MainActivity extends Activity
 
     private void introEnter(View v, long delay, float fromY) {
         v.setAlpha(0f);
-        v.setTranslationY(dp(fromY));
+        v.setTranslationY(dpInternal(fromY));
         v.animate().alpha(1f).translationY(0f)
                 .setStartDelay(delay).setDuration(520)
                 .setInterpolator(new DecelerateInterpolator(1.6f)).start();
@@ -516,7 +512,7 @@ public class MainActivity extends Activity
     /** Rekreasi native preview intro: ikon anime + ring/glow,
      *  judul Mora LAUNCHER, tagline, lalu fade ke beranda.
      *  Transform/alpha saja, ringan di 120Hz; ketuk = skip. */
-    private void showOpeningIntro() {
+    private void showOpeningIntroInternal() {
         if (introOpen || rootView == null) return;
         introOpen = true;
         handler.removeCallbacks(longPressRunnable);
@@ -540,7 +536,7 @@ public class MainActivity extends Activity
         java.util.Random random = new java.util.Random(127L);
         for (int i = 0; i < 42; i++) {
             View dot = new View(this);
-            int size = dp(2f + random.nextFloat() * 2.5f);
+            int size = dpInternal(2f + random.nextFloat() * 2.5f);
             GradientDrawable dotBg = new GradientDrawable();
             dotBg.setShape(GradientDrawable.OVAL);
             dotBg.setColor(particleColors[i % particleColors.length]);
@@ -553,7 +549,7 @@ public class MainActivity extends Activity
             overlay.addView(dot, lp);
             float baseAlpha = dot.getAlpha();
             dot.animate().alpha(Math.max(0.12f, baseAlpha * 0.35f))
-                    .translationY(-dp(10 + random.nextInt(18)))
+                    .translationY(-dpInternal(10 + random.nextInt(18)))
                     .setStartDelay(random.nextInt(900))
                     .setDuration(1600 + random.nextInt(900))
                     .setInterpolator(new DecelerateInterpolator())
@@ -566,8 +562,8 @@ public class MainActivity extends Activity
         FrameLayout.LayoutParams columnLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        columnLp.leftMargin = dp(32);
-        columnLp.rightMargin = dp(32);
+        columnLp.leftMargin = dpInternal(32);
+        columnLp.rightMargin = dpInternal(32);
         overlay.addView(column, columnLp);
 
         FrameLayout iconWrap = new FrameLayout(this);
@@ -576,15 +572,15 @@ public class MainActivity extends Activity
         glowBg.setShape(GradientDrawable.OVAL);
         glowBg.setColor(Color.argb(70, 255, 143, 181));
         glow.setBackground(glowBg);
-        iconWrap.addView(glow, new FrameLayout.LayoutParams(dp(164), dp(164),
+        iconWrap.addView(glow, new FrameLayout.LayoutParams(dpInternal(164), dpInternal(164),
                 Gravity.CENTER));
         View ring = new View(this);
         GradientDrawable ringBg = new GradientDrawable();
         ringBg.setShape(GradientDrawable.OVAL);
         ringBg.setColor(Color.TRANSPARENT);
-        ringBg.setStroke(dp(2), Color.argb(190, 255, 143, 181));
+        ringBg.setStroke(dpInternal(2), Color.argb(190, 255, 143, 181));
         ring.setBackground(ringBg);
-        iconWrap.addView(ring, new FrameLayout.LayoutParams(dp(150), dp(150),
+        iconWrap.addView(ring, new FrameLayout.LayoutParams(dpInternal(150), dpInternal(150),
                 Gravity.CENTER));
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_launcher);
@@ -593,18 +589,18 @@ public class MainActivity extends Activity
         icon.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline outline) {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
-                        dp(30));
+                        dpInternal(30));
             }
         });
-        iconWrap.addView(icon, new FrameLayout.LayoutParams(dp(132), dp(132),
+        iconWrap.addView(icon, new FrameLayout.LayoutParams(dpInternal(132), dpInternal(132),
                 Gravity.CENTER));
-        column.addView(iconWrap, new LinearLayout.LayoutParams(dp(176), dp(176)));
+        column.addView(iconWrap, new LinearLayout.LayoutParams(dpInternal(176), dpInternal(176)));
 
         TextView title = introText("Mora", 54, Color.WHITE, true);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.topMargin = dp(22);
+        titleLp.topMargin = dpInternal(22);
         column.addView(title, titleLp);
 
         TextView subtitle = introText("LAUNCHER", 20,
@@ -615,13 +611,13 @@ public class MainActivity extends Activity
         View divider = new View(this);
         GradientDrawable dividerBg = new GradientDrawable();
         dividerBg.setColor(Color.rgb(255, 92, 138));
-        dividerBg.setCornerRadius(dp(999));
+        dividerBg.setCornerRadius(dpInternal(999));
         divider.setBackground(dividerBg);
         LinearLayout.LayoutParams dividerLp =
-                new LinearLayout.LayoutParams(dp(84), dp(4));
+                new LinearLayout.LayoutParams(dpInternal(84), dpInternal(4));
         dividerLp.gravity = Gravity.CENTER_HORIZONTAL;
-        dividerLp.topMargin = dp(18);
-        dividerLp.bottomMargin = dp(18);
+        dividerLp.topMargin = dpInternal(18);
+        dividerLp.bottomMargin = dpInternal(18);
         column.addView(divider, dividerLp);
 
         TextView tagline = introText("Ringan  \u2022  Smooth  \u2022  120Hz",
@@ -632,7 +628,7 @@ public class MainActivity extends Activity
         LinearLayout.LayoutParams authorLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        authorLp.topMargin = dp(6);
+        authorLp.topMargin = dpInternal(6);
         column.addView(author, authorLp);
 
         LinearLayout dots = new LinearLayout(this);
@@ -642,7 +638,7 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         dotsLp.gravity = Gravity.CENTER_HORIZONTAL;
-        dotsLp.topMargin = dp(28);
+        dotsLp.topMargin = dpInternal(28);
         column.addView(dots, dotsLp);
         for (int i = 0; i < 3; i++) {
             View dot = new View(this);
@@ -651,11 +647,11 @@ public class MainActivity extends Activity
             dotBg.setColor(Color.rgb(255, 92, 138));
             dot.setBackground(dotBg);
             LinearLayout.LayoutParams lp =
-                    new LinearLayout.LayoutParams(dp(9), dp(9));
-            lp.leftMargin = dp(5);
-            lp.rightMargin = dp(5);
+                    new LinearLayout.LayoutParams(dpInternal(9), dpInternal(9));
+            lp.leftMargin = dpInternal(5);
+            lp.rightMargin = dpInternal(5);
             dots.addView(dot, lp);
-            dot.animate().translationY(-dp(7)).setStartDelay(500 + i * 160L)
+            dot.animate().translationY(-dpInternal(7)).setStartDelay(500 + i * 160L)
                     .setDuration(420)
                     .setInterpolator(new DecelerateInterpolator())
                     .withEndAction(() -> dot.animate().translationY(0f)
@@ -745,11 +741,11 @@ public class MainActivity extends Activity
             @Override public void onLayoutChange(View v, int l, int t, int r, int b,
                     int ol, int ot, int orr, int ob) {
                 v.removeOnLayoutChangeListener(this);
-                rebuildHomeCanvas();
+                rebuildHomeCanvasInternal();
             }
         });
         homeCanvas.requestLayout();
-        homeCanvas.post(this::rebuildHomeCanvas);
+        homeCanvas.post(this::rebuildHomeCanvasInternal);
     }
 
     /** v1.23: geser kanan default lama (pencarian = drawer) dimatikan,
@@ -838,8 +834,8 @@ public class MainActivity extends Activity
     private void applyInsets() {
         int bottom = Math.max(navInset, imeInset);
         if (home != null) {
-            home.setPadding(dp(18), statusInset + dp(44), dp(18),
-                    bottom + dp(14));
+            home.setPadding(dpInternal(18), statusInset + dpInternal(44), dpInternal(18),
+                    bottom + dpInternal(14));
         }
         if (drawer != null) {
             // Background teal tetap penuh sampai bawah (di belakang
@@ -848,22 +844,22 @@ public class MainActivity extends Activity
             // sebagian ROM bernilai 0/kecil, tanpa ini baris ikon
             // paling bawah kepotong di tepi layar (v1.20).
             int gesture = imeInset > 0 ? bottom
-                    : Math.max(bottom, dp(20));
-            drawer.setPadding(dp(14), statusInset + dp(10), dp(14),
-                    gesture + dp(20));
+                    : Math.max(bottom, dpInternal(20));
+            drawer.setPadding(dpInternal(14), statusInset + dpInternal(10), dpInternal(14),
+                    gesture + dpInternal(20));
         }
         if (statsContent != null) {
-            statsContent.setPadding(dp(18), statusInset + dp(28), dp(18),
-                    bottom + dp(24));
+            statsContent.setPadding(dpInternal(18), statusInset + dpInternal(28), dpInternal(18),
+                    bottom + dpInternal(24));
         }
-        if (settingsContent != null) {
-            settingsContent.setPadding(dp(18), statusInset + dp(48), dp(18),
-                    bottom + dp(28));
+        if (settingsScreens.content() != null) {
+            settingsScreens.content().setPadding(dpInternal(18), statusInset + dpInternal(48), dpInternal(18),
+                    bottom + dpInternal(28));
         }
     }
 
     /** sweet2 panel is 120Hz: ask SurfaceFlinger for the 120Hz mode. */
-    private void applyRefreshRate() {
+    private void applyRefreshRateInternal() {
         try {
             Window w = getWindow();
             WindowManager.LayoutParams lp = w.getAttributes();
@@ -897,18 +893,18 @@ public class MainActivity extends Activity
     private GradientDrawable glass(int alpha, float radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(Color.argb(alpha, 18, 16, 28));
-        g.setCornerRadius(dp(radiusDp));
-        g.setStroke(dp(1), Color.argb(70, 255, 255, 255));
+        g.setCornerRadius(dpInternal(radiusDp));
+        g.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
         return g;
     }
 
-    private TextView text(String s, float sp, int color, boolean bold) {
+    private TextView makeText(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        t.setShadowLayer(dp(2), 0, dp(1), Color.argb(160, 0, 0, 0));
+        t.setShadowLayer(dpInternal(2), 0, dpInternal(1), Color.argb(160, 0, 0, 0));
         return t;
     }
 
@@ -933,7 +929,7 @@ public class MainActivity extends Activity
 
         home = new LinearLayout(this);
         home.setOrientation(LinearLayout.VERTICAL);
-        home.setPadding(dp(18), dp(44), dp(18), dp(14));
+        home.setPadding(dpInternal(18), dpInternal(44), dpInternal(18), dpInternal(14));
 
         // Style jam bisa diganti di Settings > Home screen / At a
         // Glance atau menu tekan lama. Default (0) persis tampilan
@@ -946,39 +942,39 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         applyClockStyle();
 
-        glanceView = text("", 13, Color.argb(220, 255, 255, 255), false);
+        glanceView = makeText("", 13, Color.argb(220, 255, 255, 255), false);
         glanceView.setBackground(glass(90, 20));
-        glanceView.setPadding(dp(14), dp(10), dp(14), dp(10));
+        glanceView.setPadding(dpInternal(14), dpInternal(10), dpInternal(14), dpInternal(10));
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gp.topMargin = dp(12);
+        gp.topMargin = dpInternal(12);
         home.addView(glanceView, gp);
         glanceView.setContentDescription("Widget jam dan cuaca Mora");
         glanceView.setOnClickListener(v -> {
-            if (pref("widgetWeather", true)
-                    && !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                requestWeatherPerm();
-            } else if (pref("widgetWeather", true)
+            if (prefInternal("widgetWeather", true)
+                    && !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                requestWeatherPermission();
+            } else if (prefInternal("widgetWeather", true)
                     && (weatherError != null || weatherStale())) {
-                refreshWeather(true);
+                refreshWeatherInternal(true);
                 toast("Memperbarui cuaca…");
             } else {
-                openSettings();
+                settingsScreens.openSettings();
             }
         });
         glanceView.setOnLongClickListener(v -> {
-            openSettings();
+            settingsScreens.openSettings();
             return true;
         });
 
-        TextView searchPill = text("  Cari aplikasi…", 15, Color.argb(210, 255, 255, 255), false);
+        TextView searchPill = makeText("  Cari aplikasi…", 15, Color.argb(210, 255, 255, 255), false);
         searchPill.setBackground(glass(110, 28));
-        searchPill.setPadding(dp(16), dp(12), dp(16), dp(12));
+        searchPill.setPadding(dpInternal(16), dpInternal(12), dpInternal(16), dpInternal(12));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = dp(14);
+        sp.topMargin = dpInternal(14);
         home.addView(searchPill, sp);
-        searchPill.setOnClickListener(v -> openDrawer(true));
+        searchPill.setOnClickListener(v -> openDrawerInternal(true));
 
         // Canvas posisi bebas: ikon beranda bisa di-drag ke mana pun
         // (tekan lama lalu geser), posisi tersimpan per aplikasi.
@@ -987,7 +983,7 @@ public class MainActivity extends Activity
         homeCanvas.setClipToPadding(false);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        fp.topMargin = dp(10);
+        fp.topMargin = dpInternal(10);
         home.addView(homeCanvas, fp);
 
         // Gelembung kategori ala Smart Launcher (opsional, default
@@ -998,7 +994,7 @@ public class MainActivity extends Activity
         categoryBubblesRow = new LinearLayout(this);
         categoryBubblesRow.setOrientation(LinearLayout.HORIZONTAL);
         categoryBubblesRow.setGravity(Gravity.CENTER);
-        categoryBubblesRow.setPadding(dp(2), dp(4), dp(2), dp(2));
+        categoryBubblesRow.setPadding(dpInternal(2), dpInternal(4), dpInternal(2), dpInternal(2));
         categoryBubblesScroll.addView(categoryBubblesRow);
         home.addView(categoryBubblesScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1013,25 +1009,25 @@ public class MainActivity extends Activity
             final int page = i;
             View dot = new View(this);
             LinearLayout.LayoutParams dlp =
-                    new LinearLayout.LayoutParams(dp(8), dp(8));
-            dlp.leftMargin = dp(5);
-            dlp.rightMargin = dp(5);
-            dlp.topMargin = dp(8);
-            dlp.bottomMargin = dp(8);
+                    new LinearLayout.LayoutParams(dpInternal(8), dpInternal(8));
+            dlp.leftMargin = dpInternal(5);
+            dlp.rightMargin = dpInternal(5);
+            dlp.topMargin = dpInternal(8);
+            dlp.bottomMargin = dpInternal(8);
             dot.setLayoutParams(dlp);
-            dot.setOnClickListener(v -> setHomePage(page, true));
+            dot.setOnClickListener(v -> setHomePageInternal(page, true));
             pageDots.addView(dot);
         }
         home.addView(pageDots, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        updatePageDots();
+        updatePageDotsInternal();
 
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
         dockRow.setGravity(Gravity.CENTER);
         dockRow.setBackground(glass(120, 30));
-        dockRow.setPadding(dp(8), dp(8), dp(8), dp(8));
+        dockRow.setPadding(dpInternal(8), dpInternal(8), dpInternal(8), dpInternal(8));
         home.addView(dockRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1042,24 +1038,24 @@ public class MainActivity extends Activity
         webSearchBar.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable webBg = new GradientDrawable();
         webBg.setColor(Color.argb(238, 26, 31, 33));
-        webBg.setCornerRadius(dp(999));
+        webBg.setCornerRadius(dpInternal(999));
         webSearchBar.setBackground(webBg);
-        webSearchBar.setPadding(dp(18), dp(12), dp(18), dp(12));
+        webSearchBar.setPadding(dpInternal(18), dpInternal(12), dpInternal(18), dpInternal(12));
         webSearchBar.setContentDescription("Cari di Fennec");
         webSearchIcon = new ImageView(this);
         webSearchIcon.setImageResource(android.R.drawable.ic_menu_search);
         webSearchIcon.setColorFilter(Color.rgb(143, 216, 232));
-        webSearchBar.addView(webSearchIcon, new LinearLayout.LayoutParams(dp(30), dp(30)));
-        TextView webLabel = text("Cari di Fennec", 15, Color.argb(200, 255, 255, 255), false);
+        webSearchBar.addView(webSearchIcon, new LinearLayout.LayoutParams(dpInternal(30), dpInternal(30)));
+        TextView webLabel = makeText("Cari di Fennec", 15, Color.argb(200, 255, 255, 255), false);
         webLabel.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams webLabelLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        webLabelLp.leftMargin = dp(14);
+        webLabelLp.leftMargin = dpInternal(14);
         webSearchBar.addView(webLabel, webLabelLp);
         webSearchBar.setOnClickListener(v -> openFennecSearch());
         LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        webLp.topMargin = dp(10);
+        webLp.topMargin = dpInternal(10);
         home.addView(webSearchBar, webLp);
 
         root.addView(home, new FrameLayout.LayoutParams(
@@ -1067,22 +1063,22 @@ public class MainActivity extends Activity
 
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
-        drawer.setPadding(dp(14), dp(10), dp(14), dp(36));
+        drawer.setPadding(dpInternal(14), dpInternal(10), dpInternal(14), dpInternal(36));
         GradientDrawable drawerBg = new GradientDrawable();
         drawerBgRef = drawerBg;
         drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
-        drawerBg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
+        drawerBg.setCornerRadii(new float[]{dpInternal(28), dpInternal(28), dpInternal(28), dpInternal(28), 0, 0, 0, 0});
         drawer.setBackground(drawerBg);
         drawer.setVisibility(View.GONE);
 
         View handle = new View(this);
         GradientDrawable handleBg = new GradientDrawable();
         handleBg.setColor(Color.argb(220, 255, 255, 255));
-        handleBg.setCornerRadius(dp(3));
+        handleBg.setCornerRadius(dpInternal(3));
         handle.setBackground(handleBg);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dpInternal(38), dpInternal(4));
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = dp(10);
+        handleLp.bottomMargin = dpInternal(10);
         drawer.addView(handle, handleLp);
 
         FrameLayout searchWrap = new FrameLayout(this);
@@ -1090,15 +1086,15 @@ public class MainActivity extends Activity
         searchBox.setHint("Search web and more");
         // Sebesar search bar Lawnchair: pill 64dp, teks 18sp.
         searchBox.setTextSize(18);
-        searchBox.setMinHeight(dp(64));
+        searchBox.setMinHeight(dpInternal(64));
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
         GradientDrawable searchBg = new GradientDrawable();
         searchBg.setColor(Color.rgb(43, 47, 49));
-        searchBg.setCornerRadius(dp(999));
+        searchBg.setCornerRadius(dpInternal(999));
         searchBox.setBackground(searchBg);
-        searchBox.setPadding(dp(62), dp(14), dp(22), dp(14));
+        searchBox.setPadding(dpInternal(62), dpInternal(14), dpInternal(22), dpInternal(14));
         searchBox.setSingleLine(true);
         searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -1108,7 +1104,7 @@ public class MainActivity extends Activity
         searchBox.setSelectAllOnFocus(true);
         searchBox.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilter(); }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilterInternal(); }
             public void afterTextChanged(Editable s) { }
         });
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
@@ -1118,13 +1114,13 @@ public class MainActivity extends Activity
             return true;
         });
         searchWrap.addView(searchBox, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(64)));
         ImageView searchIcon = new ImageView(this);
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(Color.rgb(143, 216, 232));
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(28), dp(28));
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dpInternal(28), dpInternal(28));
         iconLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
-        iconLp.leftMargin = dp(22);
+        iconLp.leftMargin = dpInternal(22);
         searchWrap.addView(searchIcon, iconLp);
         drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1142,7 +1138,7 @@ public class MainActivity extends Activity
         drawerContent.setOrientation(LinearLayout.VERTICAL);
         // Padding bawah besar: baris terakhir harus bisa scroll
         // sampai utuh di atas gesture bar, tidak kepotong (v1.20).
-        drawerContent.setPadding(0, dp(18), 0, dp(28));
+        drawerContent.setPadding(0, dpInternal(18), 0, dpInternal(28));
         drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1157,7 +1153,7 @@ public class MainActivity extends Activity
         drawerTabsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         drawerTabsRow = new LinearLayout(this);
         drawerTabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        drawerTabsRow.setPadding(dp(2), dp(2), dp(2), dp(6));
+        drawerTabsRow.setPadding(dpInternal(2), dpInternal(2), dpInternal(2), dpInternal(6));
         drawerTabsScroll.addView(drawerTabsRow);
         drawerContent.addView(drawerTabsScroll,
                 new LinearLayout.LayoutParams(
@@ -1171,23 +1167,23 @@ public class MainActivity extends Activity
         drawerContent.addView(suggestionsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        allAppsLabel = text("All apps", 15, Color.WHITE, false);
+        allAppsLabel = makeText("All apps", 15, Color.WHITE, false);
         allAppsLabel.setShadowLayer(0, 0, 0, 0);
         allAppsLabel.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        allLp.topMargin = dp(16);
-        allLp.bottomMargin = dp(4);
+        allLp.topMargin = dpInternal(16);
+        allLp.bottomMargin = dpInternal(4);
         drawerContent.addView(allAppsLabel, allLp);
 
-        emptySearchLabel = text("", 15, Color.argb(210, 220, 240, 242), false);
+        emptySearchLabel = makeText("", 15, Color.argb(210, 220, 240, 242), false);
         emptySearchLabel.setShadowLayer(0, 0, 0, 0);
         emptySearchLabel.setGravity(Gravity.CENTER);
         emptySearchLabel.setVisibility(View.GONE);
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        emptyLp.topMargin = dp(18);
-        emptyLp.bottomMargin = dp(6);
+        emptyLp.topMargin = dpInternal(18);
+        emptyLp.bottomMargin = dpInternal(6);
         drawerContent.addView(emptySearchLabel, emptyLp);
 
         localSearchBox = new LinearLayout(this);
@@ -1196,7 +1192,7 @@ public class MainActivity extends Activity
         LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lsLp.topMargin = dp(6);
+        lsLp.topMargin = dpInternal(6);
         drawerContent.addView(localSearchBox, lsLp);
 
         webSuggestBox = new LinearLayout(this);
@@ -1204,13 +1200,13 @@ public class MainActivity extends Activity
         webSuggestBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wsLp.topMargin = dp(6);
+        wsLp.topMargin = dpInternal(6);
         drawerContent.addView(webSuggestBox, wsLp);
 
         drawerGrid = new GridView(this);
         drawerGrid.setNumColumns(4);
-        drawerGrid.setVerticalSpacing(dp(26));
-        drawerGrid.setHorizontalSpacing(dp(4));
+        drawerGrid.setVerticalSpacing(dpInternal(26));
+        drawerGrid.setHorizontalSpacing(dpInternal(4));
         drawerGrid.setSelector(android.R.color.transparent);
         drawerGrid.setFastScrollEnabled(false);
         drawerGrid.setVerticalScrollBarEnabled(false);
@@ -1221,7 +1217,7 @@ public class MainActivity extends Activity
         drawerGrid.setAdapter(drawerAdapter);
         LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dgp.topMargin = dp(8);
+        dgp.topMargin = dpInternal(8);
         drawerContent.addView(drawerGrid, dgp);
 
         root.addView(drawer, new FrameLayout.LayoutParams(
@@ -1234,7 +1230,7 @@ public class MainActivity extends Activity
                 new GestureDetector.SimpleOnGestureListener() {
                     @Override public boolean onDown(MotionEvent e) { return true; }
                     @Override public boolean onDoubleTap(MotionEvent e) {
-                        if (!drawerOpen && pref("gestureDoubleTap", true)) { performGestureAction(prefs.getString("gestureDoubleTapAction", "sleep")); return true; }
+                        if (!drawerOpen && prefInternal("gestureDoubleTap", true)) { performGestureAction(prefs.getString("gestureDoubleTapAction", "sleep")); return true; }
                         return false;
                     }
                 });
@@ -1242,17 +1238,18 @@ public class MainActivity extends Activity
 
         buildStatsPage(root);
 
-        settingsPage = new LinearLayout(this);
+        LinearLayout settingsPage = new LinearLayout(this);
         settingsPage.setOrientation(LinearLayout.VERTICAL);
         settingsPage.setBackgroundColor(Color.rgb(13, 21, 18));
         settingsPage.setVisibility(View.GONE);
         ScrollView settingsScroll = new ScrollView(this);
-        settingsContent = new LinearLayout(this);
+        LinearLayout settingsContent = new LinearLayout(this);
         settingsContent.setOrientation(LinearLayout.VERTICAL);
-        settingsContent.setPadding(dp(18), dp(48), dp(18), dp(28));
+        settingsContent.setPadding(dpInternal(18), dpInternal(48), dpInternal(18), dpInternal(28));
         settingsScroll.addView(settingsContent);
         settingsPage.addView(settingsScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        settingsScreens.attach(settingsPage, settingsContent);
         root.addView(settingsPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1274,31 +1271,31 @@ public class MainActivity extends Activity
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dp(24));
-        bg.setStroke(dp(1), Color.argb(45, 255, 255, 255));
+        bg.setCornerRadius(dpInternal(24));
+        bg.setStroke(dpInternal(1), Color.argb(45, 255, 255, 255));
         card.setBackground(bg);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.setPadding(dpInternal(18), dpInternal(16), dpInternal(18), dpInternal(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
+        lp.topMargin = dpInternal(12);
         parent.addView(card, lp);
 
-        TextView t = text(title, 12, Color.rgb(143, 216, 232), true);
+        TextView t = makeText(title, 12, Color.rgb(143, 216, 232), true);
         t.setShadowLayer(0, 0, 0, 0);
         t.setLetterSpacing(0.12f);
         card.addView(t);
 
         StatCard sc = new StatCard();
-        sc.value = text("-", 30, Color.WHITE, true);
+        sc.value = makeText("-", 30, Color.WHITE, true);
         sc.value.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        vlp.topMargin = dp(4);
+        vlp.topMargin = dpInternal(4);
         card.addView(sc.value, vlp);
 
-        sc.detail = text("", 13, Color.argb(190, 210, 235, 240), false);
+        sc.detail = makeText("", 13, Color.argb(190, 210, 235, 240), false);
         sc.detail.setShadowLayer(0, 0, 0, 0);
         card.addView(sc.detail);
 
@@ -1306,15 +1303,15 @@ public class MainActivity extends Activity
         bar.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable barBg = new GradientDrawable();
         barBg.setColor(Color.argb(70, 0, 0, 0));
-        barBg.setCornerRadius(dp(999));
+        barBg.setCornerRadius(dpInternal(999));
         bar.setBackground(barBg);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
-        blp.topMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(6));
+        blp.topMargin = dpInternal(12);
         sc.barFill = new View(this);
         GradientDrawable fillBg = new GradientDrawable();
-        fillBg.setColor(accentColor());
-        fillBg.setCornerRadius(dp(999));
+        fillBg.setColor(currentAccentColor());
+        fillBg.setCornerRadius(dpInternal(999));
         sc.barFill.setBackground(fillBg);
         bar.addView(sc.barFill, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 0f));
@@ -1343,26 +1340,26 @@ public class MainActivity extends Activity
         GradientDrawable statsBg = new GradientDrawable();
         statsBgRef = statsBg;
         statsBg.setColor(Color.rgb(19, 47, 53));
-        float r = dp(28);
+        float r = dpInternal(28);
         statsBg.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
         statsPage.setBackground(statsBg);
-        statsPage.setElevation(dp(16));
+        statsPage.setElevation(dpInternal(16));
         statsPage.setVisibility(View.GONE);
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         statsContent = new LinearLayout(this);
         statsContent.setOrientation(LinearLayout.VERTICAL);
-        statsContent.setPadding(dp(18), dp(28), dp(18), dp(24));
+        statsContent.setPadding(dpInternal(18), dpInternal(28), dpInternal(18), dpInternal(24));
         scroll.addView(statsContent);
         statsPage.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView title = text("Statistik", 30, Color.WHITE, true);
+        TextView title = makeText("Statistik", 30, Color.WHITE, true);
         title.setShadowLayer(0, 0, 0, 0);
         statsContent.addView(title);
-        TextView sub = text("Geser kanan untuk kembali · update tiap detik",
+        TextView sub = makeText("Geser kanan untuk kembali · update tiap detik",
                 13, Color.argb(180, 210, 235, 240), false);
         sub.setShadowLayer(0, 0, 0, 0);
         statsContent.addView(sub);
@@ -1374,14 +1371,14 @@ public class MainActivity extends Activity
         storageCard = makeStatCard(statsContent, "MEMORY / STORAGE");
         buildClearCacheCard(statsContent);
 
-        TextView foot = text(Build.MODEL + " · Android " + Build.VERSION.RELEASE
+        TextView foot = makeText(Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + " · geser kiri dari beranda untuk membuka halaman ini",
                 12, Color.argb(150, 210, 235, 240), false);
         foot.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = dp(16);
+        flp.topMargin = dpInternal(16);
         statsContent.addView(foot, flp);
 
         root.addView(statsPage, new FrameLayout.LayoutParams(
@@ -1664,44 +1661,44 @@ public class MainActivity extends Activity
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dp(24));
-        bg.setStroke(dp(1), Color.argb(45, 255, 255, 255));
+        bg.setCornerRadius(dpInternal(24));
+        bg.setStroke(dpInternal(1), Color.argb(45, 255, 255, 255));
         card.setBackground(bg);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.setPadding(dpInternal(18), dpInternal(16), dpInternal(18), dpInternal(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
+        lp.topMargin = dpInternal(12);
         parent.addView(card, lp);
 
-        TextView title = text("CACHE", 12, Color.rgb(143, 216, 232), true);
+        TextView title = makeText("CACHE", 12, Color.rgb(143, 216, 232), true);
         title.setShadowLayer(0, 0, 0, 0);
         title.setLetterSpacing(0.12f);
         card.addView(title);
 
-        clearCacheStatus = text(
+        clearCacheStatus = makeText(
                 "Cache semua aplikasi · root KazeSU · data/login aman",
                 13, Color.argb(190, 210, 235, 240), false);
         clearCacheStatus.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(6);
+        slp.topMargin = dpInternal(6);
         card.addView(clearCacheStatus, slp);
 
-        clearCacheButton = text("Clear cache semua aplikasi", 15,
+        clearCacheButton = makeText("Clear cache semua aplikasi", 15,
                 Color.WHITE, true);
         clearCacheButton.setShadowLayer(0, 0, 0, 0);
         clearCacheButton.setGravity(Gravity.CENTER);
-        clearCacheButton.setMinHeight(dp(52));
+        clearCacheButton.setMinHeight(dpInternal(52));
         GradientDrawable buttonBg = new GradientDrawable();
-        buttonBg.setColor(accentColor());
-        buttonBg.setCornerRadius(dp(16));
+        buttonBg.setColor(currentAccentColor());
+        buttonBg.setCornerRadius(dpInternal(16));
         clearCacheButton.setBackground(buttonBg);
         clearCacheButton.setOnClickListener(v -> confirmClearCache());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        blp.topMargin = dp(14);
+                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(52));
+        blp.topMargin = dpInternal(14);
         card.addView(clearCacheButton, blp);
     }
 
@@ -1755,10 +1752,10 @@ public class MainActivity extends Activity
         // aplikasi/login tidak ikut terhapus.
         String script = "id; pm trim-caches 999G; "
                 + "echo __MORA_CLEAR_CACHE_OK__";
-        runRoot(script, (ok, out) -> {
+        settingsScreens.runRoot(script, (ok, out) -> {
             clearCacheRunning = false;
             boolean rootOk = out.contains("uid=0");
-            rootGranted = rootOk;
+            settingsScreens.setRootGranted(rootOk);
             boolean success = ok && rootOk
                     && out.contains("__MORA_CLEAR_CACHE_OK__")
                     && !out.contains("Exception")
@@ -1811,7 +1808,7 @@ public class MainActivity extends Activity
             home.setScaleX(scale);
             home.setScaleY(scale);
             home.setAlpha(1f - 0.25f * p);
-            home.setTranslationX(-dp(24) * p);
+            home.setTranslationX(-dpInternal(24) * p);
         }
     }
 
@@ -1823,7 +1820,7 @@ public class MainActivity extends Activity
         float target = open ? 0f : statsTravel();
         float distance = Math.abs(target - statsPage.getTranslationX());
         handler.removeCallbacks(statsRunnable);
-        if (!pref("drawerAnim", true) || distance < 1f) {
+        if (!prefInternal("drawerAnim", true) || distance < 1f) {
             statsPage.animate().cancel();
             statsPage.setTranslationX(target);
             statsSettling = false;
@@ -1852,7 +1849,7 @@ public class MainActivity extends Activity
 
     private void finishStatsSettle(boolean open) {
         statsOpen = open;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         statsPage.setLayerType(View.LAYER_TYPE_NONE, null);
         if (open) {
             statsPage.setTranslationX(0f);
@@ -1871,16 +1868,16 @@ public class MainActivity extends Activity
                 home.setAlpha(1f);
                 home.setTranslationX(0f);
             }
-            tickClock();
+            tickClockInternal();
         }
     }
 
     private void openStats() {
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         if (statsOpen && !statsDragging && !statsSettling) return;
         boolean wasGone = statsPage.getVisibility() != View.VISIBLE;
         statsOpen = true;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         statsPage.setVisibility(View.VISIBLE);
         if (wasGone) statsPage.setTranslationX(statsTravel());
         applyStatsProgress();
@@ -1937,45 +1934,27 @@ public class MainActivity extends Activity
             "Rounded Cute", "Kartu Pastel"
     };
 
-    private int clockStyle() {
+    private int currentClockStyle() {
         return Math.max(0, Math.min(CLOCK_STYLE_NAMES.length - 1,
                 prefs.getInt("clockStyle", 0)));
     }
 
-    private String clockStyleName() {
-        return CLOCK_STYLE_NAMES[clockStyle()];
+    private String currentClockStyleName() {
+        return CLOCK_STYLE_NAMES[currentClockStyle()];
     }
 
-    private void chooseClockStyle() {
-        int current = clockStyle();
-        String[] labels = new String[CLOCK_STYLE_NAMES.length];
-        String[] icons = new String[CLOCK_STYLE_NAMES.length];
-        for (int i = 0; i < labels.length; i++) {
-            labels[i] = CLOCK_STYLE_NAMES[i] + (i == current ? "  ✓" : "");
-            icons[i] = i == 0 ? "◷" : String.valueOf(i);
-        }
-        prettyMenu("Style jam",
-                "Default tetap tampilan sekarang, lainnya opsi kostumisasi",
-                labels, icons, which -> {
-                    setClockStyle(which);
-                    if (settingsOpen && ("home".equals(settingsCategory)
-                            || "glance".equals(settingsCategory))) {
-                        showSettingsCategory(settingsCategory);
-                    }
-                });
-    }
 
-    private void setClockStyle(int style) {
+    private void applyClockStyleChoice(int style) {
         int next = Math.max(0, Math.min(CLOCK_STYLE_NAMES.length - 1, style));
-        if (clockStyle() == next && appliedClockStyle == next) return;
+        if (currentClockStyle() == next && appliedClockStyle == next) return;
         prefs.edit().putInt("clockStyle", next).apply();
         applyClockStyle();
-        if (homeCanvas != null) homeCanvas.post(this::rebuildHomeCanvas);
+        if (homeCanvas != null) homeCanvas.post(this::rebuildHomeCanvasInternal);
         toast("Style jam: " + CLOCK_STYLE_NAMES[next]);
     }
 
     private TextView clockText(float sp, int color, Typeface typeface) {
-        TextView t = text("", sp, color, false);
+        TextView t = makeText("", sp, color, false);
         t.setTypeface(typeface);
         t.setIncludeFontPadding(false);
         return t;
@@ -1985,7 +1964,7 @@ public class MainActivity extends Activity
             int gravity, int left, int top, int right, int bottom) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
         lp.gravity = gravity;
-        lp.setMargins(dp(left), dp(top), dp(right), dp(bottom));
+        lp.setMargins(dpInternal(left), dpInternal(top), dpInternal(right), dpInternal(bottom));
         return lp;
     }
 
@@ -1993,9 +1972,9 @@ public class MainActivity extends Activity
         View divider = new View(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
-        bg.setCornerRadius(dp(2));
+        bg.setCornerRadius(dpInternal(2));
         divider.setBackground(bg);
-        divider.setLayoutParams(clockLp(dp(widthDp), dp(3),
+        divider.setLayoutParams(clockLp(dpInternal(widthDp), dpInternal(3),
                 Gravity.START, 0, 8, 0, 0));
         return divider;
     }
@@ -2004,10 +1983,10 @@ public class MainActivity extends Activity
         TextView chip = clockText(12, textColor,
                 Typeface.create("sans-serif-medium", Typeface.NORMAL));
         chip.setShadowLayer(0, 0, 0, 0);
-        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        chip.setPadding(dpInternal(10), dpInternal(4), dpInternal(10), dpInternal(4));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(bgColor);
-        bg.setCornerRadius(dp(999));
+        bg.setCornerRadius(dpInternal(999));
         chip.setBackground(bg);
         return chip;
     }
@@ -2035,46 +2014,46 @@ public class MainActivity extends Activity
             float size = Math.min(getWidth(), getHeight());
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
-            float radius = size / 2f - dp(4);
+            float radius = size / 2f - dpInternal(4);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(dp(1.5f));
+            paint.setStrokeWidth(dpInternal(1.5f));
             paint.setColor(Color.argb(210, 255, 255, 255));
             canvas.drawCircle(cx, cy, radius, paint);
             for (int i = 0; i < 12; i++) {
                 double angle = Math.toRadians(i * 30 - 90);
-                float inner = radius - dp(i % 3 == 0 ? 10 : 6);
+                float inner = radius - dpInternal(i % 3 == 0 ? 10 : 6);
                 canvas.drawLine(
                         cx + (float) Math.cos(angle) * inner,
                         cy + (float) Math.sin(angle) * inner,
-                        cx + (float) Math.cos(angle) * (radius - dp(3)),
-                        cy + (float) Math.sin(angle) * (radius - dp(3)),
+                        cx + (float) Math.cos(angle) * (radius - dpInternal(3)),
+                        cy + (float) Math.sin(angle) * (radius - dpInternal(3)),
                         paint);
             }
             double minuteAngle = Math.toRadians(minute * 6 - 90);
             double hourAngle = Math.toRadians(
                     (hour % 12) * 30 + minute * 0.5 - 90);
             paint.setColor(Color.rgb(143, 216, 232));
-            paint.setStrokeWidth(dp(3));
+            paint.setStrokeWidth(dpInternal(3));
             canvas.drawLine(cx, cy,
                     cx + (float) Math.cos(minuteAngle) * radius * 0.68f,
                     cy + (float) Math.sin(minuteAngle) * radius * 0.68f,
                     paint);
             paint.setColor(Color.WHITE);
-            paint.setStrokeWidth(dp(4));
+            paint.setStrokeWidth(dpInternal(4));
             canvas.drawLine(cx, cy,
                     cx + (float) Math.cos(hourAngle) * radius * 0.48f,
                     cy + (float) Math.sin(hourAngle) * radius * 0.48f,
                     paint);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Color.rgb(255, 92, 138));
-            canvas.drawCircle(cx, cy, dp(4), paint);
+            canvas.drawCircle(cx, cy, dpInternal(4), paint);
         }
     }
 
     private void applyClockStyle() {
         if (clockContainer == null) return;
-        int style = clockStyle();
+        int style = currentClockStyle();
         if (style == appliedClockStyle && clockContainer.getChildCount() > 0) {
             return;
         }
@@ -2110,7 +2089,7 @@ public class MainActivity extends Activity
                         clockLp(ViewGroup.LayoutParams.WRAP_CONTENT,
                                 ViewGroup.LayoutParams.WRAP_CONTENT,
                                 Gravity.START, 0, 2, 0, 0));
-                clockContainer.addView(clockDivider(44, accentColor()));
+                clockContainer.addView(clockDivider(44, currentAccentColor()));
                 break;
             }
             case 2: { // Bold Pixel: jam bertumpuk + tanggal di kanan
@@ -2129,7 +2108,7 @@ public class MainActivity extends Activity
                 dateView = clockText(21, white, bold);
                 clockExtraView = clockText(15,
                         Color.argb(205, 255, 255, 255), light);
-                clockExtraView.setLineSpacing(dp(3), 1f);
+                clockExtraView.setLineSpacing(dpInternal(3), 1f);
                 side.addView(dateView);
                 side.addView(clockExtraView,
                         clockLp(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2160,7 +2139,7 @@ public class MainActivity extends Activity
                 LinearLayout.LayoutParams dividerLp =
                         (LinearLayout.LayoutParams) divider.getLayoutParams();
                 dividerLp.gravity = Gravity.CENTER_HORIZONTAL;
-                dividerLp.topMargin = dp(6);
+                dividerLp.topMargin = dpInternal(6);
                 clockContainer.addView(divider);
                 clockExtraView = clockText(14,
                         Color.argb(205, 255, 255, 255),
@@ -2178,7 +2157,7 @@ public class MainActivity extends Activity
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 analogClockView = new AnalogClockView();
                 row.addView(analogClockView,
-                        new LinearLayout.LayoutParams(dp(132), dp(132)));
+                        new LinearLayout.LayoutParams(dpInternal(132), dpInternal(132)));
                 LinearLayout side = new LinearLayout(this);
                 side.setOrientation(LinearLayout.VERTICAL);
                 clockView = clockText(36, white, light);
@@ -2213,7 +2192,7 @@ public class MainActivity extends Activity
                         Gravity.START, 0, 6, 0, 0));
                 clockExtraView = clockText(13,
                         Color.argb(205, 255, 255, 255), Typeface.MONOSPACE);
-                clockExtraView.setLineSpacing(dp(3), 1f);
+                clockExtraView.setLineSpacing(dpInternal(3), 1f);
                 clockContainer.addView(clockExtraView, clockLp(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2227,11 +2206,11 @@ public class MainActivity extends Activity
                 clockView = clockText(62, white, bold);
                 clockView.setShadowLayer(0, 0, 0, 0);
                 clockView.getPaint().setStyle(Paint.Style.STROKE);
-                clockView.getPaint().setStrokeWidth(dp(1.4f));
+                clockView.getPaint().setStrokeWidth(dpInternal(1.4f));
                 clockMinuteView = clockText(62, cyan, bold);
                 clockMinuteView.setShadowLayer(0, 0, 0, 0);
                 clockMinuteView.getPaint().setStyle(Paint.Style.STROKE);
-                clockMinuteView.getPaint().setStrokeWidth(dp(1.4f));
+                clockMinuteView.getPaint().setStrokeWidth(dpInternal(1.4f));
                 row.addView(clockView);
                 row.addView(clockMinuteView, clockLp(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2256,10 +2235,10 @@ public class MainActivity extends Activity
                         GradientDrawable.Orientation.TL_BR,
                         new int[]{Color.argb(218, 82, 45, 78),
                                 Color.argb(198, 35, 61, 68)});
-                cardBg.setCornerRadius(dp(32));
-                cardBg.setStroke(dp(1), Color.argb(90, 255, 180, 205));
+                cardBg.setCornerRadius(dpInternal(32));
+                cardBg.setStroke(dpInternal(1), Color.argb(90, 255, 180, 205));
                 card.setBackground(cardBg);
-                card.setPadding(dp(18), dp(16), dp(18), dp(16));
+                card.setPadding(dpInternal(18), dpInternal(16), dpInternal(18), dpInternal(16));
                 clockView = clockText(54, Color.rgb(255, 241, 246), bold);
                 clockView.setGravity(Gravity.CENTER);
                 card.addView(clockView, clockLp(
@@ -2289,7 +2268,7 @@ public class MainActivity extends Activity
                                     ViewGroup.LayoutParams.WRAP_CONTENT,
                                     ViewGroup.LayoutParams.WRAP_CONTENT,
                                     gravity);
-                    plusLp.setMargins(dp(16), dp(8), dp(16), dp(8));
+                    plusLp.setMargins(dpInternal(16), dpInternal(8), dpInternal(16), dpInternal(8));
                     wrap.addView(plus, plusLp);
                 }
                 clockContainer.addView(wrap, new LinearLayout.LayoutParams(
@@ -2302,9 +2281,9 @@ public class MainActivity extends Activity
                 card.setOrientation(LinearLayout.VERTICAL);
                 GradientDrawable cardBg = new GradientDrawable();
                 cardBg.setColor(Color.rgb(220, 239, 247));
-                cardBg.setCornerRadius(dp(28));
+                cardBg.setCornerRadius(dpInternal(28));
                 card.setBackground(cardBg);
-                card.setPadding(dp(18), dp(15), dp(18), dp(15));
+                card.setPadding(dpInternal(18), dpInternal(15), dpInternal(18), dpInternal(15));
                 clockView = clockText(48, Color.rgb(18, 43, 66), bold);
                 clockView.setShadowLayer(0, 0, 0, 0);
                 card.addView(clockView);
@@ -2341,15 +2320,15 @@ public class MainActivity extends Activity
                 break;
             }
             default: { // Default: persis tampilan sebelum v1.30
-                clockView = text("", 54, Color.WHITE, false);
+                clockView = makeText("", 54, Color.WHITE, false);
                 clockView.setTypeface(light);
                 clockContainer.addView(clockView);
-                dateView = text("", 16, softWhite, true);
+                dateView = makeText("", 16, softWhite, true);
                 clockContainer.addView(dateView);
                 break;
             }
         }
-        tickClock();
+        tickClockInternal();
     }
 
     private int batteryPercent() {
@@ -2375,11 +2354,11 @@ public class MainActivity extends Activity
     }
 
     private String refreshLabel() {
-        return pref("hz120", true) && !pref("batterySaver", false)
+        return prefInternal("hz120", true) && !prefInternal("batterySaver", false)
                 ? "120Hz" : "60Hz";
     }
 
-    private void tickClock() {
+    private void tickClockInternal() {
         handler.removeCallbacks(tickRunnable);
         // Background (aplikasi lain / layar mati): berhenti total,
         // onResume yang menghidupkan lagi. Tanpa gate ini Mono
@@ -2507,7 +2486,7 @@ public class MainActivity extends Activity
         // wakeup lebih jarang daripada delay tetap 20 detik yang
         // bisa terlambat ~20 detik. Ditick ulang saat ditutup
         // (finishSettle/closeSettings/finishStatsSettle).
-        boolean homeVisible = !drawerOpen && !settingsOpen && !statsOpen;
+        boolean homeVisible = !drawerOpen && !settingsScreens.isOpen() && !statsOpen;
         long delay;
         if (appliedClockStyle == 5 && homeVisible) {
             delay = Math.max(50L, 1000L - calendar.get(Calendar.MILLISECOND));
@@ -2521,7 +2500,7 @@ public class MainActivity extends Activity
 
     private String glanceText() {
         StringBuilder sb = new StringBuilder();
-        if (pref("widgetWeather", true)) {
+        if (prefInternal("widgetWeather", true)) {
             sb.append(weatherLine()).append("\n");
         } else {
             sb.append("Mora Launcher  ·  sweet2 120Hz\n");
@@ -2529,7 +2508,7 @@ public class MainActivity extends Activity
         boolean first = true;
         try {
             Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (bat != null && pref("glanceBattery", true)) {
+            if (bat != null && prefInternal("glanceBattery", true)) {
                 int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
                 int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
                 if (level >= 0) {
@@ -2537,7 +2516,7 @@ public class MainActivity extends Activity
                     first = false;
                 }
             }
-            if (pref("glanceStorage", true)) {
+            if (prefInternal("glanceStorage", true)) {
                 StatFs fs = new StatFs(new File("/data").getPath());
                 long freeGb = fs.getAvailableBytes() / (1024L * 1024L * 1024L);
                 if (!first) sb.append("  ·  ");
@@ -2546,8 +2525,8 @@ public class MainActivity extends Activity
             }
         } catch (Exception ignored) { }
         if (!first) sb.append("\n");
-        sb.append(pref("widgetWeather", true)
-                && !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)
+        sb.append(prefInternal("widgetWeather", true)
+                && !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
                 ? "Ketuk untuk izinkan lokasi cuaca · tekan lama pengaturan"
                 : "Ketuk untuk pengaturan launcher");
         return sb.toString();
@@ -2570,7 +2549,7 @@ public class MainActivity extends Activity
         int code = prefs.getInt("weatherCode", -1);
         String city = prefs.getString("weatherCity", "");
         boolean hasData = !Float.isNaN(temp) && code >= 0;
-        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             return hasData
                     ? weatherGlyph(code) + " " + Math.round(temp) + "° "
                             + weatherLabel(code)
@@ -2629,18 +2608,18 @@ public class MainActivity extends Activity
         }
     }
 
-    private void requestWeatherPerm() {
+    private void requestWeatherPermission() {
         requestPermissions(new String[]{
                 Manifest.permission.ACCESS_COARSE_LOCATION}, 1331);
     }
 
     private void maybeRefreshWeather() {
-        if (!pref("widgetWeather", true)) return;
-        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) return;
-        if (weatherStale()) refreshWeather(false);
+        if (!prefInternal("widgetWeather", true)) return;
+        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) return;
+        if (weatherStale()) refreshWeatherInternal(false);
     }
 
-    private void refreshGlanceNow() {
+    private void refreshGlanceNowInternal() {
         lastGlanceMs = 0L;
         if (glanceView != null
                 && glanceView.getVisibility() == View.VISIBLE) {
@@ -2649,10 +2628,10 @@ public class MainActivity extends Activity
         }
     }
 
-    private void refreshWeather(boolean force) {
-        if (!pref("widgetWeather", true) || weatherLoading) return;
-        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            requestWeatherPerm();
+    private void refreshWeatherInternal(boolean force) {
+        if (!prefInternal("widgetWeather", true) || weatherLoading) return;
+        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            requestWeatherPermission();
             return;
         }
         long now = System.currentTimeMillis();
@@ -2660,7 +2639,7 @@ public class MainActivity extends Activity
         lastWeatherAttemptMs = now;
         weatherLoading = true;
         weatherError = null;
-        refreshGlanceNow();
+        refreshGlanceNowInternal();
         try {
             LocationManager lm = (LocationManager)
                     getSystemService(Context.LOCATION_SERVICE);
@@ -2725,7 +2704,7 @@ public class MainActivity extends Activity
     private void weatherFailed(String reason) {
         weatherLoading = false;
         weatherError = reason;
-        handler.post(this::refreshGlanceNow);
+        handler.post(this::refreshGlanceNowInternal);
     }
 
     private void fetchWeather(double lat, double lon) {
@@ -2781,7 +2760,7 @@ public class MainActivity extends Activity
                         .apply();
                 weatherLoading = false;
                 weatherError = null;
-                handler.post(this::refreshGlanceNow);
+                handler.post(this::refreshGlanceNowInternal);
             } catch (Exception e) {
                 Log.w("MoraLauncher", "cuaca fetch gagal", e);
                 weatherFailed("jaringan/Open-Meteo gagal");
@@ -2801,7 +2780,7 @@ public class MainActivity extends Activity
                 prefs.getInt("wallpaperBlurMode", 1)));
     }
 
-    private String wallpaperBlurLabel() {
+    private String blurLabel() {
         switch (wallpaperBlurMode()) {
             case 0: return "Mati";
             case 2: return "Selalu";
@@ -2809,7 +2788,7 @@ public class MainActivity extends Activity
         }
     }
 
-    private boolean crossBlurEnabled() {
+    private boolean isCrossBlurEnabled() {
         if (Build.VERSION.SDK_INT < 31) return false;
         try {
             WindowManager wm = (WindowManager)
@@ -2821,8 +2800,8 @@ public class MainActivity extends Activity
     }
 
     /** Drawer/statistik/settings sedikit tembus supaya blur terlihat. */
-    private void applySurfaceTranslucency() {
-        int alpha = wallpaperBlurMode() != 0 && crossBlurEnabled()
+    private void updateSurfaceTranslucency() {
+        int alpha = wallpaperBlurMode() != 0 && isCrossBlurEnabled()
                 ? 232 : 255;
         if (drawerBgRef != null) {
             drawerBgRef.setColor(Color.argb(alpha, 19, 47, 53));
@@ -2830,17 +2809,17 @@ public class MainActivity extends Activity
         if (statsBgRef != null) {
             statsBgRef.setColor(Color.argb(alpha, 19, 47, 53));
         }
-        if (settingsPage != null) {
-            settingsPage.setBackgroundColor(
+        if (settingsScreens.page() != null) {
+            settingsScreens.page().setBackgroundColor(
                     Color.argb(alpha, 13, 21, 18));
         }
     }
 
-    private void refreshWallpaperBlur() {
+    private void updateWallpaperBlur() {
         if (Build.VERSION.SDK_INT < 31) return;
         int mode = wallpaperBlurMode();
         boolean surfaceOpen = drawerOpen || drawerDragging || statsOpen
-                || statsDragging || settingsOpen || homeMenuOpen
+                || statsDragging || settingsScreens.isOpen() || homeMenuOpen
                 || appMenuOpen || folderOpen;
         int radius = mode == 0 ? 0
                 : mode == 2 ? prefs.getInt("wallpaperBlurRadius", 40)
@@ -2865,9 +2844,9 @@ public class MainActivity extends Activity
         }
     }
 
-    private String weatherStatusLabel() {
-        if (!pref("widgetWeather", true)) return "Widget cuaca mati";
-        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+    private String currentWeatherStatusLabel() {
+        if (!prefInternal("widgetWeather", true)) return "Widget cuaca mati";
+        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             return "Belum izin lokasi · ketuk untuk izinkan";
         }
         if (weatherLoading) return "Memuat cuaca…";
@@ -2882,47 +2861,18 @@ public class MainActivity extends Activity
                 : "Belum ada data cuaca";
     }
 
-    private void chooseWallpaperBlur() {
-        String[] names = {"Mati", "Otomatis (drawer/menu)", "Selalu"};
-        prettyMenu("Wallpaper blur",
-                crossBlurEnabled()
-                        ? "Blur sistem di belakang launcher"
-                        : "Blur sistem nonaktif di ROM/hemat baterai",
-                names, new String[]{"○", "◐", "●"}, which -> {
-                    prefs.edit().putInt("wallpaperBlurMode", which).apply();
-                    applySurfaceTranslucency();
-                    refreshWallpaperBlur();
-                    if (settingsOpen && settingsCategory != null) {
-                        showSettingsCategory(settingsCategory);
-                    }
-                });
-    }
 
-    private void chooseWallpaperBlurRadius() {
-        int[] values = {20, 40, 70};
-        String[] names = {"Lembut (20)", "Sedang (40)", "Kuat (70)"};
-        prettyMenu("Kekuatan blur", null, names,
-                new String[]{"○", "◐", "●"}, which -> {
-                    prefs.edit().putInt("wallpaperBlurRadius",
-                            values[which]).apply();
-                    appliedBlurRadius = -1;
-                    refreshWallpaperBlur();
-                    if (settingsOpen && settingsCategory != null) {
-                        showSettingsCategory(settingsCategory);
-                    }
-                });
-    }
 
     // ---------- v1.33: icon pack eksternal ----------
     // Pack terpasang ditemukan lewat intent tema launcher umum,
     // lalu appfilter.xml-nya diparse (component -> drawable,
     // iconback/iconmask/iconupon/scale untuk aplikasi tak terpetakan).
-    private String iconPackPkg() {
+    private String currentIconPackPkg() {
         String pkg = prefs.getString("iconPackPkg", "");
         return pkg == null ? "" : pkg;
     }
 
-    private String iconPackLabel(String pkg) {
+    private String labelForIconPack(String pkg) {
         try {
             PackageManager pm = getPackageManager();
             CharSequence label = pm.getApplicationLabel(
@@ -2933,7 +2883,7 @@ public class MainActivity extends Activity
         }
     }
 
-    private List<String[]> discoverIconPacks() {
+    private List<String[]> findIconPacks() {
         String[] actions = {
                 "org.adw.launcher.THEMES",
                 "com.gau.go.launcherex.theme",
@@ -2975,55 +2925,14 @@ public class MainActivity extends Activity
         return out;
     }
 
-    private void chooseIconPack() {
-        toast("Mencari icon pack terpasang…");
-        iconExecutor.execute(() -> {
-            List<String[]> packs = discoverIconPacks();
-            handler.post(() -> {
-                List<String> labels = new ArrayList<>();
-                labels.add("Mono GrapheneOS"
-                        + (iconPackPkg().isEmpty() && monoIcons()
-                                ? "  ✓" : ""));
-                labels.add("Ikon asli"
-                        + (iconPackPkg().isEmpty() && !monoIcons()
-                                ? "  ✓" : ""));
-                for (String[] pack : packs) {
-                    labels.add(pack[1]
-                            + (pack[0].equals(iconPackPkg()) ? "  ✓" : ""));
-                }
-                String title = packs.isEmpty()
-                        ? "Tema ikon (tidak ada icon pack terpasang)"
-                        : "Tema ikon / icon pack";
-                new AlertDialog.Builder(this)
-                        .setTitle(title)
-                        .setItems(labels.toArray(new String[0]),
-                                (d, which) -> {
-                                    if (which == 0) {
-                                        setIconThemeChoice(true, "");
-                                    } else if (which == 1) {
-                                        setIconThemeChoice(false, "");
-                                    } else {
-                                        String[] pack = packs.get(which - 2);
-                                        setIconThemeChoice(false, pack[0]);
-                                    }
-                                    if (settingsOpen
-                                            && settingsCategory != null) {
-                                        showSettingsCategory(
-                                                settingsCategory);
-                                    }
-                                })
-                        .show();
-            });
-        });
-    }
 
-    private void setIconThemeChoice(boolean mono, String packPkg) {
+    private void applyIconThemeChoice(boolean mono, String packPkg) {
         prefs.edit().putBoolean("monoIcons", mono)
                 .putString("iconPackPkg", packPkg).apply();
-        applyIconTheme();
+        applyIconThemeInternal();
         if (!packPkg.isEmpty()) {
             preloadIconPackAsync();
-            toast("Icon pack: " + iconPackLabel(packPkg));
+            toast("Icon pack: " + labelForIconPack(packPkg));
         } else {
             toast(mono ? "Tema ikon mono GrapheneOS nyala"
                     : "Tema ikon asli nyala");
@@ -3031,12 +2940,12 @@ public class MainActivity extends Activity
     }
 
     private void preloadIconPackAsync() {
-        String pkg = iconPackPkg();
+        String pkg = currentIconPackPkg();
         if (pkg.isEmpty()) return;
         iconExecutor.execute(() -> {
             boolean ok = loadIconPackSync(pkg);
             handler.post(() -> {
-                if (ok && pkg.equals(iconPackPkg())) applyIconTheme();
+                if (ok && pkg.equals(currentIconPackPkg())) applyIconThemeInternal();
                 else if (!ok) {
                     Log.w("MoraLauncher",
                             "icon pack gagal dimuat: " + pkg);
@@ -3146,7 +3055,7 @@ public class MainActivity extends Activity
 
     /** Ikon dari pack eksternal; null = fallback mono/asli. */
     private Bitmap loadPackIcon(AppEntry e) {
-        String pkg = iconPackPkg();
+        String pkg = currentIconPackPkg();
         if (pkg.isEmpty()) return null;
         if (!pkg.equals(iconPackLoadedPkg)
                 && Looper.myLooper() == Looper.getMainLooper()) {
@@ -3196,14 +3105,14 @@ public class MainActivity extends Activity
         }
     }
 
-    private void loadAppsAsync() {
+    private void loadAppsAsyncInternal() {
         final int gen = iconGen;
         new Thread(() -> {
             List<AppEntry> loaded = queryApps();
-            Set<String> warm = csvSet("pinned");
-            warm.addAll(csvSet("pinned2"));
-            warm.addAll(csvSet("dock"));
-            for (Folder f : folders()) warm.addAll(f.pkgs);
+            Set<String> warm = csvSetInternal("pinned");
+            warm.addAll(csvSetInternal("pinned2"));
+            warm.addAll(csvSetInternal("dock"));
+            for (Folder f : loadFolders()) warm.addAll(f.pkgs);
             for (AppEntry e : loaded) {
                 if ((warm.contains(e.key) || warm.contains(e.pkg))
                         && iconCache.get(e.key) == null) {
@@ -3217,10 +3126,10 @@ public class MainActivity extends Activity
                 allApps.clear();
                 allApps.addAll(loaded);
                 migrateIdentityKeys(loaded);
-                ensureDefaults();
+                ensureDefaultsInternal();
                 filterDirty = true;
-                applyFilter();
-                refreshHome();
+                applyFilterInternal();
+                refreshHomeViews();
             });
             // Panaskan cache ikon semua aplikasi di background supaya
             // scroll drawer langsung mulus 120fps tanpa decode di tengah jalan.
@@ -3269,7 +3178,7 @@ public class MainActivity extends Activity
         } catch (Exception e) { return null; }
     }
 
-    private void ensureDefaults() {
+    private void ensureDefaultsInternal() {
         if (prefs.contains("pinned")) return;
         List<String> candidates = new ArrayList<>();
         String[] actions = {Intent.ACTION_DIAL};
@@ -3323,7 +3232,7 @@ public class MainActivity extends Activity
         SharedPreferences.Editor editor = null;
         for (String prefKey : new String[]{"pinned", "pinned2", "dock",
                 "hidden"}) {
-            Set<String> before = csvSet(prefKey);
+            Set<String> before = csvSetInternal(prefKey);
             Set<String> after = new LinkedHashSet<>();
             for (String t : before) {
                 after.add(normalizeAppKeyToken(t, primary));
@@ -3366,7 +3275,7 @@ public class MainActivity extends Activity
                 editor.putString(prefKey, sb.toString());
             }
         }
-        List<Folder> folderList = folders();
+        List<Folder> folderList = loadFolders();
         boolean foldersChanged = false;
         for (Folder f : folderList) {
             Set<String> after = new LinkedHashSet<>();
@@ -3493,19 +3402,19 @@ public class MainActivity extends Activity
     }
 
     private boolean isFrequent(String key) {
-        return pref("dockRing", true) && frequentKeys(4).contains(key);
+        return prefInternal("dockRing", true) && frequentKeys(4).contains(key);
     }
 
-    private void refreshHome() {
+    private void refreshHomeViews() {
         drawerDirty = true;
         if (!drawerOpen) {
             buildDrawerTabs();
-            buildCategoryBubbles();
+            buildCategoryBubblesInternal();
         }
-        updatePageDots();
+        updatePageDotsInternal();
         updateFennecIcon();
-        rebuildHomeCanvas();
-        refreshDock();
+        rebuildHomeCanvasInternal();
+        refreshDockViews();
         refreshSuggestions();
     }
 
@@ -3550,7 +3459,7 @@ public class MainActivity extends Activity
                 sb.toString()).apply();
     }
 
-    private boolean freeDrag() { return pref("freePos", true); }
+    private boolean freeDrag() { return prefInternal("freePos", true); }
 
     private String freeDragLabel() {
         return freeDrag() ? "Drag bebas: Nyala" : "Drag bebas: Mati";
@@ -3563,7 +3472,7 @@ public class MainActivity extends Activity
         if (freeDrag() == on) return;
         prefs.edit().putBoolean("freePos", on).apply();
         snapAnimate = true;
-        rebuildHomeCanvas();
+        rebuildHomeCanvasInternal();
         toast(on ? "Drag bebas nyala, tekan lama ikon lalu geser"
                 : "Drag bebas mati, ikon snap ke grid simetris");
     }
@@ -3574,13 +3483,13 @@ public class MainActivity extends Activity
         return page == 1 ? "pinned2" : "pinned";
     }
 
-    private void updatePageDots() {
+    private void updatePageDotsInternal() {
         if (pageDots == null) return;
         for (int i = 0; i < pageDots.getChildCount(); i++) {
             View dot = pageDots.getChildAt(i);
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
-            bg.setColor(i == homePage ? accentColor()
+            bg.setColor(i == homePage ? currentAccentColor()
                     : Color.argb(110, 255, 255, 255));
             dot.setBackground(bg);
             dot.setAlpha(i == homePage ? 1f : 0.75f);
@@ -3591,25 +3500,25 @@ public class MainActivity extends Activity
                 "Halaman beranda " + (homePage + 1) + " dari 2");
     }
 
-    private void setHomePage(int page, boolean animate) {
+    private void setHomePageInternal(int page, boolean animate) {
         page = Math.max(0, Math.min(1, page));
         if (page == homePage || pageAnimating || draggingIcon) return;
         int dir = page > homePage ? 1 : -1;
         homePage = page;
-        updatePageDots();
-        if (!animate || homeCanvas == null || !pref("drawerAnim", true)) {
-            rebuildHomeCanvas();
+        updatePageDotsInternal();
+        if (!animate || homeCanvas == null || !prefInternal("drawerAnim", true)) {
+            rebuildHomeCanvasInternal();
             return;
         }
         pageAnimating = true;
         homeCanvas.animate().cancel();
         homeCanvas.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        homeCanvas.animate().alpha(0f).translationX(-dir * dp(46))
+        homeCanvas.animate().alpha(0f).translationX(-dir * dpInternal(46))
                 .setDuration(120)
                 .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
                 .withEndAction(() -> {
-                    rebuildHomeCanvas();
-                    homeCanvas.setTranslationX(dir * dp(46));
+                    rebuildHomeCanvasInternal();
+                    homeCanvas.setTranslationX(dir * dpInternal(46));
                     homeCanvas.animate().alpha(1f).translationX(0f)
                             .setDuration(210)
                             .setInterpolator(new PathInterpolator(
@@ -3622,7 +3531,7 @@ public class MainActivity extends Activity
                 }).start();
     }
 
-    private List<Folder> folders() {
+    private List<Folder> loadFolders() {
         List<Folder> out = new ArrayList<>();
         String raw = prefs.getString("folders", "");
         if (raw == null || raw.isEmpty()) return out;
@@ -3664,32 +3573,32 @@ public class MainActivity extends Activity
     }
 
     private Folder folderById(String id) {
-        for (Folder f : folders()) if (f.id.equals(id)) return f;
+        for (Folder f : loadFolders()) if (f.id.equals(id)) return f;
         return null;
     }
 
-    private void createFolderDialog(AppEntry include, int page) {
+    private void showCreateFolderDialog(AppEntry include, int page) {
         if (lockDesktop()) { toastLocked(); return; }
         EditText input = new EditText(this);
         input.setHint("Nama folder");
         input.setText(include != null ? "Folder" : "");
         input.setSingleLine(true);
         input.setSelectAllOnFocus(true);
-        int pad = dp(20);
-        input.setPadding(pad, dp(12), pad, dp(12));
+        int pad = dpInternal(20);
+        input.setPadding(pad, dpInternal(12), pad, dpInternal(12));
         new AlertDialog.Builder(this)
                 .setTitle("Folder baru · halaman " + (page + 1))
                 .setView(input)
                 .setPositiveButton("Buat", (d, w) -> {
-                    List<Folder> list = folders();
+                    List<Folder> list = loadFolders();
                     Folder f = new Folder("f" + System.currentTimeMillis(),
                             sanitizeFolderName(input.getText().toString()),
                             page);
                     if (include != null) f.pkgs.add(include.key);
                     list.add(f);
                     saveFolders(list);
-                    if (homePage != page) setHomePage(page, true);
-                    else refreshHome();
+                    if (homePage != page) setHomePageInternal(page, true);
+                    else refreshHomeViews();
                     toast("Folder " + f.name + " dibuat");
                     if (include == null) {
                         handler.postDelayed(
@@ -3701,7 +3610,7 @@ public class MainActivity extends Activity
     }
 
     private void chooseFolderForApp(AppEntry e) {
-        List<Folder> list = folders();
+        List<Folder> list = loadFolders();
         String[] labels = new String[list.size() + 1];
         for (int i = 0; i < list.size(); i++) {
             Folder f = list.get(i);
@@ -3714,7 +3623,7 @@ public class MainActivity extends Activity
                 .setTitle("Tambah " + e.label + " ke folder")
                 .setItems(labels, (d, which) -> {
                     if (which == list.size()) {
-                        createFolderDialog(e, homePage);
+                        showCreateFolderDialog(e, homePage);
                         return;
                     }
                     Folder f = list.get(which);
@@ -3724,7 +3633,7 @@ public class MainActivity extends Activity
                     }
                     f.pkgs.add(e.key);
                     saveFolders(list);
-                    refreshHome();
+                    refreshHomeViews();
                     toast(e.label + " masuk folder " + f.name);
                 })
                 .show();
@@ -3733,7 +3642,7 @@ public class MainActivity extends Activity
     private void chooseFolderApps(String folderId) {
         Folder folder = folderById(folderId);
         if (folder == null || allApps.isEmpty()) return;
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> entries = new ArrayList<>();
         for (AppEntry e : allApps) {
             if (!hidden.contains(e.key)) entries.add(e);
@@ -3751,7 +3660,7 @@ public class MainActivity extends Activity
                 .setMultiChoiceItems(labels, checked,
                         (d, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton("Simpan", (d, w) -> {
-                    List<Folder> list = folders();
+                    List<Folder> list = loadFolders();
                     for (Folder f : list) {
                         if (!f.id.equals(folderId)) continue;
                         f.pkgs.clear();
@@ -3760,13 +3669,13 @@ public class MainActivity extends Activity
                         }
                     }
                     saveFolders(list);
-                    refreshHome();
+                    refreshHomeViews();
                     if (folderOpen && folderId.equals(openFolderId)) {
                         closeFolder(false);
                         openFolder(folderId);
                     }
-                    if (settingsOpen && "folders".equals(settingsCategory)) {
-                        showSettingsCategory("folders");
+                    if (settingsScreens.isOpen() && "folders".equals(settingsScreens.category())) {
+                        settingsScreens.showSettingsCategory("folders");
                     }
                 })
                 .setNegativeButton("Batal", null)
@@ -3780,13 +3689,13 @@ public class MainActivity extends Activity
         input.setText(folder.name);
         input.setSingleLine(true);
         input.setSelectAllOnFocus(true);
-        int pad = dp(20);
-        input.setPadding(pad, dp(12), pad, dp(12));
+        int pad = dpInternal(20);
+        input.setPadding(pad, dpInternal(12), pad, dpInternal(12));
         new AlertDialog.Builder(this)
                 .setTitle("Ganti nama folder")
                 .setView(input)
                 .setPositiveButton("Simpan", (d, w) -> {
-                    List<Folder> list = folders();
+                    List<Folder> list = loadFolders();
                     for (Folder f : list) {
                         if (f.id.equals(folderId)) {
                             f.name = sanitizeFolderName(
@@ -3794,13 +3703,13 @@ public class MainActivity extends Activity
                         }
                     }
                     saveFolders(list);
-                    refreshHome();
+                    refreshHomeViews();
                     if (folderOpen && folderId.equals(openFolderId)) {
                         closeFolder(false);
                         openFolder(folderId);
                     }
-                    if (settingsOpen && "folders".equals(settingsCategory)) {
-                        showSettingsCategory("folders");
+                    if (settingsScreens.isOpen() && "folders".equals(settingsScreens.category())) {
+                        settingsScreens.showSettingsCategory("folders");
                     }
                 })
                 .setNegativeButton("Batal", null)
@@ -3814,22 +3723,22 @@ public class MainActivity extends Activity
                 .setTitle("Hapus folder " + folder.name + "?")
                 .setMessage("Aplikasi di dalamnya tidak ikut terhapus.")
                 .setPositiveButton("Hapus", (d, w) -> {
-                    List<Folder> list = folders();
+                    List<Folder> list = loadFolders();
                     list.removeIf(f -> f.id.equals(folderId));
                     saveFolders(list);
                     if (folderOpen && folderId.equals(openFolderId)) {
                         closeFolder(true);
                     }
-                    refreshHome();
-                    if (settingsOpen && "folders".equals(settingsCategory)) {
-                        showSettingsCategory("folders");
+                    refreshHomeViews();
+                    if (settingsScreens.isOpen() && "folders".equals(settingsScreens.category())) {
+                        settingsScreens.showSettingsCategory("folders");
                     }
                 })
                 .setNegativeButton("Batal", null)
                 .show();
     }
 
-    private void folderMenu(String folderId) {
+    private void showFolderMenu(String folderId) {
         Folder folder = folderById(folderId);
         if (folder == null) return;
         String[] items = {"Buka folder", "Tambah / atur aplikasi",
@@ -3846,15 +3755,15 @@ public class MainActivity extends Activity
                         case 1: chooseFolderApps(folderId); break;
                         case 2: renameFolderDialog(folderId); break;
                         case 3: {
-                            List<Folder> list = folders();
+                            List<Folder> list = loadFolders();
                             for (Folder f : list) {
                                 if (f.id.equals(folderId)) f.page = 1 - f.page;
                             }
                             saveFolders(list);
-                            refreshHome();
-                            if (settingsOpen
-                                    && "folders".equals(settingsCategory)) {
-                                showSettingsCategory("folders");
+                            refreshHomeViews();
+                            if (settingsScreens.isOpen()
+                                    && "folders".equals(settingsScreens.category())) {
+                                settingsScreens.showSettingsCategory("folders");
                             }
                             break;
                         }
@@ -3868,21 +3777,21 @@ public class MainActivity extends Activity
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+        cell.setPadding(dpInternal(2), dpInternal(6), dpInternal(2), dpInternal(6));
         cell.setContentDescription("Folder " + folder.name);
 
         FrameLayout wrap = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.argb(105, 255, 255, 255));
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), Color.argb(90, 255, 255, 255));
+        bg.setCornerRadius(dpInternal(18));
+        bg.setStroke(dpInternal(1), Color.argb(90, 255, 255, 255));
         wrap.setBackground(bg);
-        int box = dp(iconDp());
+        int box = dpInternal(homeIconDp());
         LinearLayout mini = new LinearLayout(this);
         mini.setOrientation(LinearLayout.VERTICAL);
         mini.setGravity(Gravity.CENTER);
-        mini.setPadding(dp(7), dp(7), dp(7), dp(7));
-        Set<String> hidden = csvSet("hidden");
+        mini.setPadding(dpInternal(7), dpInternal(7), dpInternal(7), dpInternal(7));
+        Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> inside = new ArrayList<>();
         for (AppEntry e : entriesFor(folder.pkgs)) {
             if (!hidden.contains(e.key)) inside.add(e);
@@ -3903,11 +3812,11 @@ public class MainActivity extends Activity
                     iv.setBackground(empty);
                 }
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                        dp(21), dp(21));
-                ilp.leftMargin = dp(2);
-                ilp.rightMargin = dp(2);
-                ilp.topMargin = dp(2);
-                ilp.bottomMargin = dp(2);
+                        dpInternal(21), dpInternal(21));
+                ilp.leftMargin = dpInternal(2);
+                ilp.rightMargin = dpInternal(2);
+                ilp.topMargin = dpInternal(2);
+                ilp.bottomMargin = dpInternal(2);
                 rowView.addView(iv, ilp);
             }
             mini.addView(rowView);
@@ -3922,26 +3831,26 @@ public class MainActivity extends Activity
             }
         }
         if (badge > 0) {
-            TextView dot = text(badgeStyle() == 1 ? ""
+            TextView dot = makeText(currentBadgeStyle() == 1 ? ""
                             : badge > 99 ? "99+" : String.valueOf(badge),
                     10, Color.WHITE, true);
-            dot.setMinWidth(dp(badgeStyle() == 1 ? 14 : 19));
+            dot.setMinWidth(dpInternal(currentBadgeStyle() == 1 ? 14 : 19));
             dot.setShadowLayer(0, 0, 0, 0);
             dot.setGravity(Gravity.CENTER);
-            dot.setPadding(dp(4), 0, dp(4), 0);
+            dot.setPadding(dpInternal(4), 0, dpInternal(4), 0);
             GradientDrawable dg = new GradientDrawable();
-            dg.setColor(accentColor());
-            dg.setCornerRadius(dp(999));
-            dg.setStroke(dp(2), Color.rgb(19, 47, 53));
+            dg.setColor(currentAccentColor());
+            dg.setCornerRadius(dpInternal(999));
+            dg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
             dot.setBackground(dg);
             FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(19));
             dlp.gravity = Gravity.TOP | Gravity.END;
             wrap.addView(dot, dlp);
         }
         cell.addView(wrap, new LinearLayout.LayoutParams(box, box));
         if (showLabels()) {
-            TextView label = text(folder.name, 11, Color.WHITE, false);
+            TextView label = makeText(folder.name, 11, Color.WHITE, false);
             label.setShadowLayer(0, 0, 0, 0);
             label.setGravity(Gravity.CENTER);
             label.setMaxLines(1);
@@ -3949,26 +3858,26 @@ public class MainActivity extends Activity
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            llp.topMargin = dp(3);
+            llp.topMargin = dpInternal(3);
             cell.addView(label, llp);
         }
         cell.setOnClickListener(v -> openFolder(folder.id));
         cell.setOnLongClickListener(v -> {
-            folderMenu(folder.id);
+            showFolderMenu(folder.id);
             return true;
         });
         return cell;
     }
 
     private TextView folderActionChip(String label, Runnable action) {
-        TextView chip = text(label, 13, Color.WHITE, true);
+        TextView chip = makeText(label, 13, Color.WHITE, true);
         chip.setShadowLayer(0, 0, 0, 0);
         chip.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.argb(70, 255, 255, 255));
-        bg.setCornerRadius(dp(999));
+        bg.setCornerRadius(dpInternal(999));
         chip.setBackground(bg);
-        chip.setPadding(dp(12), dp(9), dp(12), dp(9));
+        chip.setPadding(dpInternal(12), dpInternal(9), dpInternal(12), dpInternal(9));
         chip.setOnClickListener(v -> action.run());
         return chip;
     }
@@ -3979,7 +3888,7 @@ public class MainActivity extends Activity
         if (folderOpen) closeFolder(false);
         folderOpen = true;
         openFolderId = folderId;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
 
         folderOverlay = new FrameLayout(this);
         folderOverlay.setBackgroundColor(Color.argb(120, 0, 0, 0));
@@ -3989,30 +3898,30 @@ public class MainActivity extends Activity
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(Color.argb(242, 24, 42, 46));
-        cardBg.setCornerRadius(dp(28));
-        cardBg.setStroke(dp(1), Color.argb(70, 255, 255, 255));
+        cardBg.setCornerRadius(dpInternal(28));
+        cardBg.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
         card.setBackground(cardBg);
-        card.setPadding(dp(20), dp(18), dp(20), dp(16));
-        card.setElevation(dp(14));
+        card.setPadding(dpInternal(20), dpInternal(18), dpInternal(20), dpInternal(16));
+        card.setElevation(dpInternal(14));
         card.setOnClickListener(v -> { });
 
-        TextView title = text(folder.name, 21, Color.WHITE, true);
+        TextView title = makeText(folder.name, 21, Color.WHITE, true);
         title.setShadowLayer(0, 0, 0, 0);
         card.addView(title);
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> inside = new ArrayList<>();
         for (AppEntry e : entriesFor(folder.pkgs)) {
             if (!hidden.contains(e.key)) inside.add(e);
         }
-        TextView sub = text(inside.size() + " aplikasi · halaman "
+        TextView sub = makeText(inside.size() + " aplikasi · halaman "
                 + (folder.page + 1), 12,
                 Color.argb(190, 210, 235, 240), false);
         sub.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(2);
-        subLp.bottomMargin = dp(12);
+        subLp.topMargin = dpInternal(2);
+        subLp.bottomMargin = dpInternal(12);
         card.addView(sub, subLp);
 
         ScrollView scroll = new ScrollView(this);
@@ -4021,12 +3930,12 @@ public class MainActivity extends Activity
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         if (inside.isEmpty()) {
-            TextView empty = text("Folder kosong.\nKetuk Tambah untuk "
+            TextView empty = makeText("Folder kosong.\nKetuk Tambah untuk "
                     + "memilih aplikasi.", 14,
                     Color.argb(205, 255, 255, 255), false);
             empty.setShadowLayer(0, 0, 0, 0);
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, dp(28), 0, dp(28));
+            empty.setPadding(0, dpInternal(28), 0, dpInternal(28));
             grid.addView(empty);
         } else {
             int cols = 4;
@@ -4037,7 +3946,7 @@ public class MainActivity extends Activity
                     int idx = row * cols + col;
                     if (idx >= inside.size()) {
                         rowView.addView(new View(this),
-                                new LinearLayout.LayoutParams(0, dp(94), 1f));
+                                new LinearLayout.LayoutParams(0, dpInternal(94), 1f));
                         continue;
                     }
                     AppEntry e = inside.get(idx);
@@ -4057,14 +3966,14 @@ public class MainActivity extends Activity
                                         handler.postDelayed(
                                                 () -> launch(e, v), 90);
                                     } else if (which == 1) {
-                                        List<Folder> list = folders();
+                                        List<Folder> list = loadFolders();
                                         for (Folder f : list) {
                                             if (f.id.equals(folderId)) {
                                                 f.pkgs.remove(e.key);
                                             }
                                         }
                                         saveFolders(list);
-                                        refreshHome();
+                                        refreshHomeViews();
                                         closeFolder(false);
                                         openFolder(folderId);
                                     } else {
@@ -4094,7 +4003,7 @@ public class MainActivity extends Activity
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        actLp.topMargin = dp(14);
+        actLp.topMargin = dpInternal(14);
         TextView add = folderActionChip("＋ Tambah",
                 () -> chooseFolderApps(folderId));
         TextView rename = folderActionChip("Ganti nama",
@@ -4103,11 +4012,11 @@ public class MainActivity extends Activity
                 () -> deleteFolderDialog(folderId));
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        chipLp.rightMargin = dp(8);
+        chipLp.rightMargin = dpInternal(8);
         actions.addView(add, chipLp);
         LinearLayout.LayoutParams chipLp2 = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        chipLp2.rightMargin = dp(8);
+        chipLp2.rightMargin = dpInternal(8);
         actions.addView(rename, chipLp2);
         actions.addView(delete, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -4116,10 +4025,10 @@ public class MainActivity extends Activity
         int screenH = getResources().getDisplayMetrics().heightPixels;
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.min(dp(560), (int) (screenH * 0.74f)));
+                Math.min(dpInternal(560), (int) (screenH * 0.74f)));
         cardLp.gravity = Gravity.CENTER;
-        cardLp.leftMargin = dp(22);
-        cardLp.rightMargin = dp(22);
+        cardLp.leftMargin = dpInternal(22);
+        cardLp.rightMargin = dpInternal(22);
         folderOverlay.addView(card, cardLp);
         rootView.addView(folderOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4137,7 +4046,7 @@ public class MainActivity extends Activity
         if (!folderOpen) return;
         folderOpen = false;
         openFolderId = null;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         final FrameLayout overlay = folderOverlay;
         folderOverlay = null;
         if (overlay == null) return;
@@ -4154,7 +4063,7 @@ public class MainActivity extends Activity
 
 
     // ---------- v1.36: widget Android asli (AppWidgetHost) ----------
-    private List<WidgetItem> widgetItems() {
+    private List<WidgetItem> loadWidgetItems() {
         List<WidgetItem> out = new ArrayList<>();
         String raw = prefs.getString("appWidgets", "");
         if (raw == null || raw.isEmpty()) return out;
@@ -4194,7 +4103,7 @@ public class MainActivity extends Activity
     }
 
     private WidgetItem widgetById(int id) {
-        for (WidgetItem w : widgetItems()) if (w.id == id) return w;
+        for (WidgetItem w : loadWidgetItems()) if (w.id == id) return w;
         return null;
     }
 
@@ -4216,7 +4125,7 @@ public class MainActivity extends Activity
         } catch (Exception e) { return pkg; }
     }
 
-    private String widgetItemLabel(WidgetItem item) {
+    private String labelForWidgetItem(WidgetItem item) {
         AppWidgetProviderInfo info = widgetManager == null ? null
                 : widgetManager.getAppWidgetInfo(item.id);
         return info == null ? "Widget tidak tersedia"
@@ -4286,7 +4195,7 @@ public class MainActivity extends Activity
 
     /** Picker widget asli dari semua aplikasi terpasang, bisa dicari.
      *  Hanya kategori home screen; widget lockscreen tidak ditawarkan. */
-    private void showWidgetPicker(int page) {
+    private void showWidgetPickerInternal(int page) {
         if (lockDesktop()) { toastLocked(); return; }
         if (widgetManager == null) {
             toast("Widget tidak tersedia di ROM ini");
@@ -4331,8 +4240,8 @@ public class MainActivity extends Activity
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(18), dp(10), dp(18), dp(6));
-        TextView note = sText("Widget asli dari aplikasi terpasang ("
+        box.setPadding(dpInternal(18), dpInternal(10), dpInternal(18), dpInternal(6));
+        TextView note = settingsScreens.sText("Widget asli dari aplikasi terpasang ("
                 + all.size() + "). Sistem bisa meminta izin bind "
                 + "sekali saat widget ditambah.", 13,
                 Color.argb(190, 220, 230, 228), false);
@@ -4343,12 +4252,12 @@ public class MainActivity extends Activity
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.topMargin = dp(8);
+        searchLp.topMargin = dpInternal(8);
         box.addView(search, searchLp);
-        TextView empty = sText("Tidak ada widget yang cocok.", 14,
+        TextView empty = settingsScreens.sText("Tidak ada widget yang cocok.", 14,
                 Color.argb(200, 220, 230, 228), false);
         empty.setGravity(Gravity.CENTER);
-        empty.setPadding(0, dp(18), 0, dp(18));
+        empty.setPadding(0, dpInternal(18), 0, dpInternal(18));
         empty.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
         if (all.isEmpty()) {
             empty.setText("Tidak ada widget home screen terpasang "
@@ -4376,15 +4285,15 @@ public class MainActivity extends Activity
                     row = new LinearLayout(MainActivity.this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(dp(4), dp(10), dp(4), dp(10));
+                    row.setPadding(dpInternal(4), dpInternal(10), dpInternal(4), dpInternal(10));
                     icon = new ImageView(MainActivity.this);
                     row.addView(icon, new LinearLayout.LayoutParams(
-                            dp(42), dp(42)));
+                            dpInternal(42), dpInternal(42)));
                     LinearLayout texts = new LinearLayout(
                             MainActivity.this);
                     texts.setOrientation(LinearLayout.VERTICAL);
-                    title = sText("", 16, Color.WHITE, false);
-                    sub = sText("", 13,
+                    title = settingsScreens.sText("", 16, Color.WHITE, false);
+                    sub = settingsScreens.sText("", 13,
                             Color.argb(190, 220, 230, 228), false);
                     texts.addView(title);
                     texts.addView(sub);
@@ -4392,7 +4301,7 @@ public class MainActivity extends Activity
                             new LinearLayout.LayoutParams(0,
                                     ViewGroup.LayoutParams.WRAP_CONTENT,
                                     1f);
-                    tlp.leftMargin = dp(12);
+                    tlp.leftMargin = dpInternal(12);
                     row.addView(texts, tlp);
                     row.setTag(new Object[]{icon, title, sub});
                 }
@@ -4426,7 +4335,7 @@ public class MainActivity extends Activity
         // Tinggi terbatas: daftar scroll di dalam dialog, tidak
         // mendorong search keluar layar.
         box.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(420)));
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a,
                     int b, int c) { }
@@ -4561,12 +4470,12 @@ public class MainActivity extends Activity
         int hDp = Math.min(size[1], canvasHDp);
         // Taruh di bawah baris ikon/folder dan widget halaman ini
         // sebisa mungkin; bila canvas penuh, di atas dan user geser.
-        int iconItems = csvSet(pinnedKey(page)).size();
-        for (Folder f : folders()) if (f.page == page) iconItems++;
-        int rows = (iconItems + Math.max(1, cols()) - 1)
-                / Math.max(1, cols());
+        int iconItems = csvSetInternal(pinnedKey(page)).size();
+        for (Folder f : loadFolders()) if (f.page == page) iconItems++;
+        int rows = (iconItems + Math.max(1, homeCols()) - 1)
+                / Math.max(1, homeCols());
         int yDp = rows * (showLabels() ? 106 : 90);
-        for (WidgetItem w : widgetItems()) {
+        for (WidgetItem w : loadWidgetItems()) {
             if (w.page != page) continue;
             int bottom = Math.round(w.y / 1000f * canvasHDp) + w.hDp + 8;
             yDp = Math.max(yDp, bottom);
@@ -4575,13 +4484,13 @@ public class MainActivity extends Activity
         float x = Math.max(0f, (canvasWDp - wDp) / 2f)
                 / Math.max(1, canvasWDp) * 1000f;
         float y = yDp / (float) Math.max(1, canvasHDp) * 1000f;
-        List<WidgetItem> list = widgetItems();
+        List<WidgetItem> list = loadWidgetItems();
         list.add(new WidgetItem(id, page, x, y, wDp, hDp));
         saveWidgetItems(list);
         clearPendingWidget();
-        if (settingsOpen) closeSettings();
-        if (homePage != page) setHomePage(page, true);
-        else rebuildHomeCanvas();
+        if (settingsScreens.isOpen()) settingsScreens.closeSettings();
+        if (homePage != page) setHomePageInternal(page, true);
+        else rebuildHomeCanvasInternal();
         toast("Widget " + widgetLabel(info) + " ditambah · "
                 + "tekan lama untuk geser/atur");
     }
@@ -4601,21 +4510,21 @@ public class MainActivity extends Activity
 
     private void removeWidget(WidgetItem item) {
         if (pendingWidgetId == item.id) clearPendingWidget();
-        List<WidgetItem> list = widgetItems();
+        List<WidgetItem> list = loadWidgetItems();
         list.removeIf(w -> w.id == item.id);
         saveWidgetItems(list);
         try { widgetHost.deleteAppWidgetId(item.id); }
         catch (Exception ignored) { }
         widgetViewCache.remove(item.id);
         widgetSizeCache.remove(item.id);
-        rebuildHomeCanvas();
-        if (settingsOpen && "widgets".equals(settingsCategory)) {
-            showSettingsCategory("widgets");
+        rebuildHomeCanvasInternal();
+        if (settingsScreens.isOpen() && "widgets".equals(settingsScreens.category())) {
+            settingsScreens.showSettingsCategory("widgets");
         }
         toast("Widget dihapus");
     }
 
-    private void showWidgetMenu(WidgetItem item) {
+    private void showWidgetMenuInternal(WidgetItem item) {
         if (lockDesktop()) { toastLocked(); return; }
         AppWidgetProviderInfo info =
                 widgetManager.getAppWidgetInfo(item.id);
@@ -4627,22 +4536,22 @@ public class MainActivity extends Activity
         }
         labels.add("Hapus widget");
         new AlertDialog.Builder(this)
-                .setTitle(widgetItemLabel(item)
+                .setTitle(labelForWidgetItem(item)
                         + " · halaman " + (item.page + 1))
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     String pick = labels.get(which);
                     if (pick.startsWith("Ubah ukuran")) {
                         chooseWidgetSize(item, info);
                     } else if (pick.startsWith("Pindah")) {
-                        List<WidgetItem> list = widgetItems();
+                        List<WidgetItem> list = loadWidgetItems();
                         for (WidgetItem w : list) {
                             if (w.id == item.id) w.page = 1 - w.page;
                         }
                         saveWidgetItems(list);
                         WidgetItem moved = widgetById(item.id);
                         if (moved != null && homePage != moved.page) {
-                            setHomePage(moved.page, true);
-                        } else rebuildHomeCanvas();
+                            setHomePageInternal(moved.page, true);
+                        } else rebuildHomeCanvasInternal();
                         toast("Widget pindah halaman");
                     } else if (pick.startsWith("Konfigurasi")) {
                         discardPendingWidget();
@@ -4666,7 +4575,7 @@ public class MainActivity extends Activity
                     } else {
                         new AlertDialog.Builder(this)
                                 .setTitle("Hapus widget "
-                                        + widgetItemLabel(item) + "?")
+                                        + labelForWidgetItem(item) + "?")
                                 .setMessage("Widget lepas dari beranda. "
                                         + "Data di aplikasi asalnya "
                                         + "tidak dihapus.")
@@ -4733,7 +4642,7 @@ public class MainActivity extends Activity
                 .setTitle("Ukuran widget " + widgetLabel(info))
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     int[] size = options.get(which);
-                    List<WidgetItem> list = widgetItems();
+                    List<WidgetItem> list = loadWidgetItems();
                     for (WidgetItem w : list) {
                         if (w.id == item.id) {
                             w.wDp = size[0];
@@ -4742,7 +4651,7 @@ public class MainActivity extends Activity
                     }
                     saveWidgetItems(list);
                     widgetSizeCache.remove(item.id);
-                    rebuildHomeCanvas();
+                    rebuildHomeCanvasInternal();
                 })
                 .show();
     }
@@ -4765,10 +4674,10 @@ public class MainActivity extends Activity
                     android.view.HapticFeedbackConstants.LONG_PRESS);
             GradientDrawable outline = new GradientDrawable();
             outline.setColor(Color.TRANSPARENT);
-            outline.setCornerRadius(dp(18));
-            outline.setStroke(dp(2), accentColor());
+            outline.setCornerRadius(dpInternal(18));
+            outline.setStroke(dpInternal(2), currentAccentColor());
             setForeground(outline);
-            setElevation(dp(10));
+            setElevation(dpInternal(10));
             setScaleX(1.02f);
             setScaleY(1.02f);
         };
@@ -4801,7 +4710,7 @@ public class MainActivity extends Activity
                             ev.getRawX() - downRawX,
                             ev.getRawY() - downRawY);
                     if (longFired) return true;
-                    if (dist > dp(16)) {
+                    if (dist > dpInternal(16)) {
                         handler.removeCallbacks(longRunnable);
                     }
                     return false;
@@ -4864,7 +4773,7 @@ public class MainActivity extends Activity
                     if (!longFired) return false;
                     float dx = ev.getRawX() - downRawX;
                     float dy = ev.getRawY() - downRawY;
-                    if (Math.hypot(dx, dy) > dp(8)) dragging = true;
+                    if (Math.hypot(dx, dy) > dpInternal(8)) dragging = true;
                     FrameLayout.LayoutParams lp =
                             (FrameLayout.LayoutParams) getLayoutParams();
                     if (lp != null && homeCanvas != null) {
@@ -4894,7 +4803,7 @@ public class MainActivity extends Activity
                             && homeCanvas.getHeight() > 0) {
                         FrameLayout.LayoutParams lp =
                                 (FrameLayout.LayoutParams) getLayoutParams();
-                        List<WidgetItem> list = widgetItems();
+                        List<WidgetItem> list = loadWidgetItems();
                         for (WidgetItem w : list) {
                             if (w.id == item.id) {
                                 w.x = lp.leftMargin * 1000f
@@ -4905,10 +4814,10 @@ public class MainActivity extends Activity
                             }
                         }
                         saveWidgetItems(list);
-                        rebuildHomeCanvas();
+                        rebuildHomeCanvasInternal();
                     } else if (!wasDragging) {
                         WidgetItem fresh = widgetById(item.id);
-                        if (fresh != null) showWidgetMenu(fresh);
+                        if (fresh != null) showWidgetMenuInternal(fresh);
                     }
                     return true;
                 }
@@ -4932,7 +4841,7 @@ public class MainActivity extends Activity
     private View makeWidgetView(WidgetItem item, int wPx, int hPx) {
         WidgetWrapper wrapper = new WidgetWrapper(item);
         wrapper.setTag(item);
-        wrapper.setContentDescription("Widget " + widgetItemLabel(item));
+        wrapper.setContentDescription("Widget " + labelForWidgetItem(item));
         AppWidgetProviderInfo info =
                 widgetManager.getAppWidgetInfo(item.id);
         if (info == null) {
@@ -4944,13 +4853,13 @@ public class MainActivity extends Activity
             // Provider dicopot/nonaktif: keadaan jujur, bukan kosong
             // diam-diam. ID dipertahankan sampai user menghapus,
             // supaya widget kembali bila aplikasinya dipasang lagi.
-            TextView placeholder = text("Widget tidak tersedia\n"
+            TextView placeholder = makeText("Widget tidak tersedia\n"
                     + "Aplikasi widget mungkin dicopot/nonaktif.\n"
                     + "Tekan lama untuk hapus.", 14,
                     Color.argb(225, 255, 255, 255), false);
             placeholder.setGravity(Gravity.CENTER);
             placeholder.setBackground(glass(90, 20));
-            placeholder.setPadding(dp(16), dp(16), dp(16), dp(16));
+            placeholder.setPadding(dpInternal(16), dpInternal(16), dpInternal(16), dpInternal(16));
             wrapper.addView(placeholder, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
@@ -4981,12 +4890,12 @@ public class MainActivity extends Activity
                 // Provider rusak tidak boleh crash-loop launcher
                 // tiap rebuild canvas: placeholder jujur saja.
                 Log.w("MoraLauncher", "createView widget gagal", e);
-                TextView failed = text("Widget gagal dimuat\n"
+                TextView failed = makeText("Widget gagal dimuat\n"
                         + "Tekan lama untuk hapus.", 14,
                         Color.argb(225, 255, 255, 255), false);
                 failed.setGravity(Gravity.CENTER);
                 failed.setBackground(glass(90, 20));
-                failed.setPadding(dp(16), dp(16), dp(16), dp(16));
+                failed.setPadding(dpInternal(16), dpInternal(16), dpInternal(16), dpInternal(16));
                 wrapper.addView(failed, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
@@ -5040,7 +4949,7 @@ public class MainActivity extends Activity
         return false;
     }
 
-    private void rebuildHomeCanvas() {
+    private void rebuildHomeCanvasInternal() {
         if (homeCanvas == null || draggingIcon || draggingWidget) return;
         if (widgetTouchActive) {
             // Rebuild (mis. badge notifikasi) di tengah sentuhan
@@ -5050,13 +4959,13 @@ public class MainActivity extends Activity
                 widgetRebuildDeferred = true;
                 handler.postDelayed(() -> {
                     widgetRebuildDeferred = false;
-                    rebuildHomeCanvas();
+                    rebuildHomeCanvasInternal();
                 }, 800);
             }
             return;
         }
         if (homeCanvas.getWidth() == 0) {
-            homeCanvas.post(this::rebuildHomeCanvas);
+            homeCanvas.post(this::rebuildHomeCanvasInternal);
             return;
         }
         // Posisi lama per paket untuk animasi snap saat toggle.
@@ -5074,36 +4983,36 @@ public class MainActivity extends Activity
             }
         }
         homeCanvas.removeAllViews();
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> pinned = new ArrayList<>();
-        for (AppEntry e : entriesFor(csvSet(pinnedKey(homePage)))) {
+        for (AppEntry e : entriesFor(csvSetInternal(pinnedKey(homePage)))) {
             if (!hidden.contains(e.key)) pinned.add(e);
         }
         List<Folder> pageFolders = new ArrayList<>();
-        for (Folder f : folders()) {
+        for (Folder f : loadFolders()) {
             if (f.page == homePage) pageFolders.add(f);
         }
         List<WidgetItem> pageWidgets = new ArrayList<>();
-        for (WidgetItem w : widgetItems()) {
+        for (WidgetItem w : loadWidgetItems()) {
             if (w.page == homePage) pageWidgets.add(w);
         }
         int totalItems = pinned.size() + pageFolders.size();
         if (totalItems == 0 && pageWidgets.isEmpty() && homePage == 1) {
-            TextView empty = text("Halaman 2 kosong\n\n"
+            TextView empty = makeText("Halaman 2 kosong\n\n"
                     + "Tekan lama aplikasi lalu Pin ke halaman 2,\n"
                     + "atau tekan lama area kosong untuk folder/widget baru.\n\n"
                     + "Ketuk di sini untuk membuka daftar aplikasi.",
                     15, Color.argb(225, 255, 255, 255), false);
             empty.setGravity(Gravity.CENTER);
             empty.setBackground(glass(80, 24));
-            empty.setPadding(dp(22), dp(24), dp(22), dp(24));
-            empty.setOnClickListener(v -> openDrawer(false));
+            empty.setPadding(dpInternal(22), dpInternal(24), dpInternal(22), dpInternal(24));
+            empty.setOnClickListener(v -> openDrawerInternal(false));
             FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             elp.gravity = Gravity.CENTER;
-            elp.leftMargin = dp(12);
-            elp.rightMargin = dp(12);
+            elp.leftMargin = dpInternal(12);
+            elp.rightMargin = dpInternal(12);
             homeCanvas.addView(empty, elp);
             snapAnimate = false;
             return;
@@ -5112,10 +5021,10 @@ public class MainActivity extends Activity
         java.util.Map<String, float[]> pos = free
                 ? homePositions(homePage) : new java.util.HashMap<>();
         int canvasW = homeCanvas.getWidth();
-        int canvasH = Math.max(homeCanvas.getHeight(), dp(200));
-        int cellW = dp(78);
-        int cellH = dp(showLabels() ? 94 : 78);
-        int cols = Math.max(1, cols());
+        int canvasH = Math.max(homeCanvas.getHeight(), dpInternal(200));
+        int cellW = dpInternal(78);
+        int cellH = dpInternal(showLabels() ? 94 : 78);
+        int cols = Math.max(1, homeCols());
         // Grid simetris: tiap kolom sama lebar, sel di tengah
         // kolomnya, baris terakhir yang tidak penuh dipusatkan
         // sebagai grup. Margin kiri/kanan selalu sama (v1.21).
@@ -5134,7 +5043,7 @@ public class MainActivity extends Activity
                 int rowItems = Math.min(cols, totalItems - row * cols);
                 int rowStart = (canvasW - rowItems * slotW) / 2;
                 x = rowStart + col * slotW + (slotW - cellW) / 2;
-                y = row * (cellH + dp(12));
+                y = row * (cellH + dpInternal(12));
             }
             x = Math.max(0, Math.min(x, Math.max(0, canvasW - cellW)));
             y = Math.max(0, Math.min(y, Math.max(0, canvasH - cellH)));
@@ -5174,7 +5083,7 @@ public class MainActivity extends Activity
                 int rowItems = Math.min(cols, totalItems - row * cols);
                 int rowStart = (canvasW - rowItems * slotW) / 2;
                 x = rowStart + col * slotW + (slotW - cellW) / 2;
-                y = row * (cellH + dp(12));
+                y = row * (cellH + dpInternal(12));
             }
             x = Math.max(0, Math.min(x, Math.max(0, canvasW - cellW)));
             y = Math.max(0, Math.min(y, Math.max(0, canvasH - cellH)));
@@ -5188,8 +5097,8 @@ public class MainActivity extends Activity
         // Widget Android asli di atas ikon/folder supaya ketuknya
         // tidak tertutup; posisi bebas per halaman, di-clamp canvas.
         for (WidgetItem item : pageWidgets) {
-            int wPx = Math.min(dp(item.wDp), canvasW);
-            int hPx = Math.min(dp(item.hDp), canvasH);
+            int wPx = Math.min(dpInternal(item.wDp), canvasW);
+            int hPx = Math.min(dpInternal(item.hDp), canvasH);
             int x = Math.round(item.x / 1000f * canvasW);
             int y = Math.round(item.y / 1000f * canvasH);
             x = Math.max(0, Math.min(x, Math.max(0, canvasW - wPx)));
@@ -5214,7 +5123,7 @@ public class MainActivity extends Activity
         int maxX = Math.max(0, homeCanvas.getWidth() - lp.width);
         int maxY = Math.max(0, homeCanvas.getHeight() - lp.height);
         if (!stackedAt(cell, lp.leftMargin, lp.topMargin)) return;
-        int step = dp(18);
+        int step = dpInternal(18);
         for (int ring = 1; ring <= 12; ring++) {
             for (int dx = -ring; dx <= ring; dx++) {
                 for (int dy = -ring; dy <= ring; dy++) {
@@ -5233,7 +5142,7 @@ public class MainActivity extends Activity
     }
 
     private boolean stackedAt(View self, int x, int y) {
-        int threshold = dp(30);
+        int threshold = dpInternal(30);
         for (int i = 0; i < homeCanvas.getChildCount(); i++) {
             View other = homeCanvas.getChildAt(i);
             if (other == self) continue;
@@ -5253,15 +5162,15 @@ public class MainActivity extends Activity
             dot.setColor(Color.argb(110, 255, 255, 255));
         }
         @Override protected void onDraw(Canvas canvas) {
-            int cols = Math.max(1, cols());
+            int cols = Math.max(1, homeCols());
             int slotW = getWidth() / cols;
-            int cellH = dp(showLabels() ? 94 : 78);
-            int rowH = cellH + dp(12);
-            float r = dp(3);
+            int cellH = dpInternal(showLabels() ? 94 : 78);
+            int rowH = cellH + dpInternal(12);
+            float r = dpInternal(3);
             for (int row = 0; row * rowH < getHeight(); row++) {
                 for (int col = 0; col < cols; col++) {
                     float cx = col * slotW + slotW / 2f;
-                    float cy = row * rowH + dp(39);
+                    float cy = row * rowH + dpInternal(39);
                     canvas.drawCircle(cx, cy, r, dot);
                 }
             }
@@ -5269,15 +5178,15 @@ public class MainActivity extends Activity
     }
 
     private TextView dragZone(String label) {
-        TextView t = text(label, 14, Color.WHITE, true);
+        TextView t = makeText(label, 14, Color.WHITE, true);
         t.setShadowLayer(0, 0, 0, 0);
         t.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.argb(225, 43, 47, 49));
-        bg.setCornerRadius(dp(999));
-        bg.setStroke(dp(1), Color.argb(90, 255, 255, 255));
+        bg.setCornerRadius(dpInternal(999));
+        bg.setStroke(dpInternal(1), Color.argb(90, 255, 255, 255));
         t.setBackground(bg);
-        t.setPadding(dp(14), dp(12), dp(14), dp(12));
+        t.setPadding(dpInternal(14), dpInternal(12), dpInternal(14), dpInternal(12));
         return t;
     }
 
@@ -5286,8 +5195,8 @@ public class MainActivity extends Activity
         bg.setColor(hot ? (danger ? Color.rgb(198, 40, 40)
                 : Color.rgb(0, 121, 107))
                 : Color.argb(225, 43, 47, 49));
-        bg.setCornerRadius(dp(999));
-        bg.setStroke(dp(1), Color.argb(hot ? 200 : 90, 255, 255, 255));
+        bg.setCornerRadius(dpInternal(999));
+        bg.setStroke(dpInternal(1), Color.argb(hot ? 200 : 90, 255, 255, 255));
         zone.setBackground(bg);
         zone.animate().scaleX(hot ? 1.08f : 1f).scaleY(hot ? 1.08f : 1f)
                 .setDuration(130)
@@ -5324,18 +5233,18 @@ public class MainActivity extends Activity
         dragUninstallZone = dragZone("🗑  Uninstall");
         LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        zlp.rightMargin = dp(10);
+        zlp.rightMargin = dpInternal(10);
         zones.addView(dragRemoveZone, zlp);
         zones.addView(dragUninstallZone, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         FrameLayout.LayoutParams zonesLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        zonesLp.leftMargin = dp(18);
-        zonesLp.rightMargin = dp(18);
-        zonesLp.topMargin = statusInset + dp(14);
+        zonesLp.leftMargin = dpInternal(18);
+        zonesLp.rightMargin = dpInternal(18);
+        zonesLp.topMargin = statusInset + dpInternal(14);
         dragOverlay.addView(zones, zonesLp);
-        zones.setTranslationY(-dp(18));
+        zones.setTranslationY(-dpInternal(18));
         zones.animate().translationY(0f).setDuration(220)
                 .setInterpolator(new android.view.animation
                         .OvershootInterpolator(1.05f)).start();
@@ -5372,7 +5281,7 @@ public class MainActivity extends Activity
         zone.getLocationOnScreen(loc);
         // Pad kecil saja: gap antar-zona 10dp, pad 10dp membuat
         // celah tengah kena dua zona dan Copot menang (v1.23).
-        int pad = dp(4);
+        int pad = dpInternal(4);
         return rawX >= loc[0] - pad && rawX <= loc[0] + zone.getWidth() + pad
                 && rawY >= loc[1] - pad
                 && rawY <= loc[1] + zone.getHeight() + pad;
@@ -5394,14 +5303,14 @@ public class MainActivity extends Activity
     /** Magnet grid ringan: dekat titik grid simetris, ikon menempel. */
     private int magnetSnap(int value, int canvasSize, int cellSize,
                            boolean horizontal) {
-        int cols = Math.max(1, cols());
+        int cols = Math.max(1, homeCols());
         // Slot vertikal ikut tinggi baris grid: label mati baris
         // 90dp, bukan 106dp, supaya magnet sejajar titik grid.
         int slot = horizontal ? canvasSize / cols
-                : dp(showLabels() ? 106 : 90);
+                : dpInternal(showLabels() ? 106 : 90);
         if (slot <= 0) return value;
         int best = value;
-        int bestDist = dp(18);
+        int bestDist = dpInternal(18);
         for (int i = 0; i < (horizontal ? cols : 12); i++) {
             int target = horizontal
                     ? i * slot + (slot - cellSize) / 2
@@ -5455,7 +5364,7 @@ public class MainActivity extends Activity
             // mulai drag di view yatim, overlay bisa nyangkut.
             if (cell.getParent() == null || draggingIcon) return;
             longPressed[0] = true;
-            if (lockDesktop() || !pref("freePos", true)) {
+            if (lockDesktop() || !prefInternal("freePos", true)) {
                 cell.performHapticFeedback(
                         android.view.HapticFeedbackConstants.LONG_PRESS);
                 return;
@@ -5466,7 +5375,7 @@ public class MainActivity extends Activity
             dragEntry = e;
             dragCancelAction = cancelDrag;
             cell.bringToFront();
-            cell.setElevation(dp(12));
+            cell.setElevation(dpInternal(12));
             cell.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             cell.animate().scaleX(1.15f).scaleY(1.15f).setDuration(170)
                     .setInterpolator(new android.view.animation
@@ -5507,7 +5416,7 @@ public class MainActivity extends Activity
                 case MotionEvent.ACTION_MOVE:
                     float moved = Math.max(Math.abs(ev.getRawX() - downRaw[0]),
                             Math.abs(ev.getRawY() - downRaw[1]));
-                    if (!dragStarted[0] && moved > dp(10)) {
+                    if (!dragStarted[0] && moved > dpInternal(10)) {
                         handler.removeCallbacks(startDrag);
                     }
                     if (dragStarted[0] && homeCanvas != null) {
@@ -5560,13 +5469,13 @@ public class MainActivity extends Activity
                         if (dropZone == 1) {
                             // Drop ke zona Remove: unpin + Undo ala video.
                             float[] oldPos = homePositions(dragPage).get(e.key);
-                            Set<String> pinned = csvSet(pinnedKey(dragPage));
+                            Set<String> pinned = csvSetInternal(pinnedKey(dragPage));
                             pinned.remove(e.key);
                             putCsv(pinnedKey(dragPage), pinned);
                             showUndoRemove(e, oldPos, dragPage);
                             cell.animate().alpha(0f).scaleX(0.6f)
                                     .scaleY(0.6f).setDuration(180)
-                                    .withEndAction(this::refreshHome)
+                                    .withEndAction(this::refreshHomeViews)
                                     .start();
                             // Snackbar Undo menggantikan toast.
                         } else if (dropZone == 2) {
@@ -5593,7 +5502,7 @@ public class MainActivity extends Activity
                             FrameLayout.LayoutParams lp =
                                     (FrameLayout.LayoutParams)
                                             cell.getLayoutParams();
-                            if (totalMoved >= dp(12)) {
+                            if (totalMoved >= dpInternal(12)) {
                                 nudgeIfStacked(cell, lp);
                                 cell.setLayoutParams(lp);
                             }
@@ -5606,14 +5515,14 @@ public class MainActivity extends Activity
                                         lp.topMargin * 1000f
                                                 / homeCanvas.getHeight());
                             }
-                            if (totalMoved < dp(12)
+                            if (totalMoved < dpInternal(12)
                                     && ev.getActionMasked()
                                             == MotionEvent.ACTION_UP) {
                                 showAppMenu(e, cell);
                             }
                         }
                     } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
-                            && totalMoved < dp(12)) {
+                            && totalMoved < dpInternal(12)) {
                         AppEntry cur = cell instanceof IconCellView
                                 ? ((IconCellView) cell).entry : e;
                         if (cur != null) {
@@ -5635,17 +5544,17 @@ public class MainActivity extends Activity
         if (action == null) action = "none";
         switch (action) {
             case "sleep": doubleTapSleep(); break;
-            case "drawer": openDrawer(false); break;
-            case "search": openDrawer(true); break;
+            case "drawer": openDrawerInternal(false); break;
+            case "search": openDrawerInternal(true); break;
             case "notifications": expandNotifications(); break;
-            case "settings": openSettings(); break;
+            case "settings": settingsScreens.openSettings(); break;
             case "stats": openStats(); break;
-            case "hidden": showHidden(); break;
+            case "hidden": showHiddenApps(); break;
             default: break;
         }
     }
 
-    private String gestureActionLabel(String action) {
+    private String labelForGestureAction(String action) {
         if (action == null) return "Tidak ada";
         switch (action) {
             case "sleep": return "Tidur";
@@ -5659,21 +5568,6 @@ public class MainActivity extends Activity
         }
     }
 
-    private void chooseGestureAction(String title, String key, String def) {
-        String[] actions = {"none", "sleep", "drawer", "search",
-                "notifications", "settings", "stats", "hidden"};
-        String[] labels = new String[actions.length];
-        String current = prefs.getString(key, def);
-        for (int i = 0; i < actions.length; i++) {
-            labels[i] = gestureActionLabel(actions[i])
-                    + (actions[i].equals(current) ? "  ✓" : "");
-        }
-        new AlertDialog.Builder(this).setTitle(title)
-                .setItems(labels, (d, which) -> {
-                    prefs.edit().putString(key, actions[which]).apply();
-                    showSettingsCategory("gestures");
-                }).show();
-    }
 
     // ---------- Pencarian pintar ----------
     private String normalizeSearch(String s) {
@@ -5745,14 +5639,14 @@ public class MainActivity extends Activity
     private void refreshSuggestions() {
         if (suggestionsRow == null) return;
         suggestionsRow.removeAllViews();
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> picks = new ArrayList<>();
         Set<String> used = new HashSet<>();
         List<AppEntry> pool = new ArrayList<>(
                 entriesFor(new LinkedHashSet<>(frequentKeys(8))));
-        pool.addAll(entriesFor(csvSet("pinned")));
-        pool.addAll(entriesFor(csvSet("pinned2")));
-        pool.addAll(entriesFor(csvSet("dock")));
+        pool.addAll(entriesFor(csvSetInternal("pinned")));
+        pool.addAll(entriesFor(csvSetInternal("pinned2")));
+        pool.addAll(entriesFor(csvSetInternal("dock")));
         pool.addAll(allApps);
         for (AppEntry e : pool) {
             if (hidden.contains(e.key) || !used.add(e.key)) continue;
@@ -5760,7 +5654,7 @@ public class MainActivity extends Activity
             if (picks.size() >= 4) break;
         }
         for (AppEntry e : picks) {
-            suggestionsRow.addView(makeIconCell(e, drawerIconDp()),
+            suggestionsRow.addView(makeIconCell(e, drawerIconSizeDp()),
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
@@ -5776,11 +5670,11 @@ public class MainActivity extends Activity
      */
     private List<String> effectiveDockPkgs() {
         int dockMax = prefs.getInt("dockMax", 4);
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         Set<String> installed = new HashSet<>();
         for (AppEntry e : allApps) installed.add(e.key);
         List<String> dock = new ArrayList<>();
-        for (String pkg : csvSet("dock")) {
+        for (String pkg : csvSetInternal("dock")) {
             boolean present = installed.contains(pkg)
                     || (pkg.indexOf('/') < 0 && entriesFor(
                             new LinkedHashSet<>(Arrays.asList(pkg)))
@@ -5789,7 +5683,7 @@ public class MainActivity extends Activity
                     && !dock.contains(pkg)) dock.add(pkg);
             if (dock.size() >= dockMax) break;
         }
-        if (!pref("dockAuto", true)) return dock;
+        if (!prefInternal("dockAuto", true)) return dock;
         java.util.Map<String, Integer> counts = launchCounts();
         for (String cand : frequentKeys(8)) {
             if (dock.contains(cand) || hidden.contains(cand)
@@ -5815,7 +5709,7 @@ public class MainActivity extends Activity
         return dock;
     }
 
-    private void refreshDock() {
+    private void refreshDockViews() {
         dockRow.removeAllViews();
         List<AppEntry> dock = entriesFor(
                 new LinkedHashSet<>(effectiveDockPkgs()));
@@ -5826,13 +5720,13 @@ public class MainActivity extends Activity
         }
     }
 
-    private void refreshAdapters() {
+    private void refreshAdapterViews() {
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
-        refreshHome();
+        refreshHomeViews();
     }
 
     /** Update badge/ring saja, tanpa rebuild dock/saran (120fps). */
-    private void refreshBadges() {
+    private void refreshBadgeViews() {
         if (drawerOpen) {
             // Invalidate sel terlihat saja: notifyDataSetChanged saat
             // scroll drawer = rebind semua sel = jank.
@@ -5849,7 +5743,7 @@ public class MainActivity extends Activity
                 }
             }
         } else {
-            rebuildHomeCanvas();
+            rebuildHomeCanvasInternal();
         }
         rebindDockInPlace();
         if (suggestionsRow != null) {
@@ -5870,15 +5764,15 @@ public class MainActivity extends Activity
         }
     }
 
-    private void applyFilter() {
+    private void applyFilterInternal() {
         if (!filterDirty && drawerAdapter != null) return;
         filterDirty = false;
         String q = normalizeSearch(searchBox == null ? ""
                 : searchBox.getText().toString());
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         filtered.clear();
         if (q.isEmpty()) {
-            int tab = pref("drawerTabs", true) ? drawerTab : 0;
+            int tab = prefInternal("drawerTabs", true) ? drawerTab : 0;
             java.util.Map<String, Integer> counts = launchCounts();
             for (AppEntry e : allApps) {
                 if (hidden.contains(e.key)) continue;
@@ -5898,13 +5792,13 @@ public class MainActivity extends Activity
                             : a.label.compareToIgnoreCase(b.label);
                 });
             }
-        } else if (pref("smartSearch", true)) {
+        } else if (prefInternal("smartSearch", true)) {
             // Pencarian pintar: awalan kata, inisial, fuzzy subsequence,
             // alias (wa/ig/tt/yt), lalu aplikasi tersering/pin naik.
             java.util.Map<String, Integer> counts = launchCounts();
-            Set<String> pinned = csvSet("pinned");
-            pinned.addAll(csvSet("pinned2"));
-            Set<String> dock = csvSet("dock");
+            Set<String> pinned = csvSetInternal("pinned");
+            pinned.addAll(csvSetInternal("pinned2"));
+            Set<String> dock = csvSetInternal("dock");
             List<AppEntry> scored = new ArrayList<>();
             java.util.Map<String, Integer> scores = new java.util.HashMap<>();
             for (AppEntry e : allApps) {
@@ -5933,9 +5827,9 @@ public class MainActivity extends Activity
         updateDrawerGridHeight();
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
-            boolean tabAll = !pref("drawerTabs", true) || drawerTab == 0;
+            boolean tabAll = !prefInternal("drawerTabs", true) || drawerTab == 0;
             suggestionsRow.setVisibility(!searching && tabAll
-                    && pref("suggestions", true)
+                    && prefInternal("suggestions", true)
                     ? View.VISIBLE : View.GONE);
             allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
             if (!searching) {
@@ -5946,7 +5840,7 @@ public class MainActivity extends Activity
         }
         if (drawerTabsScroll != null) {
             drawerTabsScroll.setVisibility(q.isEmpty()
-                    && pref("drawerTabs", true)
+                    && prefInternal("drawerTabs", true)
                     ? View.VISIBLE : View.GONE);
         }
         if (emptySearchLabel != null) {
@@ -5975,7 +5869,7 @@ public class MainActivity extends Activity
             if (imm != null && drawerOpen) {
                 imm.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT);
             }
-        }, pref("drawerAnim", true) ? 180 : 0);
+        }, prefInternal("drawerAnim", true) ? 180 : 0);
     }
 
     private boolean searchActive() {
@@ -5990,7 +5884,7 @@ public class MainActivity extends Activity
             searchBox.setText("");
         }
         filterDirty = true;
-        applyFilter();
+        applyFilterInternal();
         if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
     }
 
@@ -6046,17 +5940,17 @@ public class MainActivity extends Activity
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setPadding(dpInternal(14), dpInternal(11), dpInternal(14), dpInternal(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.argb(120, 10, 30, 36));
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dpInternal(16));
         row.setBackground(bg);
-        TextView icon = text(exact ? "⌕" : "↗", 17,
+        TextView icon = makeText(exact ? "⌕" : "↗", 17,
                 Color.rgb(143, 216, 232), true);
         icon.setShadowLayer(0, 0, 0, 0);
-        row.addView(icon, new LinearLayout.LayoutParams(dp(30),
+        row.addView(icon, new LinearLayout.LayoutParams(dpInternal(30),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView t = text(label, 15, Color.WHITE, exact);
+        TextView t = makeText(label, 15, Color.WHITE, exact);
         t.setShadowLayer(0, 0, 0, 0);
         t.setMaxLines(1);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -6087,7 +5981,7 @@ public class MainActivity extends Activity
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(6);
+            lp.topMargin = dpInternal(6);
             webSuggestBox.addView(row, lp);
             shown++;
         }
@@ -6112,19 +6006,19 @@ public class MainActivity extends Activity
         // Baris "cari di web" langsung tampil; saran menyusul dari jaringan.
         renderSuggestions(q, Collections.emptyList());
         updateLocalSearch(q);
-        if (pref("webSuggestions", true) && q.length() >= 2) {
+        if (prefInternal("webSuggestions", true) && q.length() >= 2) {
             handler.postDelayed(suggestRunnable, 250);
         }
     }
 
 
     // ---------- Pencarian kontak + file (v1.28) ----------
-    private boolean hasPerm(String perm) {
+    private boolean hasPermission(String perm) {
         return checkSelfPermission(perm)
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestSearchPerms(boolean contacts) {
+    private void requestSearchPermissions(boolean contacts) {
         if (contacts) {
             requestPermissions(
                     new String[]{Manifest.permission.READ_CONTACTS}, 1281);
@@ -6142,17 +6036,17 @@ public class MainActivity extends Activity
                 grantResults);
         if (requestCode == 1281 || requestCode == 1282) {
             filterDirty = true;
-            applyFilter();
+            applyFilterInternal();
         }
         if (requestCode == 1331) {
-            if (hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                refreshWeather(true);
+            if (hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                refreshWeatherInternal(true);
             } else {
                 toast("Cuaca butuh izin lokasi kasar");
-                refreshGlanceNow();
+                refreshGlanceNowInternal();
             }
-            if (settingsOpen && "glance".equals(settingsCategory)) {
-                showSettingsCategory("glance");
+            if (settingsScreens.isOpen() && "glance".equals(settingsScreens.category())) {
+                settingsScreens.showSettingsCategory("glance");
             }
         }
     }
@@ -6161,8 +6055,8 @@ public class MainActivity extends Activity
         handler.removeCallbacks(localSearchRunnable);
         localSearchToken++;
         if (localSearchBox == null) return;
-        boolean wantContacts = pref("searchContacts", true);
-        boolean wantFiles = pref("searchFiles", true);
+        boolean wantContacts = prefInternal("searchContacts", true);
+        boolean wantFiles = prefInternal("searchFiles", true);
         if (q.length() < 2 || (!wantContacts && !wantFiles
                 && smartSearchResult(q) == null)) {
             localSearchBox.setVisibility(View.GONE);
@@ -6177,25 +6071,25 @@ public class MainActivity extends Activity
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        row.setPadding(dpInternal(14), dpInternal(10), dpInternal(14), dpInternal(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.argb(120, 10, 30, 36));
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dpInternal(16));
         row.setBackground(bg);
-        TextView icon = text(glyph, 16, Color.rgb(143, 216, 232), true);
+        TextView icon = makeText(glyph, 16, Color.rgb(143, 216, 232), true);
         icon.setShadowLayer(0, 0, 0, 0);
         icon.setGravity(Gravity.CENTER);
-        row.addView(icon, new LinearLayout.LayoutParams(dp(30),
+        row.addView(icon, new LinearLayout.LayoutParams(dpInternal(30),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        TextView t = text(title, 15, Color.WHITE, false);
+        TextView t = makeText(title, 15, Color.WHITE, false);
         t.setShadowLayer(0, 0, 0, 0);
         t.setMaxLines(1);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(t);
         if (subtitle != null && !subtitle.isEmpty()) {
-            TextView st = text(subtitle, 12,
+            TextView st = makeText(subtitle, 12,
                     Color.argb(180, 220, 240, 242), false);
             st.setShadowLayer(0, 0, 0, 0);
             st.setMaxLines(1);
@@ -6204,7 +6098,7 @@ public class MainActivity extends Activity
         }
         LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        textsLp.leftMargin = dp(6);
+        textsLp.leftMargin = dpInternal(6);
         row.addView(texts, textsLp);
         return row;
     }
@@ -6213,7 +6107,7 @@ public class MainActivity extends Activity
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (localSearchBox.getChildCount() > 0) lp.topMargin = dp(6);
+        if (localSearchBox.getChildCount() > 0) lp.topMargin = dpInternal(6);
         localSearchBox.addView(row, lp);
     }
 
@@ -6240,11 +6134,11 @@ public class MainActivity extends Activity
             addLocalRow(row);
             any = true;
         }
-        if (pref("searchContacts", true)) {
-            if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
+        if (prefInternal("searchContacts", true)) {
+            if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
                 View row = localRow("◎", "Izinkan kontak",
                         "Supaya kontak ikut muncul di pencarian");
-                row.setOnClickListener(v -> requestSearchPerms(true));
+                row.setOnClickListener(v -> requestSearchPermissions(true));
                 addLocalRow(row);
                 any = true;
             } else if (contacts != null) {
@@ -6269,14 +6163,14 @@ public class MainActivity extends Activity
                 }
             }
         }
-        if (pref("searchFiles", true)) {
-            boolean mediaOk = hasPerm(Manifest.permission.READ_MEDIA_IMAGES)
-                    || hasPerm(Manifest.permission.READ_MEDIA_VIDEO)
-                    || hasPerm(Manifest.permission.READ_MEDIA_AUDIO);
+        if (prefInternal("searchFiles", true)) {
+            boolean mediaOk = hasPermission(Manifest.permission.READ_MEDIA_IMAGES)
+                    || hasPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                    || hasPermission(Manifest.permission.READ_MEDIA_AUDIO);
             if (!mediaOk) {
                 View row = localRow("▤", "Izinkan file",
                         "Supaya foto, video, audio & unduhan ikut dicari");
-                row.setOnClickListener(v -> requestSearchPerms(false));
+                row.setOnClickListener(v -> requestSearchPermissions(false));
                 addLocalRow(row);
                 any = true;
             } else if (files != null) {
@@ -6320,8 +6214,8 @@ public class MainActivity extends Activity
         searchExecutor.execute(() -> {
             List<String[]> contacts = new ArrayList<>();
             List<String[]> files = new ArrayList<>();
-            if (pref("searchContacts", true)
-                    && hasPerm(Manifest.permission.READ_CONTACTS)) {
+            if (prefInternal("searchContacts", true)
+                    && hasPermission(Manifest.permission.READ_CONTACTS)) {
                 Uri phoneUri = ContactsContract.CommonDataKinds.Phone
                         .CONTENT_URI.buildUpon().appendQueryParameter(
                                 ContactsContract.LIMIT_PARAM_KEY, "20")
@@ -6347,7 +6241,7 @@ public class MainActivity extends Activity
                     }
                 } catch (Exception ignored) { }
             }
-            if (pref("searchFiles", true)) {
+            if (prefInternal("searchFiles", true)) {
                 Uri[] collections = {
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
@@ -6486,28 +6380,28 @@ public class MainActivity extends Activity
         return bmp;
     }
 
-    private boolean monoIcons() { return pref("monoIcons", true); }
+    private boolean monoIconsEnabled() { return prefInternal("monoIcons", true); }
 
     private String iconThemeLabel() {
-        String pack = iconPackPkg();
-        if (!pack.isEmpty()) return "Tema ikon: " + iconPackLabel(pack);
-        return monoIcons() ? "Tema ikon: Mono GrapheneOS" : "Tema ikon: Asli";
+        String pack = currentIconPackPkg();
+        if (!pack.isEmpty()) return "Tema ikon: " + labelForIconPack(pack);
+        return monoIconsEnabled() ? "Tema ikon: Mono GrapheneOS" : "Tema ikon: Asli";
     }
 
     /** Terapkan tema ikon sekarang juga di semua permukaan. */
-    private void applyIconTheme() {
+    private void applyIconThemeInternal() {
         iconGen++;
         iconCache.evictAll();
         placeholderIcon = null;
         synchronized (pendingIcons) { pendingIcons.clear(); }
-        rebuildHomeCanvas();
+        rebuildHomeCanvasInternal();
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
-        refreshHome(); // dock + saran + ikon Fennec
+        refreshHomeViews(); // dock + saran + ikon Fennec
     }
 
     private void setMonoIcons(boolean on) {
-        if (monoIcons() == on && iconPackPkg().isEmpty()) return;
-        setIconThemeChoice(on, "");
+        if (monoIconsEnabled() == on && currentIconPackPkg().isEmpty()) return;
+        applyIconThemeChoice(on, "");
     }
 
 
@@ -6532,7 +6426,7 @@ public class MainActivity extends Activity
         // semua aplikasi 7x tiap refreshHome di sweet2.
         int[] tabCounts = new int[DRAWER_TABS.length];
         if (!allApps.isEmpty()) {
-            Set<String> hidden = csvSet("hidden");
+            Set<String> hidden = csvSetInternal("hidden");
             java.util.Map<String, Integer> counts = launchCounts();
             for (AppEntry e : allApps) {
                 if (hidden.contains(e.key)) continue;
@@ -6545,29 +6439,29 @@ public class MainActivity extends Activity
         for (int i = 0; i < DRAWER_TABS.length; i++) {
             final int tab = i;
             int count = tabCounts[i];
-            TextView chip = text(DRAWER_TABS[i]
+            TextView chip = makeText(DRAWER_TABS[i]
                     + (allApps.isEmpty() ? "" : " " + count),
                     14, Color.WHITE, tab == drawerTab);
             chip.setShadowLayer(0, 0, 0, 0);
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(16), dp(9), dp(16), dp(9));
-            chip.setMinHeight(dp(44));
+            chip.setPadding(dpInternal(16), dpInternal(9), dpInternal(16), dpInternal(9));
+            chip.setMinHeight(dpInternal(44));
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(999));
-            bg.setColor(tab == drawerTab ? accentColor()
+            bg.setCornerRadius(dpInternal(999));
+            bg.setColor(tab == drawerTab ? currentAccentColor()
                     : Color.argb(48, 255, 255, 255));
             chip.setBackground(bg);
             chip.setContentDescription("Tab drawer " + DRAWER_TABS[i]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(8);
+            lp.rightMargin = dpInternal(8);
             chip.setOnClickListener(v -> {
                 if (drawerTab == tab) return;
                 drawerTab = tab;
                 buildDrawerTabs();
                 filterDirty = true;
-                applyFilter();
+                applyFilterInternal();
                 if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
             });
             drawerTabsRow.addView(chip, lp);
@@ -6611,15 +6505,15 @@ public class MainActivity extends Activity
     }
 
 
-    private void buildCategoryBubbles() {
+    private void buildCategoryBubblesInternal() {
         if (categoryBubblesRow == null || categoryBubblesScroll == null) {
             return;
         }
-        boolean show = pref("smartBubbles", false) && !allApps.isEmpty();
+        boolean show = prefInternal("smartBubbles", false) && !allApps.isEmpty();
         categoryBubblesScroll.setVisibility(show ? View.VISIBLE : View.GONE);
         categoryBubblesRow.removeAllViews();
         if (!show) return;
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         String[] glyphs = {"", "", "◐", "▸", "✦", "⚙", "▦"};
         // v1.38: satu pass untuk semua kategori (sebelumnya 5x).
         int[] catCounts = new int[DRAWER_TABS.length];
@@ -6632,27 +6526,27 @@ public class MainActivity extends Activity
             int count = catCounts[tab];
             if (count == 0) continue;
             final int target = tab;
-            TextView chip = text(glyphs[tab] + " " + DRAWER_TABS[tab]
+            TextView chip = makeText(glyphs[tab] + " " + DRAWER_TABS[tab]
                     + " " + count, 14, Color.WHITE, false);
             chip.setShadowLayer(0, 0, 0, 0);
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(16), dp(9), dp(16), dp(9));
-            chip.setMinHeight(dp(44));
+            chip.setPadding(dpInternal(16), dpInternal(9), dpInternal(16), dpInternal(9));
+            chip.setMinHeight(dpInternal(44));
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(999));
+            bg.setCornerRadius(dpInternal(999));
             bg.setColor(Color.argb(90, 10, 30, 36));
-            bg.setStroke(dp(1), accentColor());
+            bg.setStroke(dpInternal(1), currentAccentColor());
             chip.setBackground(bg);
             chip.setContentDescription("Kategori " + DRAWER_TABS[tab]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(8);
+            lp.rightMargin = dpInternal(8);
             chip.setOnClickListener(v -> {
                 drawerTab = target;
                 buildDrawerTabs();
                 filterDirty = true;
-                openDrawer(false);
+                openDrawerInternal(false);
             });
             categoryBubblesRow.addView(chip, lp);
         }
@@ -6661,7 +6555,7 @@ public class MainActivity extends Activity
     // Smart Search ala Smart Launcher: kalkulator + konverter
     // satuan langsung di pencarian drawer, ketuk hasil untuk salin.
     private String smartSearchResult(String raw) {
-        if (!pref("smartCalc", true) || raw == null) return null;
+        if (!prefInternal("smartCalc", true) || raw == null) return null;
         String q = raw.trim().toLowerCase(Locale.ROOT);
         if (q.length() < 3) return null;
         String converted = convertUnits(q);
@@ -6817,48 +6711,34 @@ public class MainActivity extends Activity
                 || u.equals("°f") || u.equals("k");
     }
 
-    private boolean lockDesktop() { return pref("lockDesktop", false); }
+    private boolean lockDesktop() { return prefInternal("lockDesktop", false); }
 
     private void toastLocked() {
         toast("Desktop terkunci · buka di menu tekan lama / Settings");
     }
 
     /** 0 angka, 1 titik saja, 2 mati (toggle dots tetap master). */
-    private int badgeStyle() {
+    private int currentBadgeStyle() {
         return Math.max(0, Math.min(2, prefs.getInt("badgeStyle", 0)));
     }
 
     private int badgeCountFor(String pkg) {
-        if (!pref("dots", true) || badgeStyle() == 2) return 0;
+        if (!prefInternal("dots", true) || currentBadgeStyle() == 2) return 0;
         return DotService.countFor(pkg);
     }
 
-    private String badgeStyleName() {
-        return badgeStyle() == 1 ? "Titik saja"
-                : badgeStyle() == 2 ? "Mati" : "Angka";
+    private String currentBadgeStyleName() {
+        return currentBadgeStyle() == 1 ? "Titik saja"
+                : currentBadgeStyle() == 2 ? "Mati" : "Angka";
     }
 
-    private void chooseBadgeStyle() {
-        String[] names = {"Angka", "Titik saja", "Mati"};
-        String[] labels = new String[names.length];
-        for (int i = 0; i < names.length; i++) {
-            labels[i] = names[i] + (i == badgeStyle() ? "  ✓" : "");
-        }
-        new AlertDialog.Builder(this).setTitle("Gaya badge notifikasi")
-                .setItems(labels, (d, which) -> {
-                    prefs.edit().putInt("badgeStyle", which).apply();
-                    refreshBadges();
-                    refreshHome();
-                    if (settingsOpen) showSettingsCategory(settingsCategory);
-                }).show();
-    }
 
-    private int iconShape() {
+    private int currentIconShape() {
         return Math.max(0, Math.min(5, prefs.getInt("iconShape", 0)));
     }
 
-    private String iconShapeName() {
-        switch (iconShape()) {
+    private String currentIconShapeName() {
+        switch (currentIconShape()) {
             case 1: return "Squircle";
             case 2: return "Kotak membulat";
             case 3: return "Tetes";
@@ -6868,20 +6748,6 @@ public class MainActivity extends Activity
         }
     }
 
-    private void chooseIconShape() {
-        String[] names = {"Bulat", "Squircle", "Kotak membulat",
-                "Tetes", "Segi enam", "Kotak"};
-        String[] labels = new String[names.length];
-        for (int i = 0; i < names.length; i++) {
-            labels[i] = names[i] + (i == iconShape() ? "  ✓" : "");
-        }
-        new AlertDialog.Builder(this).setTitle("Bentuk ikon")
-                .setItems(labels, (d, which) -> {
-                    prefs.edit().putInt("iconShape", which).apply();
-                    applyIconTheme();
-                    if (settingsOpen) showSettingsCategory(settingsCategory);
-                }).show();
-    }
 
     private Path iconShapePath(int shape, float size) {
         Path path = new Path();
@@ -6935,7 +6801,7 @@ public class MainActivity extends Activity
     /** Terapkan bentuk ikon ke bitmap tema apa pun (mono/asli/pack).
      *  Sumber dibesarkan sedikit supaya sudut bentuk terisi penuh. */
     private Bitmap shapedIcon(Bitmap src) {
-        int shape = iconShape();
+        int shape = currentIconShape();
         if (src == null || shape == 0) return src;
         int size = 192;
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
@@ -6959,7 +6825,7 @@ public class MainActivity extends Activity
         if (packIcon != null) return shapedIcon(packIcon);
         // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
         // bisa dimatikan di Settings > General).
-        if (monoIcons()) return shapedIcon(MonoIcons.render(e.pkg, e.label));
+        if (monoIconsEnabled()) return shapedIcon(MonoIcons.render(e.pkg, e.label));
         try {
             // Ikon per activity: aplikasi dua ikon bisa beda ikon.
             Drawable icon;
@@ -6990,7 +6856,7 @@ public class MainActivity extends Activity
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = shapedIcon(monoIcons() && iconPackPkg().isEmpty()
+            placeholderIcon = shapedIcon(monoIconsEnabled() && currentIconPackPkg().isEmpty()
                     ? MonoIcons.render("", "")
                     : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon)));
         }
@@ -7016,7 +6882,7 @@ public class MainActivity extends Activity
                     }
                 }
             } else {
-                rebuildHomeCanvas();
+                rebuildHomeCanvasInternal();
                 rebindDockInPlace();
             }
             updateFennecIcon();
@@ -7050,7 +6916,7 @@ public class MainActivity extends Activity
             entry = e;
             iconSizeDp = sizeDp;
             badgeCount = badgeCountFor(e.pkg);
-            badgeColor = accentColor();
+            badgeColor = currentAccentColor();
             cachedIcon = null;
             cachedGen = -1;
             // Sel recycle bisa masih berskala feedback tekan/tekan lama
@@ -7059,23 +6925,23 @@ public class MainActivity extends Activity
             animate().cancel();
             setScaleX(1f);
             setScaleY(1f);
-            sizePx = dp(sizeDp);
-            topPx = dp(6);
+            sizePx = dpInternal(sizeDp);
+            topPx = dpInternal(6);
             setContentDescription(e.label);
             invalidate();
         }
 
         @Override protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec);
-            int h = dp(iconSizeDp + (showDrawerLabel ? 34 : 12));
+            int h = dpInternal(iconSizeDp + (showDrawerLabel ? 34 : 12));
             setMeasuredDimension(w, h);
         }
 
         @Override protected void onDraw(Canvas canvas) {
             if (entry == null) return;
-            int size = sizePx > 0 ? sizePx : dp(iconSizeDp);
+            int size = sizePx > 0 ? sizePx : dpInternal(iconSizeDp);
             int left = (getWidth() - size) / 2;
-            int top = topPx > 0 ? topPx : dp(6);
+            int top = topPx > 0 ? topPx : dpInternal(6);
             iconRect.set(left, top, left + size, top + size);
             // Bitmap di-cache di sel: onDraw scroll tidak lagi lookup
             // LruCache sinkron per sel per frame. Gen berubah saat
@@ -7090,42 +6956,42 @@ public class MainActivity extends Activity
             canvas.drawBitmap(cachedIcon, null, iconRect, paint);
             if (showDrawerLabel && entry.label != null) {
                 dotPaint.setColor(Color.WHITE);
-                dotPaint.setTextSize(dp(11));
+                dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT);
                 dotPaint.setTextAlign(Paint.Align.CENTER);
                 String name = entry.label;
-                float maxW = Math.max(dp(40), getWidth() - dp(6));
+                float maxW = Math.max(dpInternal(40), getWidth() - dpInternal(6));
                 while (name.length() > 1
                         && dotPaint.measureText(name) > maxW) {
                     name = name.substring(0, name.length() - 1);
                 }
                 if (!name.equals(entry.label)) name = name + "…";
                 canvas.drawText(name, getWidth() / 2f,
-                        top + size + dp(20), dotPaint);
+                        top + size + dpInternal(20), dotPaint);
             }
             int count = badgeCount;
             if (count > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
-                String label = badgeStyle() == 1 ? ""
+                String label = currentBadgeStyle() == 1 ? ""
                         : count > 99 ? "99+" : String.valueOf(count);
                 dotPaint.setColor(Color.WHITE);
-                dotPaint.setTextSize(dp(11));
+                dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
                 dotPaint.setTextAlign(Paint.Align.CENTER);
                 float textW = dotPaint.measureText(label);
-                float badgeH = dp(badgeStyle() == 1 ? 14 : 20);
-                float badgeW = Math.max(badgeH, textW + dp(10));
-                float right = left + size + dp(4);
-                float badgeTop = top - dp(2);
+                float badgeH = dpInternal(currentBadgeStyle() == 1 ? 14 : 20);
+                float badgeW = Math.max(badgeH, textW + dpInternal(10));
+                float right = left + size + dpInternal(4);
+                float badgeTop = top - dpInternal(2);
                 badgeRect.set(right - badgeW, badgeTop,
                         right, badgeTop + badgeH);
                 RectF badge = badgeRect;
                 dotStroke.setColor(Color.rgb(19, 47, 53));
-                badgeStrokeRect.set(badge.left - dp(2), badge.top - dp(2),
-                        badge.right + dp(2), badge.bottom + dp(2));
-                canvas.drawRoundRect(badgeStrokeRect, dp(999), dp(999), dotStroke);
+                badgeStrokeRect.set(badge.left - dpInternal(2), badge.top - dpInternal(2),
+                        badge.right + dpInternal(2), badge.bottom + dpInternal(2));
+                canvas.drawRoundRect(badgeStrokeRect, dpInternal(999), dpInternal(999), dotStroke);
                 badgeBg.setColor(badgeColor);
-                canvas.drawRoundRect(badge, dp(999), dp(999), badgeBg);
+                canvas.drawRoundRect(badge, dpInternal(999), dpInternal(999), badgeBg);
                 Paint.FontMetrics fm = dotPaint.getFontMetrics();
                 float baseline = badge.centerY() - (fm.ascent + fm.descent) / 2f;
                 canvas.drawText(label, badge.centerX(), baseline, dotPaint);
@@ -7144,25 +7010,25 @@ public class MainActivity extends Activity
     /** Tinggi grid drawer = isi penuh; yang scroll ScrollView di luarnya. */
     private void updateDrawerGridHeight() {
         if (drawerGrid == null) return;
-        int cols = Math.max(1, drawerCols());
+        int cols = Math.max(1, drawerColumnCount());
         int rows = (filtered.size() + cols - 1) / cols;
-        int cellH = drawerIconDp() + (pref("drawerLabels", false) ? 34 : 12);
-        // Hitung dalam px, bukan dp: dp(74)+dp(26) membulat ke atas
-        // per baris, sedangkan dp(rows*100) tidak, selisihnya menumpuk
+        int cellH = drawerIconSizeDp() + (prefInternal("drawerLabels", false) ? 34 : 12);
+        // Hitung dalam px, bukan dp: dpInternal(74)+dpInternal(26) membulat ke atas
+        // per baris, sedangkan dpInternal(rows*100) tidak, selisihnya menumpuk
         // ~10dp di 28 baris dan baris terakhir ter-clip GridView
         // (penyebab ikon bawah kepotong yang tersisa). +10dp aman.
         ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
         int heightPx = rows == 0 ? 0
-                : rows * dp(cellH) + (rows - 1) * dp(26) + dp(10);
+                : rows * dpInternal(cellH) + (rows - 1) * dpInternal(26) + dpInternal(10);
         if (lp.height != heightPx) {
             lp.height = heightPx;
             drawerGrid.setLayoutParams(lp);
         }
     }
 
-    private void applyDrawerLayout() {
-        drawerGrid.setNumColumns(drawerCols());
-        drawerAdapter.iconSizeDp = drawerIconDp();
+    private void applyDrawerLayoutInternal() {
+        drawerGrid.setNumColumns(drawerColumnCount());
+        drawerAdapter.iconSizeDp = drawerIconSizeDp();
         drawerAdapter.notifyDataSetChanged();
         updateDrawerGridHeight();
         refreshSuggestions();
@@ -7181,7 +7047,7 @@ public class MainActivity extends Activity
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+        cell.setPadding(dpInternal(2), dpInternal(6), dpInternal(2), dpInternal(6));
 
         Holder h = new Holder();
         FrameLayout iconWrap = new FrameLayout(this);
@@ -7190,15 +7056,15 @@ public class MainActivity extends Activity
         GradientDrawable ringBg = new GradientDrawable();
         ringBg.setShape(GradientDrawable.OVAL);
         ringBg.setColor(Color.TRANSPARENT);
-        ringBg.setStroke(dp(2), accentColor());
+        ringBg.setStroke(dpInternal(2), currentAccentColor());
         h.ring.setBackground(ringBg);
         h.ring.setVisibility(View.GONE);
         FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
-                dp(iconDp() + 10), dp(iconDp() + 10));
+                dpInternal(homeIconDp() + 10), dpInternal(homeIconDp() + 10));
         rlp.gravity = Gravity.CENTER;
         iconWrap.addView(h.ring, rlp);
         h.icon = new ImageView(this);
-        int size = dp(iconDp());
+        int size = dpInternal(homeIconDp());
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(size, size);
         ilp.gravity = Gravity.CENTER;
         iconWrap.addView(h.icon, ilp);
@@ -7208,27 +7074,27 @@ public class MainActivity extends Activity
         h.dot.setTextSize(10);
         h.dot.setTypeface(Typeface.DEFAULT_BOLD);
         h.dot.setGravity(Gravity.CENTER);
-        h.dot.setPadding(dp(4), 0, dp(4), 0);
+        h.dot.setPadding(dpInternal(4), 0, dpInternal(4), 0);
         GradientDrawable dg = new GradientDrawable();
-        dg.setColor(accentColor());
-        dg.setCornerRadius(dp(999));
-        dg.setStroke(dp(2), Color.rgb(19, 47, 53));
+        dg.setColor(currentAccentColor());
+        dg.setCornerRadius(dpInternal(999));
+        dg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
         h.dot.setBackground(dg);
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(19));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(19));
         dlp.gravity = Gravity.TOP | Gravity.END;
         iconWrap.addView(h.dot, dlp);
         cell.addView(iconWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        h.label = text("", 11, Color.WHITE, false);
+        h.label = makeText("", 11, Color.WHITE, false);
         h.label.setShadowLayer(0, 0, 0, 0); // shadow per label = lag di grid
         h.label.setGravity(Gravity.CENTER);
         h.label.setMaxLines(1);
         h.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = dp(3);
+        llp.topMargin = dpInternal(3);
         cell.addView(h.label, llp);
 
         cell.setTag(h);
@@ -7244,7 +7110,7 @@ public class MainActivity extends Activity
     private void bindCell(View cell, AppEntry e, boolean withLabel, int iconSizeDp) {
         Holder h = (Holder) cell.getTag();
         h.entry = e;
-        int size = dp(iconSizeDp > 0 ? iconSizeDp : iconDp());
+        int size = dpInternal(iconSizeDp > 0 ? iconSizeDp : homeIconDp());
         ViewGroup.LayoutParams lp = h.icon.getLayoutParams();
         if (lp.width != size || lp.height != size) {
             lp.width = size;
@@ -7252,7 +7118,7 @@ public class MainActivity extends Activity
             h.icon.setLayoutParams(lp);
         }
         h.icon.setImageBitmap(iconFor(e));
-        int ringSize = size + dp(10);
+        int ringSize = size + dpInternal(10);
         ViewGroup.LayoutParams rlp = h.ring.getLayoutParams();
         if (rlp.width != ringSize || rlp.height != ringSize) {
             rlp.width = ringSize;
@@ -7263,9 +7129,9 @@ public class MainActivity extends Activity
                 ? View.VISIBLE : View.GONE);
         int count = badgeCountFor(e.pkg);
         if (count > 0) {
-            h.dot.setText(badgeStyle() == 1 ? ""
+            h.dot.setText(currentBadgeStyle() == 1 ? ""
                     : count > 99 ? "99+" : String.valueOf(count));
-            h.dot.setMinWidth(dp(badgeStyle() == 1 ? 14 : 19));
+            h.dot.setMinWidth(dpInternal(currentBadgeStyle() == 1 ? 14 : 19));
             h.dot.setVisibility(View.VISIBLE);
         } else {
             h.dot.setVisibility(View.GONE);
@@ -7312,8 +7178,8 @@ public class MainActivity extends Activity
                 IconCellView cell = convert instanceof IconCellView
                         ? (IconCellView) convert : new IconCellView(MainActivity.this);
                 final AppEntry e = items.get(i);
-                cell.showDrawerLabel = pref("drawerLabels", false);
-                cell.bind(e, iconSizeDp > 0 ? iconSizeDp : drawerIconDp());
+                cell.showDrawerLabel = prefInternal("drawerLabels", false);
+                cell.bind(e, iconSizeDp > 0 ? iconSizeDp : drawerIconSizeDp());
                 attachDrawerDrag(cell, e);
                 return cell;
             }
@@ -7344,30 +7210,28 @@ public class MainActivity extends Activity
         }
     }
 
-    private interface MenuChoice { void pick(int which); }
-
     /** Menu bawah membulat dark-teal, sederhana dan rapi. */
-    private void prettyMenu(String title, String subtitle, String[] items,
-                            String[] icons, MenuChoice cb) {
+    private void showPrettyMenu(String title, String subtitle, String[] items,
+                            String[] icons, SettingsScreens.MenuChoice cb) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dp(28));
-        bg.setStroke(dp(1), Color.argb(60, 255, 255, 255));
+        bg.setCornerRadius(dpInternal(28));
+        bg.setStroke(dpInternal(1), Color.argb(60, 255, 255, 255));
         card.setBackground(bg);
-        card.setPadding(dp(20), dp(18), dp(20), dp(12));
+        card.setPadding(dpInternal(20), dpInternal(18), dpInternal(20), dpInternal(12));
 
-        TextView t = text(title, 19, Color.WHITE, true);
+        TextView t = makeText(title, 19, Color.WHITE, true);
         t.setShadowLayer(0, 0, 0, 0);
         card.addView(t);
         if (subtitle != null) {
-            TextView sub = text(subtitle, 12, Color.argb(190, 210, 235, 240), false);
+            TextView sub = makeText(subtitle, 12, Color.argb(190, 210, 235, 240), false);
             sub.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            subLp.topMargin = dp(2);
-            subLp.bottomMargin = dp(8);
+            subLp.topMargin = dpInternal(2);
+            subLp.bottomMargin = dpInternal(8);
             card.addView(sub, subLp);
         }
 
@@ -7377,9 +7241,9 @@ public class MainActivity extends Activity
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(6), dp(11), dp(6), dp(11));
+            row.setPadding(dpInternal(6), dpInternal(11), dpInternal(6), dpInternal(11));
 
-            TextView badge = text(icons != null && i < icons.length ? icons[i] : "•",
+            TextView badge = makeText(icons != null && i < icons.length ? icons[i] : "•",
                     15, Color.rgb(143, 216, 232), true);
             badge.setShadowLayer(0, 0, 0, 0);
             badge.setGravity(Gravity.CENTER);
@@ -7387,16 +7251,16 @@ public class MainActivity extends Activity
             badgeBg.setShape(GradientDrawable.OVAL);
             badgeBg.setColor(Color.argb(70, 143, 216, 232));
             badge.setBackground(badgeBg);
-            row.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            row.addView(badge, new LinearLayout.LayoutParams(dpInternal(38), dpInternal(38)));
 
-            TextView label = text(items[i], 16, Color.WHITE, false);
+            TextView label = makeText(items[i], 16, Color.WHITE, false);
             label.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            labelLp.leftMargin = dp(14);
+            labelLp.leftMargin = dpInternal(14);
             row.addView(label, labelLp);
 
-            TextView chevron = text("›", 20, Color.argb(160, 255, 255, 255), false);
+            TextView chevron = makeText("›", 20, Color.argb(160, 255, 255, 255), false);
             chevron.setShadowLayer(0, 0, 0, 0);
             row.addView(chevron);
 
@@ -7409,8 +7273,8 @@ public class MainActivity extends Activity
                 View divider = new View(this);
                 divider.setBackgroundColor(Color.argb(28, 255, 255, 255));
                 LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-                divLp.leftMargin = dp(58);
+                        ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(1));
+                divLp.leftMargin = dpInternal(58);
                 card.addView(divider, divLp);
             }
         }
@@ -7421,9 +7285,9 @@ public class MainActivity extends Activity
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
                     Color.TRANSPARENT));
             WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = getResources().getDisplayMetrics().widthPixels - dp(28);
+            lp.width = getResources().getDisplayMetrics().widthPixels - dpInternal(28);
             lp.gravity = Gravity.BOTTOM;
-            lp.y = dp(16);
+            lp.y = dpInternal(16);
             w.setAttributes(lp);
         }
     }
@@ -7435,11 +7299,11 @@ public class MainActivity extends Activity
     private void showAppMenu(AppEntry e, View anchor) {
         if (appMenuOpen || rootView == null || e == null) return;
         appMenuOpen = true;
-        refreshWallpaperBlur();
-        Set<String> pinned = csvSet("pinned");
-        Set<String> pinned2 = csvSet("pinned2");
-        Set<String> dock = csvSet("dock");
-        boolean hidden = csvSet("hidden").contains(e.key);
+        updateWallpaperBlur();
+        Set<String> pinned = csvSetInternal("pinned");
+        Set<String> pinned2 = csvSetInternal("pinned2");
+        Set<String> dock = csvSetInternal("dock");
+        boolean hidden = csvSetInternal("hidden").contains(e.key);
         String[] items = {
                 "App info",
                 pinned.contains(e.key)
@@ -7470,11 +7334,11 @@ public class MainActivity extends Activity
         // memperlihatkan ikon di belakangnya.
         GradientDrawable menuBg = new GradientDrawable();
         menuBg.setColor(Color.rgb(43, 47, 49));
-        menuBg.setCornerRadius(dp(20));
+        menuBg.setCornerRadius(dpInternal(20));
         menu.setBackground(menuBg);
         menu.setClipToOutline(true);
-        menu.setElevation(dp(12));
-        int menuW = dp(238);
+        menu.setElevation(dpInternal(12));
+        int menuW = dpInternal(238);
         int shortcutRows = 0;
         for (ShortcutInfo sc : shortcuts) {
             if (shortcutRows >= 4) break;
@@ -7483,7 +7347,7 @@ public class MainActivity extends Activity
             LinearLayout srow = new LinearLayout(this);
             srow.setOrientation(LinearLayout.HORIZONTAL);
             srow.setGravity(Gravity.CENTER_VERTICAL);
-            srow.setPadding(dp(16), 0, dp(16), 0);
+            srow.setPadding(dpInternal(16), 0, dpInternal(16), 0);
             ImageView sic = new ImageView(this);
             try {
                 LauncherApps la = (LauncherApps)
@@ -7493,8 +7357,8 @@ public class MainActivity extends Activity
                 if (d != null) sic.setImageDrawable(d);
             } catch (Exception ignored) { }
             srow.addView(sic, new LinearLayout.LayoutParams(
-                    dp(26), dp(26)));
-            TextView slabel = text(labelCs.toString(), 15,
+                    dpInternal(26), dpInternal(26)));
+            TextView slabel = makeText(labelCs.toString(), 15,
                     Color.WHITE, false);
             slabel.setShadowLayer(0, 0, 0, 0);
             slabel.setMaxLines(1);
@@ -7502,7 +7366,7 @@ public class MainActivity extends Activity
             LinearLayout.LayoutParams slabelLp =
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            slabelLp.leftMargin = dp(10);
+            slabelLp.leftMargin = dpInternal(10);
             srow.addView(slabel, slabelLp);
             final ShortcutInfo fsc = sc;
             srow.setOnClickListener(v -> {
@@ -7513,12 +7377,12 @@ public class MainActivity extends Activity
                 View div = new View(this);
                 div.setBackgroundColor(Color.argb(26, 255, 255, 255));
                 LinearLayout.LayoutParams divLp =
-                        new LinearLayout.LayoutParams(menuW - dp(32), 1);
-                divLp.leftMargin = dp(16);
+                        new LinearLayout.LayoutParams(menuW - dpInternal(32), 1);
+                divLp.leftMargin = dpInternal(16);
                 menu.addView(div, divLp);
             }
             menu.addView(srow, new LinearLayout.LayoutParams(
-                    menuW, dp(48)));
+                    menuW, dpInternal(48)));
             srow.setAlpha(0f);
             srow.animate().alpha(1f)
                     .setStartDelay(9L * shortcutRows).setDuration(130)
@@ -7531,23 +7395,23 @@ public class MainActivity extends Activity
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(16), 0, dp(16), 0);
-            TextView ic = text(icons[i], 15,
+            row.setPadding(dpInternal(16), 0, dpInternal(16), 0);
+            TextView ic = makeText(icons[i], 15,
                     Color.argb(230, 255, 255, 255), false);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
-            row.addView(ic, new LinearLayout.LayoutParams(dp(26),
+            row.addView(ic, new LinearLayout.LayoutParams(dpInternal(26),
                     ViewGroup.LayoutParams.WRAP_CONTENT));
-            TextView label = text(items[i], 15, Color.WHITE, false);
+            TextView label = makeText(items[i], 15, Color.WHITE, false);
             label.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            labelLp.leftMargin = dp(10);
+            labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
                 if (which == 7) {
                     closeAppMenu();
-                    handler.postDelayed(this::chooseIconPack, 90);
+                    handler.postDelayed(settingsScreens::chooseIconPack, 90);
                 } else {
                     closeAppMenu();
                     handler.postDelayed(() -> appMenuPick(e, which), 90);
@@ -7557,11 +7421,11 @@ public class MainActivity extends Activity
                 View div = new View(this);
                 div.setBackgroundColor(Color.argb(26, 255, 255, 255));
                 LinearLayout.LayoutParams divLp =
-                        new LinearLayout.LayoutParams(menuW - dp(32), 1);
-                divLp.leftMargin = dp(16);
+                        new LinearLayout.LayoutParams(menuW - dpInternal(32), 1);
+                divLp.leftMargin = dpInternal(16);
                 menu.addView(div, divLp);
             }
-            menu.addView(row, new LinearLayout.LayoutParams(menuW, dp(52)));
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, dpInternal(52)));
             row.setAlpha(0f);
             row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
@@ -7569,12 +7433,12 @@ public class MainActivity extends Activity
                     .start();
         }
 
-        int menuH = shortcutRows * dp(48) + items.length * dp(52)
+        int menuH = shortcutRows * dpInternal(48) + items.length * dpInternal(52)
                 + shortcutRows + items.length - 1;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         float anchorX = downX, anchorY = downY;
-        int anchorH = dp(64);
+        int anchorH = dpInternal(64);
         if (anchor != null) {
             int[] loc = new int[2];
             anchor.getLocationOnScreen(loc);
@@ -7582,12 +7446,12 @@ public class MainActivity extends Activity
             anchorY = loc[1];
             anchorH = anchor.getHeight();
         }
-        int left = Math.round(Math.max(dp(14),
-                Math.min(anchorX - menuW / 2f, screenW - menuW - dp(14))));
-        boolean below = anchorY + anchorH + menuH + dp(20)
+        int left = Math.round(Math.max(dpInternal(14),
+                Math.min(anchorX - menuW / 2f, screenW - menuW - dpInternal(14))));
+        boolean below = anchorY + anchorH + menuH + dpInternal(20)
                 < screenH - navInset;
-        int top = Math.round(below ? anchorY + anchorH + dp(8)
-                : Math.max(statusInset + dp(12), anchorY - menuH - dp(8)));
+        int top = Math.round(below ? anchorY + anchorH + dpInternal(8)
+                : Math.max(statusInset + dpInternal(12), anchorY - menuH - dpInternal(8)));
         FrameLayout.LayoutParams menuLp =
                 new FrameLayout.LayoutParams(menuW, menuH);
         menuLp.leftMargin = left;
@@ -7660,7 +7524,7 @@ public class MainActivity extends Activity
     private void closeAppMenu() {
         if (!appMenuOpen) return;
         appMenuOpen = false;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         final FrameLayout overlay = appMenuOverlay;
         appMenuOverlay = null;
         if (overlay == null) return;
@@ -7687,7 +7551,7 @@ public class MainActivity extends Activity
             toastLocked();
             return;
         }
-        Set<String> dock = csvSet("dock");
+        Set<String> dock = csvSetInternal("dock");
         switch (which) {
             case 0:
                 startActivity(new Intent(
@@ -7698,17 +7562,17 @@ public class MainActivity extends Activity
             case 1:
             case 2: {
                 int page = which - 1;
-                Set<String> pinned = csvSet(pinnedKey(page));
+                Set<String> pinned = csvSetInternal(pinnedKey(page));
                 if (pinned.contains(e.key)) {
                     float[] oldPos = homePositions(page).get(e.key);
                     pinned.remove(e.key);
                     putCsv(pinnedKey(page), pinned);
-                    refreshHome();
+                    refreshHomeViews();
                     showUndoRemove(e, oldPos, page);
                 } else {
                     pinned.add(e.key);
                     putCsv(pinnedKey(page), pinned);
-                    refreshHome();
+                    refreshHomeViews();
                     toast(e.label + " dipin ke halaman " + (page + 1));
                 }
                 break;
@@ -7726,16 +7590,16 @@ public class MainActivity extends Activity
                     dock.add(e.key);
                 }
                 putCsv("dock", dock);
-                refreshHome();
+                refreshHomeViews();
                 break;
             case 5: {
-                Set<String> hidden = csvSet("hidden");
+                Set<String> hidden = csvSetInternal("hidden");
                 if (hidden.contains(e.key)) hidden.remove(e.key);
                 else hidden.add(e.key);
                 putCsv("hidden", hidden);
                 filterDirty = true;
-                applyFilter();
-                refreshHome();
+                applyFilterInternal();
+                refreshHomeViews();
                 toast(hidden.contains(e.key)
                         ? e.label + " disembunyikan"
                         : e.label + " ditampilkan lagi");
@@ -7766,27 +7630,27 @@ public class MainActivity extends Activity
         undoBar = new LinearLayout(this);
         undoBar.setOrientation(LinearLayout.HORIZONTAL);
         undoBar.setGravity(Gravity.CENTER_VERTICAL);
-        undoBar.setPadding(dp(18), dp(12), dp(10), dp(12));
+        undoBar.setPadding(dpInternal(18), dpInternal(12), dpInternal(10), dpInternal(12));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.rgb(232, 238, 238));
-        bg.setCornerRadius(dp(999));
+        bg.setCornerRadius(dpInternal(999));
         undoBar.setBackground(bg);
-        undoBar.setElevation(dp(8));
-        TextView msg = text("Item removed", 14, Color.rgb(30, 40, 42), false);
+        undoBar.setElevation(dpInternal(8));
+        TextView msg = makeText("Item removed", 14, Color.rgb(30, 40, 42), false);
         msg.setShadowLayer(0, 0, 0, 0);
         undoBar.addView(msg, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView undo = text("Undo", 14, Color.rgb(0, 105, 92), true);
+        TextView undo = makeText("Undo", 14, Color.rgb(0, 105, 92), true);
         undo.setShadowLayer(0, 0, 0, 0);
-        undo.setPadding(dp(14), dp(6), dp(14), dp(6));
+        undo.setPadding(dpInternal(14), dpInternal(6), dpInternal(14), dpInternal(6));
         undo.setOnClickListener(v -> {
-            Set<String> pinned = csvSet(pinnedKey(page));
+            Set<String> pinned = csvSetInternal(pinnedKey(page));
             pinned.add(e.key);
             putCsv(pinnedKey(page), pinned);
             if (oldPos != null) {
                 saveHomePosition(page, e.key, oldPos[0], oldPos[1]);
             }
-            refreshHome();
+            refreshHomeViews();
             hideUndoBar(true);
         });
         undoBar.addView(undo);
@@ -7794,12 +7658,12 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.BOTTOM;
-        lp.leftMargin = dp(18);
-        lp.rightMargin = dp(18);
-        lp.bottomMargin = Math.max(navInset, dp(16)) + dp(72);
+        lp.leftMargin = dpInternal(18);
+        lp.rightMargin = dpInternal(18);
+        lp.bottomMargin = Math.max(navInset, dpInternal(16)) + dpInternal(72);
         rootView.addView(undoBar, lp);
         undoBar.setAlpha(0f);
-        undoBar.setTranslationY(dp(18));
+        undoBar.setTranslationY(dpInternal(18));
         undoBar.animate().alpha(1f).translationY(0f).setDuration(200)
                 .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
                 .start();
@@ -7819,7 +7683,7 @@ public class MainActivity extends Activity
             if (rootView != null) rootView.removeView(bar);
             return;
         }
-        bar.animate().alpha(0f).translationY(dp(14)).setDuration(160)
+        bar.animate().alpha(0f).translationY(dpInternal(14)).setDuration(160)
                 .withEndAction(() -> {
                     if (rootView != null) rootView.removeView(bar);
                 }).start();
@@ -7871,12 +7735,12 @@ public class MainActivity extends Activity
                     float moved = Math.max(
                             Math.abs(ev.getRawX() - downRaw[0]),
                             Math.abs(ev.getRawY() - downRaw[1]));
-                    if (!longPressed[0] && moved > dp(10)) {
+                    if (!longPressed[0] && moved > dpInternal(10)) {
                         handler.removeCallbacks(startLong);
                         cell.animate().scaleX(1f).scaleY(1f)
                                 .setDuration(120).start();
                     }
-                    if (longPressed[0] && !external[0] && moved > dp(18)
+                    if (longPressed[0] && !external[0] && moved > dpInternal(18)
                             && !lockDesktop()) {
                         external[0] = true;
                         AppEntry cur = cell instanceof IconCellView
@@ -7912,7 +7776,7 @@ public class MainActivity extends Activity
                                 ev.getActionMasked() == MotionEvent.ACTION_UP);
                         external[0] = false;
                     } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
-                            && totalMoved < dp(12)) {
+                            && totalMoved < dpInternal(12)) {
                         // Entry dibaca dari sel sekarang, bukan closure
                         // e: sel recycle sudah bind aplikasi lain, e lama
                         // membuat ketuk/tekan lama membuka aplikasi salah.
@@ -7946,28 +7810,28 @@ public class MainActivity extends Activity
         View workspace = new View(this);
         GradientDrawable wsBg = new GradientDrawable();
         wsBg.setColor(Color.argb(36, 255, 255, 255));
-        wsBg.setCornerRadius(dp(28));
-        wsBg.setStroke(dp(1), Color.argb(120, 255, 255, 255));
+        wsBg.setCornerRadius(dpInternal(28));
+        wsBg.setStroke(dpInternal(1), Color.argb(120, 255, 255, 255));
         workspace.setBackground(wsBg);
         FrameLayout.LayoutParams wsLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        wsLp.leftMargin = dp(14);
-        wsLp.rightMargin = dp(14);
-        wsLp.topMargin = statusInset + dp(64);
-        wsLp.bottomMargin = Math.max(navInset, dp(16)) + dp(92);
+        wsLp.leftMargin = dpInternal(14);
+        wsLp.rightMargin = dpInternal(14);
+        wsLp.topMargin = statusInset + dpInternal(64);
+        wsLp.bottomMargin = Math.max(navInset, dpInternal(16)) + dpInternal(92);
         externalDragOverlay.addView(workspace, wsLp);
 
         externalPlaceholder = new View(this);
         GradientDrawable phBg = new GradientDrawable();
         phBg.setColor(Color.argb(30, 255, 255, 255));
-        phBg.setCornerRadius(dp(18));
-        phBg.setStroke(dp(1), Color.argb(150, 255, 255, 255));
+        phBg.setCornerRadius(dpInternal(18));
+        phBg.setStroke(dpInternal(1), Color.argb(150, 255, 255, 255));
         externalPlaceholder.setBackground(phBg);
         externalPlaceholder.setVisibility(View.INVISIBLE);
         externalDragOverlay.addView(externalPlaceholder,
-                new FrameLayout.LayoutParams(dp(78),
-                        dp(showLabels() ? 94 : 78)));
+                new FrameLayout.LayoutParams(dpInternal(78),
+                        dpInternal(showLabels() ? 94 : 78)));
 
         LinearLayout zones = new LinearLayout(this);
         zones.setOrientation(LinearLayout.HORIZONTAL);
@@ -7976,27 +7840,27 @@ public class MainActivity extends Activity
         externalUninstallZone = dragZone("🗑  Uninstall");
         LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        zlp.rightMargin = dp(10);
+        zlp.rightMargin = dpInternal(10);
         zones.addView(externalCancelZone, zlp);
         zones.addView(externalUninstallZone, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         FrameLayout.LayoutParams zonesLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        zonesLp.leftMargin = dp(18);
-        zonesLp.rightMargin = dp(18);
-        zonesLp.topMargin = statusInset + dp(14);
+        zonesLp.leftMargin = dpInternal(18);
+        zonesLp.rightMargin = dpInternal(18);
+        zonesLp.topMargin = statusInset + dpInternal(14);
         externalDragOverlay.addView(zones, zonesLp);
-        zones.setTranslationY(-dp(18));
+        zones.setTranslationY(-dpInternal(18));
         zones.animate().translationY(0f).setDuration(210)
                 .setInterpolator(new PathInterpolator(
                         0.05f, 0.7f, 0.1f, 1f)).start();
 
         externalDragIcon = new ImageView(this);
         externalDragIcon.setImageBitmap(iconFor(e));
-        externalDragIcon.setElevation(dp(14));
+        externalDragIcon.setElevation(dpInternal(14));
         externalDragOverlay.addView(externalDragIcon,
-                new FrameLayout.LayoutParams(dp(64), dp(64)));
+                new FrameLayout.LayoutParams(dpInternal(64), dpInternal(64)));
         rootView.addView(externalDragOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -8015,8 +7879,8 @@ public class MainActivity extends Activity
     private void updateExternalDrag(float rawX, float rawY) {
         if (externalDragOverlay == null) return;
         if (externalDragIcon != null) {
-            externalDragIcon.setTranslationX(rawX - dp(32));
-            externalDragIcon.setTranslationY(rawY - dp(32));
+            externalDragIcon.setTranslationX(rawX - dpInternal(32));
+            externalDragIcon.setTranslationY(rawY - dpInternal(32));
             externalDragIcon.setScaleX(1.12f);
             externalDragIcon.setScaleY(1.12f);
         }
@@ -8042,17 +7906,17 @@ public class MainActivity extends Activity
             homeCanvas.getLocationOnScreen(loc);
             float relX = rawX - loc[0];
             float relY = rawY - loc[1];
-            boolean inside = relX >= -dp(20) && relY >= -dp(20)
-                    && relX <= homeCanvas.getWidth() + dp(20)
-                    && relY <= homeCanvas.getHeight() + dp(20);
+            boolean inside = relX >= -dpInternal(20) && relY >= -dpInternal(20)
+                    && relX <= homeCanvas.getWidth() + dpInternal(20)
+                    && relY <= homeCanvas.getHeight() + dpInternal(20);
             externalPlaceholder.setVisibility(
                     inside && zone == 0 ? View.VISIBLE : View.INVISIBLE);
             if (inside) {
-                int cols = Math.max(1, cols());
+                int cols = Math.max(1, homeCols());
                 int slotW = homeCanvas.getWidth() / cols;
-                int cellW = dp(78);
-                int cellH = dp(showLabels() ? 94 : 78);
-                int rowH = cellH + dp(12);
+                int cellW = dpInternal(78);
+                int cellH = dpInternal(showLabels() ? 94 : 78);
+                int rowH = cellH + dpInternal(12);
                 int col = Math.max(0, Math.min(cols - 1,
                         (int) (relX / Math.max(1, slotW))));
                 int row = Math.max(0, (int) (relY / Math.max(1, rowH)));
@@ -8112,24 +7976,24 @@ public class MainActivity extends Activity
                 && homeCanvas.getHeight() > 0) {
             int[] loc = new int[2];
             homeCanvas.getLocationOnScreen(loc);
-            float relX = rawX - loc[0] - dp(39);
-            float relY = rawY - loc[1] - dp(39);
-            boolean inside = relX >= -dp(60) && relY >= -dp(60)
+            float relX = rawX - loc[0] - dpInternal(39);
+            float relY = rawY - loc[1] - dpInternal(39);
+            boolean inside = relX >= -dpInternal(60) && relY >= -dpInternal(60)
                     && relX <= homeCanvas.getWidth()
                     && relY <= homeCanvas.getHeight();
             if (inside) {
-                Set<String> pinned = csvSet(pinnedKey(homePage));
+                Set<String> pinned = csvSetInternal(pinnedKey(homePage));
                 pinned.add(e.key);
                 putCsv(pinnedKey(homePage), pinned);
-                int cols = Math.max(1, cols());
+                int cols = Math.max(1, homeCols());
                 int slotW = homeCanvas.getWidth() / cols;
-                int cellW = dp(78);
-                int cellH = dp(showLabels() ? 94 : 78);
-                int rowH = cellH + dp(12);
+                int cellW = dpInternal(78);
+                int cellH = dpInternal(showLabels() ? 94 : 78);
+                int rowH = cellH + dpInternal(12);
                 int col = Math.max(0, Math.min(cols - 1,
-                        Math.round((relX + dp(39)) / Math.max(1, slotW) - 0.5f)));
+                        Math.round((relX + dpInternal(39)) / Math.max(1, slotW) - 0.5f)));
                 int row = Math.max(0,
-                        Math.round((relY + dp(39)) / Math.max(1, rowH) - 0.5f));
+                        Math.round((relY + dpInternal(39)) / Math.max(1, rowH) - 0.5f));
                 int px = col * slotW + (slotW - cellW) / 2;
                 int py = row * rowH;
                 px = Math.max(0, Math.min(px,
@@ -8139,7 +8003,7 @@ public class MainActivity extends Activity
                 saveHomePosition(homePage, e.key,
                         px * 1000f / homeCanvas.getWidth(),
                         py * 1000f / homeCanvas.getHeight());
-                refreshHome();
+                refreshHomeViews();
                 toast(e.label + " ditambah ke halaman " + (homePage + 1));
             }
         }
@@ -8160,7 +8024,7 @@ public class MainActivity extends Activity
     private void showHomeMenu() {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
@@ -8169,18 +8033,18 @@ public class MainActivity extends Activity
 
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        int menuW = Math.min(dp(300), screenW - dp(28));
+        int menuW = Math.min(dpInternal(300), screenW - dpInternal(28));
 
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable menuBg = new GradientDrawable();
         menuBg.setColor(Color.rgb(34, 40, 44));
-        menuBg.setCornerRadius(dp(24));
-        menuBg.setStroke(dp(1), Color.argb(36, 255, 255, 255));
+        menuBg.setCornerRadius(dpInternal(24));
+        menuBg.setStroke(dpInternal(1), Color.argb(36, 255, 255, 255));
         menu.setBackground(menuBg);
         menu.setClipToOutline(true);
-        menu.setElevation(dp(12));
-        menu.setPadding(dp(14), dp(12), dp(14), dp(10));
+        menu.setElevation(dpInternal(12));
+        menu.setPadding(dpInternal(14), dpInternal(12), dpInternal(14), dpInternal(10));
 
         // Header: judul + halaman, chip kunci di kanan.
         LinearLayout header = new LinearLayout(this);
@@ -8188,21 +8052,21 @@ public class MainActivity extends Activity
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text("Beranda", 17, Color.WHITE, true);
+        TextView title = makeText("Beranda", 17, Color.WHITE, true);
         title.setShadowLayer(0, 0, 0, 0);
         titleBox.addView(title);
-        TextView sub = text("Halaman " + (homePage + 1)
-                + " · " + clockStyleName(), 12,
+        TextView sub = makeText("Halaman " + (homePage + 1)
+                + " · " + currentClockStyleName(), 12,
                 Color.argb(170, 255, 255, 255), false);
         sub.setShadowLayer(0, 0, 0, 0);
         titleBox.addView(sub);
         header.addView(titleBox, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView lockChip = text("", 12, Color.WHITE, true);
+        final TextView lockChip = makeText("", 12, Color.WHITE, true);
         lockChip.setShadowLayer(0, 0, 0, 0);
         lockChip.setGravity(Gravity.CENTER);
-        lockChip.setPadding(dp(12), dp(8), dp(12), dp(8));
-        lockChip.setMinHeight(dp(44));
+        lockChip.setPadding(dpInternal(12), dpInternal(8), dpInternal(12), dpInternal(8));
+        lockChip.setMinHeight(dpInternal(44));
         updateLockChip(lockChip);
         lockChip.setContentDescription("Kunci desktop");
         lockChip.setOnClickListener(v -> {
@@ -8228,43 +8092,43 @@ public class MainActivity extends Activity
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
-            tile.setPadding(dp(4), dp(10), dp(4), dp(8));
+            tile.setPadding(dpInternal(4), dpInternal(10), dpInternal(4), dpInternal(8));
             tile.setBackground(menuRipple(Color.argb(30, 255, 255, 255),
                     16));
             tile.setContentDescription(tileLabels[i]);
-            TextView ic = text(tileIcons[i], 20, accentColor(), true);
+            TextView ic = makeText(tileIcons[i], 20, currentAccentColor(), true);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
             tile.addView(ic);
-            TextView lb = text(tileLabels[i], 11, Color.WHITE, false);
+            TextView lb = makeText(tileLabels[i], 11, Color.WHITE, false);
             lb.setShadowLayer(0, 0, 0, 0);
             lb.setGravity(Gravity.CENTER);
             lb.setMaxLines(1);
             LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lbLp.topMargin = dp(4);
+            lbLp.topMargin = dpInternal(4);
             tile.addView(lb, lbLp);
             tile.setOnClickListener(v -> {
                 closeHomeMenu();
                 handler.postDelayed(() -> homeMenuPick(which), 100);
             });
             LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
-                    0, dp(72), 1f);
-            if (i > 0) tileLp.leftMargin = dp(8);
+                    0, dpInternal(72), 1f);
+            if (i > 0) tileLp.leftMargin = dpInternal(8);
             tiles.addView(tile, tileLp);
         }
         LinearLayout.LayoutParams tilesLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        tilesLp.topMargin = dp(10);
+        tilesLp.topMargin = dpInternal(10);
         menu.addView(tiles, tilesLp);
 
         // 4 baris utama.
         String themeShort = iconThemeLabel()
                 .replace("Tema ikon: ", "");
         menu.addView(menuRow("◐", "Tampilan",
-                themeShort + " · " + clockStyleName(), v -> {
+                themeShort + " · " + currentClockStyleName(), v -> {
                     closeHomeMenu();
                     handler.postDelayed(this::showAppearanceMenu, 100);
                 }));
@@ -8289,15 +8153,15 @@ public class MainActivity extends Activity
                 View.MeasureSpec.makeMeasureSpec(0,
                         View.MeasureSpec.UNSPECIFIED));
         int menuH = menu.getMeasuredHeight();
-        int left = Math.round(Math.max(dp(14),
-                Math.min(downX - menuW / 2f, screenW - menuW - dp(14))));
-        boolean below = downY + menuH + dp(28) < screenH - navInset;
-        int top = Math.round(below ? downY + dp(14)
-                : Math.max(statusInset + dp(14), downY - menuH - dp(14)));
+        int left = Math.round(Math.max(dpInternal(14),
+                Math.min(downX - menuW / 2f, screenW - menuW - dpInternal(14))));
+        boolean below = downY + menuH + dpInternal(28) < screenH - navInset;
+        int top = Math.round(below ? downY + dpInternal(14)
+                : Math.max(statusInset + dpInternal(14), downY - menuH - dpInternal(14)));
         // Jepit juga bila menu lebih tinggi dari ruang di atas.
-        top = Math.max(statusInset + dp(8),
-                Math.min(top, Math.max(statusInset + dp(8),
-                        screenH - navInset - menuH - dp(8))));
+        top = Math.max(statusInset + dpInternal(8),
+                Math.min(top, Math.max(statusInset + dpInternal(8),
+                        screenH - navInset - menuH - dpInternal(8))));
         FrameLayout.LayoutParams menuLp =
                 new FrameLayout.LayoutParams(menuW, menuH);
         menuLp.leftMargin = left;
@@ -8336,8 +8200,8 @@ public class MainActivity extends Activity
         boolean locked = lockDesktop();
         chip.setText(locked ? "⚿ Terkunci" : "⚿ Kunci");
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(999));
-        bg.setColor(locked ? accentColor()
+        bg.setCornerRadius(dpInternal(999));
+        bg.setColor(locked ? currentAccentColor()
                 : Color.argb(36, 255, 255, 255));
         chip.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
@@ -8348,7 +8212,7 @@ public class MainActivity extends Activity
     private RippleDrawable menuRipple(int color, float radiusDp) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
-        bg.setCornerRadius(dp(radiusDp));
+        bg.setCornerRadius(dpInternal(radiusDp));
         return new RippleDrawable(
                 ColorStateList.valueOf(Color.argb(60, 255, 255, 255)),
                 bg, null);
@@ -8360,27 +8224,27 @@ public class MainActivity extends Activity
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), 0, dp(8), 0);
+        row.setPadding(dpInternal(8), 0, dpInternal(8), 0);
         row.setBackground(menuRipple(Color.TRANSPARENT, 14));
         row.setContentDescription(label);
-        TextView badge = text(icon, 15, accentColor(), true);
+        TextView badge = makeText(icon, 15, currentAccentColor(), true);
         badge.setShadowLayer(0, 0, 0, 0);
         badge.setGravity(Gravity.CENTER);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setShape(GradientDrawable.OVAL);
         badgeBg.setColor(Color.argb(34, 255, 255, 255));
         badge.setBackground(badgeBg);
-        row.addView(badge, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        TextView lb = text(label, 15, Color.WHITE, false);
+        row.addView(badge, new LinearLayout.LayoutParams(dpInternal(34), dpInternal(34)));
+        TextView lb = makeText(label, 15, Color.WHITE, false);
         lb.setShadowLayer(0, 0, 0, 0);
         lb.setMaxLines(1);
         lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lbLp.leftMargin = dp(12);
+        lbLp.leftMargin = dpInternal(12);
         row.addView(lb, lbLp);
         if (value != null) {
-            TextView val = text(value, 12,
+            TextView val = makeText(value, 12,
                     Color.argb(165, 255, 255, 255), false);
             val.setShadowLayer(0, 0, 0, 0);
             val.setMaxLines(1);
@@ -8390,21 +8254,21 @@ public class MainActivity extends Activity
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
-            valLp.leftMargin = dp(8);
+            valLp.leftMargin = dpInternal(8);
             row.addView(val, valLp);
         }
-        TextView chev = text("›", 18, Color.argb(150, 255, 255, 255),
+        TextView chev = makeText("›", 18, Color.argb(150, 255, 255, 255),
                 false);
         chev.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        chevLp.leftMargin = dp(6);
+        chevLp.leftMargin = dpInternal(6);
         row.addView(chev, chevLp);
         row.setOnClickListener(click);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        rowLp.topMargin = dp(2);
+                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(52));
+        rowLp.topMargin = dpInternal(2);
         row.setLayoutParams(rowLp);
         return row;
     }
@@ -8412,13 +8276,13 @@ public class MainActivity extends Activity
     /** Submenu Tampilan: fungsi lama yang jarang dipakai. */
     private void showAppearanceMenu() {
         String[] items = {iconThemeLabel(),
-                "Style jam · " + clockStyleName(),
+                "Style jam · " + currentClockStyleName(),
                 freeDragLabel(), "Dot notifikasi"};
         String[] icons = {"◐", "◷", "✥", "●"};
-        prettyMenu("Tampilan", "Tema, jam, dan perilaku beranda",
+        showPrettyMenu("Tampilan", "Tema, jam, dan perilaku beranda",
                 items, icons, which -> {
-                    if (which == 0) chooseIconPack();
-                    else if (which == 1) chooseClockStyle();
+                    if (which == 0) settingsScreens.chooseIconPack();
+                    else if (which == 1) settingsScreens.chooseClockStyle();
                     else if (which == 2) setFreeDrag(!freeDrag());
                     else homeMenuPick(7);
                 });
@@ -8427,7 +8291,7 @@ public class MainActivity extends Activity
     private void closeHomeMenu() {
         if (!homeMenuOpen) return;
         homeMenuOpen = false;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         final FrameLayout overlay = homeMenuOverlay;
         homeMenuOverlay = null;
         if (home != null) {
@@ -8469,25 +8333,25 @@ public class MainActivity extends Activity
                             Toast.LENGTH_SHORT).show();
                 }
                 break;
-            case 1: openDrawer(false); break;
-            case 2: chooseIconPack(); break;
+            case 1: openDrawerInternal(false); break;
+            case 2: settingsScreens.chooseIconPack(); break;
             case 3: setFreeDrag(!freeDrag()); break;
-            case 4: chooseClockStyle(); break;
-            case 5: showHidden(); break;
-            case 6: openSettings(); break;
+            case 4: settingsScreens.chooseClockStyle(); break;
+            case 5: showHiddenApps(); break;
+            case 6: settingsScreens.openSettings(); break;
             case 7:
                 startActivity(new Intent(
                         "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                 break;
-            case 8: createFolderDialog(null, homePage); break;
-            case 9: showWidgetPicker(homePage); break;
-            case 10: setHomePage(1 - homePage, true); break;
+            case 8: showCreateFolderDialog(null, homePage); break;
+            case 9: showWidgetPickerInternal(homePage); break;
+            case 10: setHomePageInternal(1 - homePage, true); break;
         }
     }
 
     /** Kelola aplikasi tersembunyi: centang = sembunyi dari drawer,
      *  beranda, dock, saran, dan pencarian. */
-    private void showHidden() {
+    private void showHiddenApps() {
         if (allApps.isEmpty()) {
             toast("Daftar aplikasi belum termuat");
             return;
@@ -8497,7 +8361,7 @@ public class MainActivity extends Activity
         List<AppEntry> entries = new ArrayList<>(allApps);
         Collections.sort(entries,
                 (a, b) -> a.label.compareToIgnoreCase(b.label));
-        Set<String> hidden = csvSet("hidden");
+        Set<String> hidden = csvSetInternal("hidden");
         String[] labels = new String[entries.size()];
         boolean[] checked = new boolean[entries.size()];
         for (int i = 0; i < entries.size(); i++) {
@@ -8515,752 +8379,42 @@ public class MainActivity extends Activity
                     }
                     putCsv("hidden", next);
                     filterDirty = true;
-                    applyFilter();
-                    refreshHome();
+                    applyFilterInternal();
+                    refreshHomeViews();
                     toast(next.size() + " aplikasi disembunyikan");
-                    if (settingsOpen && "drawer".equals(settingsCategory)) {
-                        showSettingsCategory("drawer");
+                    if (settingsScreens.isOpen() && "drawer".equals(settingsScreens.category())) {
+                        settingsScreens.showSettingsCategory("drawer");
                     }
                 })
                 .setNegativeButton("Batal", null)
                 .setNeutralButton("Tampilkan semua", (d, w) -> {
                     putCsv("hidden", new LinkedHashSet<>());
                     filterDirty = true;
-                    applyFilter();
-                    refreshHome();
+                    applyFilterInternal();
+                    refreshHomeViews();
                     toast("Semua aplikasi ditampilkan");
                 })
                 .show();
     }
 
-    // ---------- Settings ala Lawnchair ----------
-    private void openSettings() {
-        settingsOpen = true;
-        refreshWallpaperBlur();
-        settingsPage.setVisibility(View.VISIBLE);
-        showSettingsList();
-    }
-
-    private void closeSettings() {
-        settingsOpen = false;
-        refreshWallpaperBlur();
-        settingsCategory = null;
-        settingsPage.setVisibility(View.GONE);
-        refreshHome();
-        tickClock();
-    }
-
-    private TextView sText(String s, float sp, int color, boolean bold) {
-        TextView t = text(s, sp, color, bold);
-        t.setShadowLayer(0, 0, 0, 0);
-        return t;
-    }
-
-    private LinearLayout settingCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(28, 33, 32));
-        bg.setCornerRadius(dp(18));
-        card.setBackground(bg);
-        card.setPadding(dp(18), dp(6), dp(18), dp(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(4);
-        settingsContent.addView(card, lp);
-        return card;
-    }
-
-    private void categoryRow(String icon, String title, String subtitle, String category) {
-        LinearLayout card = settingCard();
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(14), 0, dp(14));
-        TextView ic = sText(icon, 20, Color.argb(220, 255, 255, 255), false);
-        ic.setGravity(Gravity.CENTER);
-        row.addView(ic, new LinearLayout.LayoutParams(dp(44),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(title, 18, Color.WHITE, false));
-        texts.addView(sText(subtitle, 14, Color.argb(190, 220, 230, 228), false));
-        row.addView(texts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.setOnClickListener(v -> showSettingsCategory(category));
-        card.addView(row);
-    }
-
-    private void showSettingsList() {
-        settingsCategory = null;
-        settingsContent.removeAllViews();
-        TextView title = sText("Settings", 34, Color.WHITE, false);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.bottomMargin = dp(18);
-        settingsContent.addView(title, titleLp);
-        categoryRow("✦", "Sweet2 Tweaks", "Preset optimal Redmi Note 12 Pro 4G", "sweet2");
-        categoryRow("⬢", "Ekosistem Mora", "Root KazeSU · modul Mora", "ecosystem");
-        categoryRow("⚙", "General", "Colors, icon packs, notification dots", "general");
-        categoryRow("⌂", "Home screen", "Style jam, grid, icons", "home");
-        categoryRow("◉", "At a Glance", "Style jam, what to show", "glance");
-        categoryRow("☆", "Dock", "Search bar, icon count", "dock");
-        categoryRow("▦", "App drawer", "Tab kategori, hidden apps, icons", "drawer");
-        categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
-        categoryRow("▭", "Folders", "Folder aplikasi halaman 1 & 2", "folders");
-        categoryRow("▦", "Widgets", "Widget Android asli halaman 1 & 2", "widgets");
-        categoryRow("∿", "Gestures", "Taps, swipes, cubit, dua jari", "gestures");
-        categoryRow("↺", "Backup and restore", "Save current setup, restore backups", "backup");
-        categoryRow("ⓘ", "About", "Mora Launcher", "about");
-    }
-
-    private void settingsHeader(String title) {
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = sText("‹", 34, Color.WHITE, false);
-        back.setPadding(0, 0, dp(14), 0);
-        back.setOnClickListener(v -> showSettingsList());
-        header.addView(back);
-        header.addView(sText(title, 26, Color.WHITE, false));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(14);
-        settingsContent.addView(header, lp);
-    }
-
-    private interface RowAction { void run(); }
-
-    private void valueRow(LinearLayout card, String title, String value, RowAction action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(14), 0, dp(14));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(title, 16, Color.WHITE, false));
-        if (value != null) texts.addView(sText(value, 13,
-                Color.argb(190, 220, 230, 228), false));
-        row.addView(texts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(sText("›", 20, Color.argb(150, 255, 255, 255), false));
-        if (action != null) row.setOnClickListener(v -> action.run());
-        card.addView(row);
-    }
-
-    private void toggleRow(LinearLayout card, String title, String subtitle,
-                           String key, boolean def, RowAction after) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(12), 0, dp(12));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(title, 16, Color.WHITE, false));
-        if (subtitle != null) texts.addView(sText(subtitle, 13,
-                Color.argb(190, 220, 230, 228), false));
-        row.addView(texts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        android.widget.Switch sw = new android.widget.Switch(this);
-        sw.setChecked(pref(key, def));
-        sw.setOnCheckedChangeListener((b, checked) -> {
-            prefs.edit().putBoolean(key, checked).apply();
-            if (after != null) after.run();
-        });
-        row.addView(sw);
-        card.addView(row);
-    }
-
-    private void showSettingsCategory(String category) {
-        settingsCategory = category;
-        settingsContent.removeAllViews();
-        switch (category) {
-            case "sweet2": {
-                settingsHeader("Sweet2 Tweaks");
-                LinearLayout card = settingCard();
-                valueRow(card, "Terapkan preset optimal sweet2",
-                        "120Hz, grid 5, ikon 56dp, drawer 4 kolom 62dp spacing Lawnchair, gestur nyala",
-                        this::applySweet2Preset);
-                toggleRow(card, "Refresh 120Hz", "Panel AMOLED sweet2",
-                        "hz120", true, this::applyRefreshRate);
-                toggleRow(card, "Animasi drawer", "Matikan untuk rasa paling ringan",
-                        "drawerAnim", true, null);
-                toggleRow(card, "Mode hemat", "60Hz + animasi drawer mati",
-                        "batterySaver", false, () -> {
-                            boolean saver = pref("batterySaver", false);
-                            prefs.edit().putBoolean("hz120", !saver)
-                                    .putBoolean("drawerAnim", !saver).apply();
-                            applyRefreshRate();
-                            showSettingsCategory("sweet2");
-                        });
-                valueRow(card, "Bersihkan cache ikon", iconCache.size() + " ikon tersimpan",
-                        () -> {
-                            iconCache.evictAll();
-                            refreshAdapters();
-                            showSettingsCategory("sweet2");
-                        });
-                valueRow(card, "Muat ulang daftar aplikasi", allApps.size() + " aplikasi",
-                        () -> { loadAppsAsync(); toast("Memuat ulang aplikasi"); });
-                valueRow(card, "Perangkat", Build.MODEL + " · Android "
-                        + Build.VERSION.RELEASE, null);
-                break;
-            }
-            case "ecosystem": {
-                settingsHeader("Ekosistem Mora");
-                LinearLayout card = settingCard();
-                valueRow(card, "Akses root (KazeSU)", rootStatus, this::requestRootEcosystem);
-                valueRow(card, rootGranted ? "Muat ulang modul Mora" : "Minta akses root",
-                        "Root hanya diminta saat kamu mengetuk ini",
-                        this::requestRootEcosystem);
-                valueRow(card, "Buka KazeSU Manager", "Kelola modul, WebUI, dan izin root",
-                        this::openKazeSu);
-                valueRow(card, "Reboot perangkat",
-                        "Perlu setelah mengaktifkan/menonaktifkan modul",
-                        this::confirmRebootRoot);
-                LinearLayout mods = settingCard();
-                if (!rootGranted) {
-                    valueRow(mods, "Modul Mora",
-                            "Minta akses root dulu untuk melihat modul terpasang", null);
-                } else if (moraModules.isEmpty()) {
-                    valueRow(mods, "Modul Mora",
-                            "Tidak ada modul Mora terdeteksi di /data/adb/modules", null);
-                } else {
-                    for (String[] m : moraModules) moduleRow(mods, m);
-                }
-                break;
-            }
-            case "general": {
-                settingsHeader("General");
-                LinearLayout card = settingCard();
-                valueRow(card, "Warna aksen", accentName(), () -> chooseAccent());
-                toggleRow(card, "Aksen ambient wallpaper",
-                        "Warna aksen mengikuti wallpaper ala Smart "
-                                + "Launcher",
-                        "ambientAccent", false, () -> {
-                            refreshAmbientColor();
-                            refreshHome();
-                            showSettingsCategory("general");
-                        });
-                toggleRow(card, "Label ikon", "Nama aplikasi di beranda",
-                        "labels", true, this::refreshAdapters);
-                toggleRow(card, "Notification dots + angka",
-                        "Badge jumlah notifikasi di semua aplikasi",
-                        "dots", true, this::refreshAdapters);
-                valueRow(card, "Gaya badge", badgeStyleName()
-                                + " · angka / titik saja / mati",
-                        this::chooseBadgeStyle);
-                valueRow(card, "Bentuk ikon", iconShapeName()
-                                + " · ala Lawnchair",
-                        this::chooseIconShape);
-                valueRow(card, "Akses notification dots", "Aktifkan akses listener",
-                        () -> startActivity(new Intent(
-                                "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
-                toggleRow(card, "Tema ikon GrapheneOS",
-                        "Nyala: semua aplikasi mono hitam-putih. Mati: ikon asli",
-                        "monoIcons", true, () -> {
-                            prefs.edit().remove("iconPackPkg").apply();
-                            applyIconTheme();
-                            showSettingsCategory("general");
-                        });
-                valueRow(card, "Icon pack eksternal",
-                        iconPackPkg().isEmpty()
-                                ? "Mono/asli · ketuk untuk pilih pack terpasang"
-                                : iconPackLabel(iconPackPkg()),
-                        this::chooseIconPack);
-                valueRow(card, "Wallpaper blur", wallpaperBlurLabel()
-                                + (crossBlurEnabled() ? ""
-                                        : " · blur sistem nonaktif di ROM"),
-                        this::chooseWallpaperBlur);
-                valueRow(card, "Kekuatan blur",
-                        String.valueOf(prefs.getInt(
-                                "wallpaperBlurRadius", 40)),
-                        this::chooseWallpaperBlurRadius);
-                break;
-            }
-            case "home": {
-                settingsHeader("Home screen");
-                LinearLayout card = settingCard();
-                valueRow(card, "Style jam", clockStyleName()
-                                + " · Default tetap tampilan sekarang",
-                        this::chooseClockStyle);
-                valueRow(card, "Kolom grid", String.valueOf(cols()),
-                        () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, cols(), v -> {
-                            prefs.edit().putInt("cols", v).apply();
-                            refreshHome(); showSettingsCategory("home");
-                        }));
-                valueRow(card, "Ukuran ikon", iconDp() + "dp",
-                        () -> chooseInt("Ukuran ikon (dp)", new int[]{48, 56, 64}, iconDp(), v -> {
-                            prefs.edit().putInt("iconDp", v).apply();
-                            refreshAdapters(); showSettingsCategory("home");
-                        }));
-                toggleRow(card, "Label ikon", null, "labels", true, this::refreshAdapters);
-                toggleRow(card, "Tema ikon GrapheneOS",
-                        "Nyala: mono hitam-putih. Mati: ikon asli",
-                        "monoIcons", true, () -> {
-                            prefs.edit().remove("iconPackPkg").apply();
-                            applyIconTheme();
-                            showSettingsCategory("home");
-                        });
-                valueRow(card, "Icon pack eksternal",
-                        iconPackPkg().isEmpty()
-                                ? "Mono/asli · ketuk untuk pilih pack terpasang"
-                                : iconPackLabel(iconPackPkg()),
-                        this::chooseIconPack);
-                valueRow(card, "Wallpaper blur", wallpaperBlurLabel(),
-                        this::chooseWallpaperBlur);
-                valueRow(card, "Bentuk ikon", iconShapeName()
-                                + " · bulat/squircle/tetes/segi enam",
-                        this::chooseIconShape);
-                toggleRow(card, "Gelembung kategori Smart",
-                        "Chip Sosial/Media/Game/Sistem/Lainnya di "
-                                + "beranda, ketuk membuka kategorinya",
-                        "smartBubbles", false, this::buildCategoryBubbles);
-                toggleRow(card, "Kunci desktop",
-                        "Layout tidak bisa diubah: drag, pin, folder, "
-                                + "dock & uninstall dari menu dikunci",
-                        "lockDesktop", false, null);
-                toggleRow(card, "Drag bebas ikon (on/off)",
-                        "Nyala: tekan lama lalu geser ke mana pun. "
-                                + "Mati: ikon snap ke grid simetris",
-                        "freePos", true, () -> {
-                            snapAnimate = true;
-                            rebuildHomeCanvas();
-                        });
-                valueRow(card, "Atur ulang posisi ikon",
-                        "Kembali ke susunan grid", () -> {
-                            prefs.edit().remove("homePos")
-                                    .remove("homePos2").apply();
-                            rebuildHomeCanvas();
-                            toast("Posisi ikon diatur ulang");
-                        });
-                valueRow(card, "Halaman beranda",
-                        "Halaman " + (homePage + 1) + " dari 2 · geser kiri "
-                                + "ke halaman 2, sekali lagi ke Statistik",
-                        () -> {
-                            setHomePage(1 - homePage, true);
-                            showSettingsCategory("home");
-                        });
-                valueRow(card, "Folder baru",
-                        "Di halaman " + (homePage + 1),
-                        () -> createFolderDialog(null, homePage));
-                valueRow(card, "Reset beranda & dock", null, () -> {
-                    for (WidgetItem w : widgetItems()) {
-                        try { widgetHost.deleteAppWidgetId(w.id); }
-                        catch (Exception ignored) { }
-                    }
-                    widgetViewCache.clear();
-                    widgetSizeCache.clear();
-                    // Pending bind/configure ikut reset: hasil dialog
-                    // lama tidak boleh memasang widget sesudah reset.
-                    discardPendingWidget();
-                    prefs.edit().remove("appWidgets")
-                            .remove("pinned").remove("pinned2")
-                            .remove("dock").remove("homePos")
-                            .remove("homePos2").remove("folders").apply();
-                    homePage = 0;
-                    updatePageDots();
-                    ensureDefaults(); refreshHome(); toast("Beranda direset");
-                });
-                break;
-            }
-            case "glance": {
-                settingsHeader("At a Glance");
-                LinearLayout card = settingCard();
-                valueRow(card, "Style jam", clockStyleName()
-                                + " · Default tetap tampilan sekarang",
-                        this::chooseClockStyle);
-                toggleRow(card, "Tampilkan kartu At a Glance", null,
-                        "glanceShow", true, this::applyGlanceVisibility);
-                toggleRow(card, "Baterai", null, "glanceBattery", true, this::tickClock);
-                toggleRow(card, "Sisa storage", null, "glanceStorage", true, this::tickClock);
-                toggleRow(card, "Widget cuaca",
-                        "Cuaca real Open-Meteo + jam di kartu At a Glance",
-                        "widgetWeather", true, () -> {
-                            refreshGlanceNow();
-                            if (pref("widgetWeather", true)) {
-                                if (!hasPerm(Manifest.permission
-                                        .ACCESS_COARSE_LOCATION)) {
-                                    requestWeatherPerm();
-                                } else {
-                                    refreshWeather(true);
-                                }
-                            }
-                            showSettingsCategory("glance");
-                        });
-                valueRow(card, "Perbarui cuaca sekarang",
-                        weatherStatusLabel(),
-                        () -> {
-                            refreshWeather(true);
-                            showSettingsCategory("glance");
-                        });
-                break;
-            }
-            case "dock": {
-                settingsHeader("Dock");
-                LinearLayout card = settingCard();
-                toggleRow(card, "Search bar Fennec", "Di bawah dock",
-                        "dockSearch", true, this::applyDockSearchVisibility);
-                toggleRow(card, "Dock otomatis tersering",
-                        "Aplikasi tersering menggantikan yang paling jarang dipakai",
-                        "dockAuto", true, this::refreshDock);
-                toggleRow(card, "Ring aplikasi sering dipakai",
-                        "Lingkaran aksen di ikon dock tersering",
-                        "dockRing", true, this::refreshDock);
-                valueRow(card, "Jumlah ikon dock",
-                        String.valueOf(prefs.getInt("dockMax", 4)),
-                        () -> chooseInt("Jumlah ikon dock", new int[]{3, 4, 5},
-                                prefs.getInt("dockMax", 4), v -> {
-                                    prefs.edit().putInt("dockMax", v).apply();
-                                    refreshDock(); showSettingsCategory("dock");
-                                }));
-                break;
-            }
-            case "drawer": {
-                settingsHeader("App drawer");
-                LinearLayout card = settingCard();
-                valueRow(card, "Aplikasi tersembunyi",
-                        csvSet("hidden").size()
-                                + " disembunyikan · ketuk untuk kelola",
-                        this::showHidden);
-                valueRow(card, "Kolom drawer", String.valueOf(drawerCols()),
-                        () -> chooseInt("Kolom drawer", new int[]{4, 5}, drawerCols(), v -> {
-                            prefs.edit().putInt("drawerCols", v).apply();
-                            applyDrawerLayout();
-                            showSettingsCategory("drawer");
-                        }));
-                valueRow(card, "Ukuran ikon drawer", drawerIconDp() + "dp",
-                        () -> chooseInt("Ukuran ikon drawer", new int[]{56, 62, 64, 72},
-                                drawerIconDp(), v -> {
-                                    prefs.edit().putInt("drawerIconDp", v).apply();
-                                    applyDrawerLayout();
-                                    showSettingsCategory("drawer");
-                                }));
-                toggleRow(card, "Baris saran", "4 ikon di atas All apps",
-                        "suggestions", true, null);
-                toggleRow(card, "Tab kategori drawer",
-                        "Semua/Sering/Sosial/Media/Game/Sistem/Lainnya "
-                                + "ala Nova",
-                        "drawerTabs", true, () -> {
-                            filterDirty = true;
-                            applyFilter();
-                        });
-                toggleRow(card, "Label ikon drawer",
-                        "Nama aplikasi di bawah ikon drawer ala Nova",
-                        "drawerLabels", false, this::applyDrawerLayout);
-                break;
-            }
-            case "search": {
-                settingsHeader("Search bar");
-                LinearLayout card = settingCard();
-                toggleRow(card, "Search bar Fennec", "Di bawah dock",
-                        "dockSearch", true, this::applyDockSearchVisibility);
-                toggleRow(card, "Smart Search kalkulator & konverter",
-                        "Ketik 12*8 atau 10 km ke mil di drawer",
-                        "smartCalc", true, null);
-                toggleRow(card, "Pencarian pintar",
-                        "Alias wa/ig/tt, inisial, fuzzy, aplikasi tersering naik",
-                        "smartSearch", true, () -> {
-                            filterDirty = true; applyFilter();
-                        });
-                toggleRow(card, "Web suggestions",
-                        "Saran pencarian web di drawer (DuckDuckGo)",
-                        "webSuggestions", true, null);
-                toggleRow(card, "Cari kontak",
-                        "Kontak ikut muncul saat mencari di drawer",
-                        "searchContacts", true, () -> {
-                            if (pref("searchContacts", true)
-                                    && !hasPerm(
-                                            Manifest.permission.READ_CONTACTS)) {
-                                requestSearchPerms(true);
-                            }
-                        });
-                toggleRow(card, "Cari file",
-                        "Foto, video, audio & unduhan ikut dicari",
-                        "searchFiles", true, () -> {
-                            if (pref("searchFiles", true)
-                                    && !hasPerm(Manifest.permission
-                                            .READ_MEDIA_IMAGES)) {
-                                requestSearchPerms(false);
-                            }
-                        });
-                valueRow(card, "Mesin pencari", searchEngineName(), this::chooseSearchEngine);
-                valueRow(card, "Cari aplikasi", "Buka drawer dengan pencarian",
-                        () -> { closeSettings(); openDrawer(true); });
-                break;
-            }
-            case "widgets": {
-                settingsHeader("Widgets");
-                LinearLayout card = settingCard();
-                valueRow(card, "Tambah widget Android",
-                        "Di halaman " + (homePage + 1)
-                                + " · widget asli aplikasi terpasang",
-                        () -> showWidgetPicker(homePage));
-                valueRow(card, "Tambah di halaman "
-                                + (2 - homePage), null,
-                        () -> showWidgetPicker(1 - homePage));
-                List<WidgetItem> widgets = widgetItems();
-                if (widgets.isEmpty()) {
-                    valueRow(card, "Belum ada widget",
-                            "Tekan lama area kosong beranda lalu "
-                                    + "pilih Widget Android", null);
-                } else {
-                    for (WidgetItem w : widgets) {
-                        valueRow(card, widgetItemLabel(w),
-                                "Halaman " + (w.page + 1) + " · "
-                                        + w.wDp + "×" + w.hDp
-                                        + "dp · ketuk untuk atur/hapus",
-                                () -> showWidgetMenu(w));
-                    }
-                }
-                valueRow(card, "Cara mengatur",
-                        "Tekan lama widget: geser untuk pindah, "
-                                + "lepas untuk ukuran/halaman/hapus. "
-                                + "Widget tidak ikut backup karena ID "
-                                + "widget khusus perangkat ini.", null);
-                break;
-            }
-            case "folders": {
-                settingsHeader("Folders");
-                LinearLayout card = settingCard();
-                valueRow(card, "Folder baru",
-                        "Di halaman " + (homePage + 1)
-                                + " · atau tekan lama aplikasi",
-                        () -> createFolderDialog(null, homePage));
-                List<Folder> folderList = folders();
-                if (folderList.isEmpty()) {
-                    valueRow(card, "Belum ada folder",
-                            "Buat folder lalu pilih aplikasinya", null);
-                }
-                for (Folder f : folderList) {
-                    final String fid = f.id;
-                    valueRow(card, f.name,
-                            f.pkgs.size() + " aplikasi · halaman "
-                                    + (f.page + 1)
-                                    + " · ketuk untuk kelola",
-                            () -> folderMenu(fid));
-                }
-                break;
-            }
-            case "gestures": {
-                settingsHeader("Gestures");
-                LinearLayout card = settingCard();
-                toggleRow(card, "Geser atas", "Buka app drawer",
-                        "gestureSwipeUp", true, null);
-                toggleRow(card, "Geser bawah", "Panel notifikasi dari area atas",
-                        "gestureSwipeDown", true, null);
-                toggleRow(card, "Ketuk dua kali", "Aksi di beranda",
-                        "gestureDoubleTap", true, null);
-                valueRow(card, "Aksi ketuk dua kali",
-                        gestureActionLabel(prefs.getString(
-                                "gestureDoubleTapAction", "sleep")),
-                        () -> chooseGestureAction("Aksi ketuk dua kali",
-                                "gestureDoubleTapAction", "sleep"));
-                toggleRow(card, "Geser kanan", "Aksi dari beranda",
-                        "gestureSwipeRight", true, null);
-                valueRow(card, "Aksi geser kanan",
-                        gestureActionLabel(prefs.getString(
-                                "gestureSwipeRightAction", "none")),
-                        () -> chooseGestureAction("Aksi geser kanan",
-                                "gestureSwipeRightAction", "none"));
-                valueRow(card, "Aksi geser kiri",
-                        gestureActionLabel(prefs.getString(
-                                "gestureSwipeLeftAction", "stats")),
-                        () -> chooseGestureAction("Aksi geser kiri",
-                                "gestureSwipeLeftAction", "stats"));
-                valueRow(card, "Cubit masuk (pinch in)",
-                        gestureActionLabel(prefs.getString(
-                                "gesturePinchInAction", "settings")),
-                        () -> chooseGestureAction("Cubit masuk",
-                                "gesturePinchInAction", "settings"));
-                valueRow(card, "Cubit keluar (pinch out)",
-                        gestureActionLabel(prefs.getString(
-                                "gesturePinchOutAction", "drawer")),
-                        () -> chooseGestureAction("Cubit keluar",
-                                "gesturePinchOutAction", "drawer"));
-                valueRow(card, "Dua jari geser bawah",
-                        gestureActionLabel(prefs.getString(
-                                "gestureTwoDownAction", "notifications")),
-                        () -> chooseGestureAction("Dua jari geser bawah",
-                                "gestureTwoDownAction", "notifications"));
-                valueRow(card, "Dua jari geser atas",
-                        gestureActionLabel(prefs.getString(
-                                "gestureTwoUpAction", "search")),
-                        () -> chooseGestureAction("Dua jari geser atas",
-                                "gestureTwoUpAction", "search"));
-                toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
-                        "gestureLongPress", true, null);
-                valueRow(card, "Durasi tekan lama",
-                        prefs.getInt("longPressMs", 450) + "ms",
-                        () -> chooseInt("Durasi tekan lama (ms)",
-                                new int[]{400, 650, 1000},
-                                prefs.getInt("longPressMs", 450), v -> {
-                                    prefs.edit().putInt("longPressMs", v).apply();
-                                    showSettingsCategory("gestures");
-                                }));
-                break;
-            }
-            case "backup": {
-                settingsHeader("Backup and restore");
-                LinearLayout card = settingCard();
-                valueRow(card, "Backup layout + pengaturan",
-                        csvSet("pinned").size() + " pin halaman 1 · "
-                                + csvSet("pinned2").size()
-                                + " pin halaman 2 · "
-                                + folders().size() + " folder · "
-                                + csvSet("dock").size() + " dock · "
-                                + csvSet("hidden").size() + " tersembunyi · "
-                                + "posisi ikon, tema, gestur ikut tersimpan",
-                        backupManager::exportSettings);
-                valueRow(card, "Restore layout + pengaturan",
-                        "Pilih file backup Mora Launcher", backupManager::importSettings);
-                break;
-            }
-            default: {
-                settingsHeader("About");
-                LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.41 · dibuat oleh Mora", null);
-                valueRow(card, "Opening intro",
-                        "Putar lagi animasi pembuka", this::showOpeningIntro);
-                valueRow(card, "Native core", NativeCore.version()
-                        + " · pencarian, ikon, statistik, backup", null);
-                valueRow(card, "Perangkat", "Redmi Note 12 Pro 4G (sweet2)", null);
-                valueRow(card, "Jadikan launcher bawaan", null, () -> {
-                    try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
-                    catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-                });
-                break;
-            }
-        }
-    }
 
 
-    // ---------- Ekosistem Mora: root KazeSU + modul ----------
-    private interface RootCallback { void done(boolean ok, String out); }
 
-    private void runRoot(String cmd, RootCallback cb) {
-        new Thread(() -> {
-            StringBuilder out = new StringBuilder();
-            boolean ok = false;
-            try {
-                Process proc = new ProcessBuilder("su", "-c", cmd)
-                        .redirectErrorStream(true).start();
-                try (BufferedReader br = new BufferedReader(
-                        new InputStreamReader(proc.getInputStream()))) {
-                    String line;
-                    while ((line = br.readLine()) != null) out.append(line).append('\n');
-                }
-                ok = proc.waitFor() == 0;
-            } catch (Exception e) {
-                out.append(String.valueOf(e.getMessage()));
-            }
-            boolean fOk = ok;
-            String fOut = out.toString();
-            handler.post(() -> cb.done(fOk, fOut));
-        }, "mora-root").start();
-    }
 
-    private void requestRootEcosystem() {
-        rootStatus = "Meminta akses root ke KazeSU…";
-        if ("ecosystem".equals(settingsCategory)) showSettingsCategory("ecosystem");
-        String script = "id; echo __MORA_MODULES__; "
-                + "for d in /data/adb/modules/*/; do "
-                + "[ -f \"$d/module.prop\" ] || continue; "
-                + "mid=$(basename \"$d\"); "
-                + "name=$(grep -m1 '^name=' \"$d/module.prop\" | cut -d= -f2-); "
-                + "ver=$(grep -m1 '^version=' \"$d/module.prop\" | cut -d= -f2-); "
-                + "author=$(grep -m1 '^author=' \"$d/module.prop\" | cut -d= -f2-); "
-                + "dis=0; [ -e \"$d/disable\" ] && dis=1; "
-                + "rem=0; [ -e \"$d/remove\" ] && rem=1; "
-                + "printf '%s\t%s\t%s\t%s\t%s\t%s\n' \"$mid\" \"$name\" \"$ver\" \"$author\" \"$dis\" \"$rem\"; "
-                + "done";
-        runRoot(script, (ok, out) -> {
-            rootGranted = ok && out.contains("uid=0");
-            moraModules.clear();
-            if (rootGranted) {
-                boolean inMods = false;
-                for (String line : out.split("\n")) {
-                    if (line.contains("__MORA_MODULES__")) { inMods = true; continue; }
-                    if (!inMods || line.trim().isEmpty()) continue;
-                    String[] f = line.split("\t", -1);
-                    if (f.length < 6) continue;
-                    String id = f[0].trim(), name = f[1].trim(), author = f[3].trim();
-                    boolean mora = "Mora".equalsIgnoreCase(author)
-                            || name.toLowerCase(Locale.ROOT).contains("mora")
-                            || id.startsWith("mora_") || id.equals("bindhosts")
-                            || id.equals("hybrid_mount") || id.equals("zygisksu")
-                            || id.equals("privacy_shield");
-                    if (mora) moraModules.add(f);
-                }
-                Collections.sort(moraModules,
-                        (a, b) -> a[1].compareToIgnoreCase(b[1]));
-                rootStatus = "Root aktif · " + moraModules.size() + " modul Mora terdeteksi";
-                toast("Root aktif, " + moraModules.size() + " modul Mora");
-            } else {
-                rootStatus = "Root ditolak/tidak tersedia · cek izin di KazeSU";
-                toast("Akses root ditolak");
-            }
-            if (settingsOpen && "ecosystem".equals(settingsCategory)) {
-                showSettingsCategory("ecosystem");
-            }
-        });
-    }
 
-    private void moduleRow(LinearLayout card, String[] m) {
-        String id = m[0].trim(), name = m[1].trim(), ver = m[2].trim();
-        boolean disabled = "1".equals(m[4].trim());
-        boolean remove = "1".equals(m[5].trim());
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(12), 0, dp(12));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(name.isEmpty() ? id : name, 16, Color.WHITE, false));
-        texts.addView(sText(id + (ver.isEmpty() ? "" : " · " + ver)
-                        + (remove ? " · akan dihapus saat reboot"
-                        : disabled ? " · nonaktif" : " · aktif"),
-                13, Color.argb(190, 220, 230, 228), false));
-        row.addView(texts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        android.widget.Switch sw = new android.widget.Switch(this);
-        sw.setChecked(!disabled && !remove);
-        sw.setEnabled(!remove);
-        sw.setOnCheckedChangeListener((b, checked) -> toggleModule(id, checked));
-        row.addView(sw);
-        card.addView(row);
-    }
 
-    private void toggleModule(String id, boolean enable) {
-        if (!id.matches("[A-Za-z0-9_.-]+")) { toast("ID modul tidak valid"); return; }
-        String cmd = enable
-                ? "rm -f /data/adb/modules/" + id + "/disable"
-                : "touch /data/adb/modules/" + id + "/disable";
-        runRoot(cmd, (ok, out) -> {
-            toast(ok ? (enable ? "Modul diaktifkan, reboot untuk menerapkan"
-                    : "Modul dinonaktifkan, reboot untuk menerapkan")
-                    : "Gagal mengubah modul");
-            requestRootEcosystem();
-        });
-    }
 
-    private void openKazeSu() {
-        Intent i = getPackageManager().getLaunchIntentForPackage("com.kazesu.manager");
-        if (i != null) startActivity(i);
-        else toast("KazeSU Manager tidak ditemukan");
-    }
 
-    private void confirmRebootRoot() {
-        new AlertDialog.Builder(this)
-                .setTitle("Reboot perangkat?")
-                .setMessage("Perubahan modul Mora diterapkan setelah reboot.")
-                .setPositiveButton("Reboot", (d, w) ->
-                        runRoot("reboot", (ok, out) -> {
-                            if (!ok) toast("Reboot gagal, cek izin root");
-                        }))
-                .setNegativeButton("Batal", null)
-                .show();
-    }
+
+
+
+
+
+
+
+
+
+
 
     @Override public void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
@@ -9277,120 +8431,140 @@ public class MainActivity extends Activity
         // memigrasi saat daftar tiba.
         migrateIdentityKeys(allApps);
         drawerTab = 0;
-        refreshAmbientColor();
+        refreshAmbientColorInternal();
         buildDrawerTabs();
-        buildCategoryBubbles();
+        buildCategoryBubblesInternal();
         filterDirty = true;
         homePage = 0;
         if (folderOpen) closeFolder(false);
-        updatePageDots();
-        applyRefreshRate();
+        updatePageDotsInternal();
+        applyRefreshRateInternal();
         appliedClockStyle = -1;
         applyClockStyle();
-        applyGlanceVisibility();
-        applyDockSearchVisibility();
-        applySurfaceTranslucency();
+        applyGlanceVisibilityInternal();
+        applyDockSearchVisibilityInternal();
+        updateSurfaceTranslucency();
         appliedBlurRadius = -1;
-        refreshWallpaperBlur();
-        applyIconTheme();
+        updateWallpaperBlur();
+        applyIconThemeInternal();
         preloadIconPackAsync();
-        refreshGlanceNow();
+        refreshGlanceNowInternal();
         maybeRefreshWeather();
-        refreshAdapters();
+        refreshAdapterViews();
         toast("Layout + pengaturan dipulihkan");
-        showSettingsList();
+        settingsScreens.showSettingsList();
     }
 
-    private String accentName() {
-        if (pref("ambientAccent", false) && ambientColor != 0) {
-            return "Ambient wallpaper";
+
+    // ---------- SettingsScreens.Host ----------
+    @Override public BackupManager backupManager() { return backupManager; }
+    @Override public Handler handler() { return handler; }
+    @Override public ExecutorService iconExecutor() { return iconExecutor; }
+    @Override public LruCache<String, Bitmap> iconCache() { return iconCache; }
+    @Override public int dp(float v) { return dpInternal(v); }
+    @Override public boolean pref(String k, boolean def) { return prefInternal(k, def); }
+    @Override public TextView text(String s, float sp, int color, boolean bold) {
+        return makeText(s, sp, color, bold);
+    }
+    @Override public void prettyMenu(String title, String subtitle, String[] items,
+                                     String[] icons, SettingsScreens.MenuChoice cb) {
+        showPrettyMenu(title, subtitle, items, icons, cb);
+    }
+    @Override public int cols() { return homeCols(); }
+    @Override public int iconDp() { return homeIconDp(); }
+    @Override public int drawerCols() { return drawerColumnCount(); }
+    @Override public int drawerIconDp() { return drawerIconSizeDp(); }
+    @Override public String clockStyleName() { return currentClockStyleName(); }
+    @Override public int clockStyle() { return currentClockStyle(); }
+    @Override public String[] clockStyleNames() { return CLOCK_STYLE_NAMES; }
+    @Override public String wallpaperBlurLabel() { return blurLabel(); }
+    @Override public boolean crossBlurEnabled() { return isCrossBlurEnabled(); }
+    @Override public String iconPackPkg() { return currentIconPackPkg(); }
+    @Override public String iconPackLabel(String pkg) { return labelForIconPack(pkg); }
+    @Override public boolean monoIcons() { return monoIconsEnabled(); }
+    @Override public String badgeStyleName() { return currentBadgeStyleName(); }
+    @Override public int badgeStyle() { return currentBadgeStyle(); }
+    @Override public String iconShapeName() { return currentIconShapeName(); }
+    @Override public int iconShape() { return currentIconShape(); }
+    @Override public int accentColor() { return currentAccentColor(); }
+    @Override public int ambientColor() { return ambientColor; }
+    @Override public void setAmbientColor(int c) { ambientColor = c; }
+    @Override public String gestureActionLabel(String a) { return labelForGestureAction(a); }
+    @Override public String weatherStatusLabel() { return currentWeatherStatusLabel(); }
+    @Override public boolean hasPerm(String perm) { return hasPermission(perm); }
+    @Override public Set<String> csvSet(String key) { return csvSetInternal(key); }
+    @Override public int allAppsSize() { return allApps.size(); }
+    @Override public int currentHomePage() { return homePage; }
+    @Override public List<WidgetItem> widgetItems() { return loadWidgetItems(); }
+    @Override public String widgetItemLabel(WidgetItem item) { return labelForWidgetItem(item); }
+    @Override public List<Folder> folders() { return loadFolders(); }
+    @Override public void setClockStyle(int style) { applyClockStyleChoice(style); }
+    @Override public void applySurfaceTranslucency() { updateSurfaceTranslucency(); }
+    @Override public void refreshWallpaperBlur() { updateWallpaperBlur(); }
+    @Override public void resetBlurRadius() { appliedBlurRadius = -1; }
+    @Override public List<String[]> discoverIconPacks() { return findIconPacks(); }
+    @Override public void setIconThemeChoice(boolean mono, String pkg) { applyIconThemeChoice(mono, pkg); }
+    @Override public void refreshBadges() { refreshBadgeViews(); }
+    @Override public void refreshHome() { refreshHomeViews(); }
+    @Override public void refreshAdapters() { refreshAdapterViews(); }
+    @Override public void refreshDock() { refreshDockViews(); }
+    @Override public void applyIconTheme() { applyIconThemeInternal(); }
+    @Override public void applyRefreshRate() { applyRefreshRateInternal(); }
+    @Override public void loadAppsAsync() { loadAppsAsyncInternal(); }
+    @Override public void refreshAmbientColor() { refreshAmbientColorInternal(); }
+    @Override public void buildCategoryBubbles() { buildCategoryBubblesInternal(); }
+    @Override public void rebuildHomeCanvas() { rebuildHomeCanvasInternal(); }
+    @Override public void setHomePage(int page, boolean animate) { setHomePageInternal(page, animate); }
+    @Override public void createFolderDialog(AppEntry include, int page) { showCreateFolderDialog(include, page); }
+    @Override public void updatePageDots() { updatePageDotsInternal(); }
+    @Override public void ensureDefaults() { ensureDefaultsInternal(); }
+    @Override public void resetHomePage() { homePage = 0; }
+    @Override public void deleteAllWidgets() {
+        for (WidgetItem w : loadWidgetItems()) {
+            try { widgetHost.deleteAppWidgetId(w.id); }
+            catch (Exception ignored) { }
         }
-        int a = accentColor();
-        if (a == Color.rgb(143, 216, 232)) return "Cyan";
-        if (a == Color.rgb(64, 200, 180)) return "Teal";
-        if (a == Color.rgb(255, 200, 90)) return "Emas";
-        return "Pink";
+        widgetViewCache.clear();
+        widgetSizeCache.clear();
+        // Pending bind/configure ikut reset: hasil dialog lama
+        // tidak boleh memasang widget sesudah reset.
+        discardPendingWidget();
     }
+    @Override public void setSnapAnimate(boolean on) { snapAnimate = on; }
+    @Override public void markFilterDirty() { filterDirty = true; }
+    @Override public void applyFilter() { applyFilterInternal(); }
+    @Override public void applyDrawerLayout() { applyDrawerLayoutInternal(); }
+    @Override public void applyGlanceVisibility() { applyGlanceVisibilityInternal(); }
+    @Override public void applyDockSearchVisibility() { applyDockSearchVisibilityInternal(); }
+    @Override public void tickClock() { tickClockInternal(); }
+    @Override public void requestWeatherPerm() { requestWeatherPermission(); }
+    @Override public void refreshWeather(boolean force) { refreshWeatherInternal(force); }
+    @Override public void refreshGlanceNow() { refreshGlanceNowInternal(); }
+    @Override public void requestSearchPerms(boolean contacts) { requestSearchPermissions(contacts); }
+    @Override public void openDrawer(boolean focusSearch) { openDrawerInternal(focusSearch); }
+    @Override public void showWidgetPicker(int page) { showWidgetPickerInternal(page); }
+    @Override public void showWidgetMenu(WidgetItem item) { showWidgetMenuInternal(item); }
+    @Override public void folderMenu(String folderId) { showFolderMenu(folderId); }
+    @Override public void showHidden() { showHiddenApps(); }
+    @Override public void showOpeningIntro() { showOpeningIntroInternal(); }
 
-    private void chooseAccent() {
-        String[] names = {"Pink", "Cyan", "Teal", "Emas"};
-        int[] colors = {Color.rgb(255, 92, 138), Color.rgb(143, 216, 232),
-                Color.rgb(64, 200, 180), Color.rgb(255, 200, 90)};
-        prettyMenu("Warna aksen", null, names,
-                new String[]{"●", "●", "●", "●"}, which -> {
-                    prefs.edit().putInt("accent", colors[which])
-                            .putBoolean("ambientAccent", false).apply();
-                    ambientColor = 0;
-                    refreshAdapters();
-                    showSettingsCategory("general");
-                });
-    }
 
-    private String searchEngineName() {
-        String url = prefs.getString("searchUrl", "https://duckduckgo.com/");
-        if (url.contains("google")) return "Google";
-        if (url.contains("bing")) return "Bing";
-        return "DuckDuckGo";
-    }
 
-    private void chooseSearchEngine() {
-        String[] names = {"DuckDuckGo", "Google", "Bing"};
-        String[] urls = {"https://duckduckgo.com/", "https://www.google.com/",
-                "https://www.bing.com/"};
-        prettyMenu("Mesin pencari", null, names,
-                new String[]{"⌕", "⌕", "⌕"}, which -> {
-                    prefs.edit().putString("searchUrl", urls[which]).apply();
-                    showSettingsCategory("search");
-                });
-    }
 
-    private void applyGlanceVisibility() {
+
+    private void applyGlanceVisibilityInternal() {
         lastGlanceMs = 0L;
         if (glanceView != null) {
-            glanceView.setVisibility(pref("glanceShow", true) ? View.VISIBLE : View.GONE);
+            glanceView.setVisibility(prefInternal("glanceShow", true) ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void applyDockSearchVisibility() {
+    private void applyDockSearchVisibilityInternal() {
         if (webSearchBar != null) {
-            webSearchBar.setVisibility(pref("dockSearch", true) ? View.VISIBLE : View.GONE);
+            webSearchBar.setVisibility(prefInternal("dockSearch", true) ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void applySweet2Preset() {
-        prefs.edit()
-                .putBoolean("hz120", true)
-                .putBoolean("drawerAnim", true)
-                .putBoolean("batterySaver", false)
-                .putInt("cols", 5)
-                .putInt("iconDp", 56)
-                .putBoolean("labels", true)
-                .putInt("drawerCols", 4)
-                .putInt("drawerIconDp", 62)
-                .putBoolean("suggestions", true)
-                .putBoolean("dockSearch", true)
-                .putBoolean("dockButton", false)
-                .putInt("dockMax", 4)
-                .putBoolean("glanceShow", true)
-                .putBoolean("gestureSwipeUp", true)
-                .putBoolean("gestureSwipeDown", true)
-                .putBoolean("gestureDoubleTap", true)
-                .putBoolean("gestureLongPress", true)
-                .putBoolean("gestureSwipeRight", true)
-                .putString("gestureSwipeRightAction", "none")
-                .putString("gestureSwipeLeftAction", "stats")
-                .putString("gestureDoubleTapAction", "sleep")
-                .putBoolean("freePos", true)
-                .putBoolean("smartSearch", true)
-                .putInt("longPressMs", 450)
-                .apply();
-        applyRefreshRate();
-        applyGlanceVisibility();
-        applyDockSearchVisibility();
-        refreshAdapters();
-        toast("Preset optimal sweet2 diterapkan");
-        showSettingsCategory("sweet2");
-    }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -9409,7 +8583,7 @@ public class MainActivity extends Activity
             if (pendingWidgetId <= 0) return;
             if (pendingWidgetExisting) {
                 clearPendingWidget();
-                rebuildHomeCanvas();
+                rebuildHomeCanvasInternal();
                 if (resultCode == RESULT_OK) {
                     toast("Konfigurasi widget disimpan");
                 }
@@ -9426,14 +8600,6 @@ public class MainActivity extends Activity
         backupManager.handleActivityResult(requestCode, resultCode, data);
     }
 
-    private interface IntChoice { void pick(int v); }
-    private void chooseInt(String title, int[] values, int current, IntChoice cb) {
-        String[] labels = new String[values.length];
-        for (int i = 0; i < values.length; i++)
-            labels[i] = values[i] + (values[i] == current ? "  ✓" : "");
-        new AlertDialog.Builder(this).setTitle(title)
-                .setItems(labels, (d, which) -> cb.pick(values[which])).show();
-    }
 
     private int drawerTravel() {
         int h = home != null && home.getHeight() > 0 ? home.getHeight()
@@ -9460,20 +8626,20 @@ public class MainActivity extends Activity
             home.setAlpha(1f - 0.18f * p);
         }
         // Tanpa alpha drawer: layer besar full-screen mahal di 120Hz.
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
     }
 
     private void prepareDrawerOpen() {
         // Rebuild saran/layout hanya bila data berubah, supaya frame
         // pertama animasi/drag tidak hitch di 120Hz.
         if (drawerDirty) {
-            applyDrawerLayout();
+            applyDrawerLayoutInternal();
             drawerDirty = false;
         }
-        suggestionsRow.setVisibility(pref("suggestions", true)
-                && (!pref("drawerTabs", true) || drawerTab == 0)
+        suggestionsRow.setVisibility(prefInternal("suggestions", true)
+                && (!prefInternal("drawerTabs", true) || drawerTab == 0)
                 && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
-        applyFilter();
+        applyFilterInternal();
         if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
         drawer.setVisibility(View.VISIBLE);
         if (home != null) home.setLayerType(View.LAYER_TYPE_HARDWARE, null);
@@ -9491,7 +8657,7 @@ public class MainActivity extends Activity
         drawerSettling = true;
         float target = open ? 0f : drawerTravel();
         float distance = Math.abs(target - drawer.getTranslationY());
-        if (!pref("drawerAnim", true) || distance < 1f) {
+        if (!prefInternal("drawerAnim", true) || distance < 1f) {
             drawer.animate().cancel();
             drawer.setTranslationY(target);
             applyDrawerProgress();
@@ -9519,7 +8685,7 @@ public class MainActivity extends Activity
 
     private void finishSettle(boolean open) {
         drawerOpen = open;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         lastDrawerProgress = -1f;
         if (home != null && !homeMenuOpen) home.setLayerType(View.LAYER_TYPE_NONE, null);
         if (open) {
@@ -9536,20 +8702,20 @@ public class MainActivity extends Activity
                 home.setAlpha(1f);
             }
             if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
-            rebuildHomeCanvas();
+            rebuildHomeCanvasInternal();
             rebindDockInPlace();
-            tickClock();
+            tickClockInternal();
         }
     }
 
-    private void openDrawer(boolean focusSearch) {
-        refreshWallpaperBlur();
+    private void openDrawerInternal(boolean focusSearch) {
+        updateWallpaperBlur();
         if (drawerOpen && !drawerDragging && !drawerSettling) return;
         boolean wasGone = drawer.getVisibility() != View.VISIBLE;
         drawerOpen = true;
-        refreshWallpaperBlur();
+        updateWallpaperBlur();
         if (wasGone) prepareDrawerOpen();
-        if (pref("drawerAnim", true)) {
+        if (prefInternal("drawerAnim", true)) {
             if (wasGone) drawer.setTranslationY(drawerTravel());
             applyDrawerProgress();
             settleDrawer(true, 3.2f);
@@ -9647,7 +8813,7 @@ public class MainActivity extends Activity
             handler.removeCallbacks(longPressRunnable);
             return true;
         }
-        if (settingsOpen || homeMenuOpen || appMenuOpen || folderOpen
+        if (settingsScreens.isOpen() || homeMenuOpen || appMenuOpen || folderOpen
                 || draggingIcon) {
             return super.dispatchTouchEvent(ev);
         }
@@ -9677,7 +8843,7 @@ public class MainActivity extends Activity
                 if (drawerOpen && drawer != null) drawer.requestUnbufferedDispatch(ev);
                 else if (statsOpen && statsPage != null) statsPage.requestUnbufferedDispatch(ev);
                 else if (home != null) home.requestUnbufferedDispatch(ev);
-                if (!drawerOpen && !statsOpen && !settingsOpen && pref("gestureLongPress", true)
+                if (!drawerOpen && !statsOpen && !settingsScreens.isOpen() && prefInternal("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
                     handler.postDelayed(longPressRunnable,
                             prefs.getInt("longPressMs", 450));
@@ -9702,10 +8868,10 @@ public class MainActivity extends Activity
                         } else if (ratio > 1.38f) {
                             action = prefs.getString(
                                     "gesturePinchOutAction", "drawer");
-                        } else if (centroidY - multiCentroidY0 > dp(56)) {
+                        } else if (centroidY - multiCentroidY0 > dpInternal(56)) {
                             action = prefs.getString(
                                     "gestureTwoDownAction", "notifications");
-                        } else if (multiCentroidY0 - centroidY > dp(56)) {
+                        } else if (multiCentroidY0 - centroidY > dpInternal(56)) {
                             action = prefs.getString(
                                     "gestureTwoUpAction", "search");
                         }
@@ -9729,7 +8895,7 @@ public class MainActivity extends Activity
                 lastTouchY = ev.getY();
                 lastTouchX = ev.getX();
                 lastTouchTime = ev.getEventTime();
-                if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) {
+                if (Math.abs(dx) > dpInternal(8) || Math.abs(dy) > dpInternal(8)) {
                     handler.removeCallbacks(longPressRunnable);
                 }
                 if (longPressFired) return true;
@@ -9747,8 +8913,8 @@ public class MainActivity extends Activity
                 boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
                 // Halaman 2 -> geser kanan kembali halaman 1.
                 if (horizontal && !drawerOpen && !statsOpen
-                        && homePage == 1 && dx > dp(56)) {
-                    setHomePage(0, true);
+                        && homePage == 1 && dx > dpInternal(56)) {
+                    setHomePageInternal(0, true);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
@@ -9756,18 +8922,18 @@ public class MainActivity extends Activity
                 // Halaman 1 -> geser kiri halaman 2 dulu; dari
                 // halaman 2 geser kiri lagi baru Statistik.
                 if (horizontal && !drawerOpen && !statsOpen
-                        && homePage == 0 && dx < -dp(56)
+                        && homePage == 0 && dx < -dpInternal(56)
                         && "stats".equals(prefs.getString(
                                 "gestureSwipeLeftAction", "stats"))) {
-                    setHomePage(1, true);
+                    setHomePageInternal(1, true);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
                 }
                 // Geser kanan dari beranda: aksi pilihan user
                 // (default pencarian aplikasi).
-                if (horizontal && !drawerOpen && !statsOpen && dx > dp(56)
-                        && pref("gestureSwipeRight", true)) {
+                if (horizontal && !drawerOpen && !statsOpen && dx > dpInternal(56)
+                        && prefInternal("gestureSwipeRight", true)) {
                     performGestureAction(prefs.getString(
                             "gestureSwipeRightAction", "none"));
                     swipeHandled = true;
@@ -9775,7 +8941,7 @@ public class MainActivity extends Activity
                     return true;
                 }
                 // Geser kiri selain Statistik: tunggu ambang, lalu aksi.
-                if (horizontal && !drawerOpen && !statsOpen && dx < -dp(56)
+                if (horizontal && !drawerOpen && !statsOpen && dx < -dpInternal(56)
                         && !"stats".equals(prefs.getString(
                                 "gestureSwipeLeftAction", "stats"))) {
                     performGestureAction(prefs.getString(
@@ -9784,8 +8950,8 @@ public class MainActivity extends Activity
                     sendCancel(ev);
                     return true;
                 }
-                if (horizontal && !drawerOpen && pref("drawerAnim", true)) {
-                    if (!statsOpen && homePage == 1 && dx < -dp(10)
+                if (horizontal && !drawerOpen && prefInternal("drawerAnim", true)) {
+                    if (!statsOpen && homePage == 1 && dx < -dpInternal(10)
                             && "stats".equals(prefs.getString(
                                     "gestureSwipeLeftAction", "stats"))) {
                         beginStatsDrag(dx);
@@ -9794,7 +8960,7 @@ public class MainActivity extends Activity
                         sendCancel(ev);
                         return true;
                     }
-                    if (statsOpen && dx > dp(10)) {
+                    if (statsOpen && dx > dpInternal(10)) {
                         beginStatsDrag(dx);
                         dragStatsTo(dx);
                         swipeHandled = true;
@@ -9802,12 +8968,12 @@ public class MainActivity extends Activity
                         return true;
                     }
                 }
-                if (horizontal && !drawerOpen && !pref("drawerAnim", true)
-                        && Math.abs(dx) > dp(56)) {
+                if (horizontal && !drawerOpen && !prefInternal("drawerAnim", true)
+                        && Math.abs(dx) > dpInternal(56)) {
                     if (!statsOpen && dx < 0) {
                         if (homePage == 0 && "stats".equals(prefs.getString(
                                 "gestureSwipeLeftAction", "stats"))) {
-                            setHomePage(1, true);
+                            setHomePageInternal(1, true);
                         } else {
                             openStats();
                         }
@@ -9821,18 +8987,18 @@ public class MainActivity extends Activity
                 if (!vertical) break;
                 // Buka drawer: drag mengikuti jari sejak slop kecil,
                 // seperti Lawnchair, bukan menunggu ambang besar.
-                if (!drawerOpen && !statsOpen && dy < -dp(10)
-                        && pref("gestureSwipeUp", true)
-                        && pref("drawerAnim", true)) {
+                if (!drawerOpen && !statsOpen && dy < -dpInternal(10)
+                        && prefInternal("gestureSwipeUp", true)
+                        && prefInternal("drawerAnim", true)) {
                     beginDrawerDrag(dy);
                     dragDrawerTo(dy);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
                 }
-                if (!drawerOpen && !statsOpen && dy < -dp(48)
-                        && pref("gestureSwipeUp", true)) {
-                    openDrawer(false);
+                if (!drawerOpen && !statsOpen && dy < -dpInternal(48)
+                        && prefInternal("gestureSwipeUp", true)) {
+                    openDrawerInternal(false);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
@@ -9840,10 +9006,10 @@ public class MainActivity extends Activity
                 // Tutup drawer: tarik ke bawah saat di paling atas.
                 // Tarikan kecil lalu lepas = kembali terbuka (settle),
                 // jadi tidak sensitif seperti keluhan sebelumnya.
-                if (drawerOpen && dy > dp(10) && drawerAtTop()
-                        && pref("drawerAnim", true)) {
+                if (drawerOpen && dy > dpInternal(10) && drawerAtTop()
+                        && prefInternal("drawerAnim", true)) {
                     if (searchActive()) {
-                        if (dy > dp(24)) {
+                        if (dy > dpInternal(24)) {
                             cancelSearch();
                             swipeHandled = true;
                             sendCancel(ev);
@@ -9857,8 +9023,8 @@ public class MainActivity extends Activity
                         return true;
                     }
                 }
-                if (!drawerOpen && !statsOpen && dy > dp(48)
-                        && pref("gestureSwipeDown", true)
+                if (!drawerOpen && !statsOpen && dy > dpInternal(48)
+                        && prefInternal("gestureSwipeDown", true)
                         && downY < home.getHeight() * 0.4f) {
                     expandNotifications();
                     swipeHandled = true;
@@ -10012,8 +9178,8 @@ public class MainActivity extends Activity
             // diizinkan (Ekosistem Mora / clear cache), pakai keyevent
             // sleep lewat root. Tanpa root jangan memunculkan prompt
             // tiba-tiba hanya karena ketuk dua kali.
-            if (rootGranted) {
-                runRoot("input keyevent 223", (ok, out) -> {
+            if (settingsScreens.rootGranted()) {
+                settingsScreens.runRoot("input keyevent 223", (ok, out) -> {
                     if (!ok) {
                         Toast.makeText(this,
                                 "Ketuk dua kali untuk tidur gagal",
@@ -10034,7 +9200,7 @@ public class MainActivity extends Activity
             public void onReceive(Context c, Intent i) {
                 String removed = i.getData() == null ? null
                         : i.getData().getSchemeSpecificPart();
-                if (removed != null && removed.equals(iconPackPkg())
+                if (removed != null && removed.equals(currentIconPackPkg())
                         && Intent.ACTION_PACKAGE_REMOVED.equals(
                                 i.getAction())) {
                     prefs.edit().remove("iconPackPkg").apply();
@@ -10046,7 +9212,7 @@ public class MainActivity extends Activity
                     toast("Icon pack dicopot, kembali ke tema ikon");
                 }
                 iconCache.evictAll();
-                loadAppsAsync();
+                loadAppsAsyncInternal();
             }
         };
         IntentFilter f = new IntentFilter();
@@ -10084,17 +9250,17 @@ public class MainActivity extends Activity
         widgetTouchActive = false;
         if (draggingWidget) {
             draggingWidget = false;
-            rebuildHomeCanvas();
+            rebuildHomeCanvasInternal();
         }
-        applyRefreshRate();
-        refreshWallpaperBlur();
-        refreshAmbientColor();
+        applyRefreshRateInternal();
+        updateWallpaperBlur();
+        refreshAmbientColorInternal();
         maybeRefreshWeather();
-        tickClock();
+        tickClockInternal();
         if (!allApps.isEmpty() && !drawerOpen) {
-            refreshBadges();
-            if (pref("dockAuto", true)) {
-                refreshDock();
+            refreshBadgeViews();
+            if (prefInternal("dockAuto", true)) {
+                refreshDockViews();
                 refreshSuggestions();
             }
         }
@@ -10108,8 +9274,8 @@ public class MainActivity extends Activity
         if (folderOpen) closeFolder(false);
         if (homePage != 0) {
             homePage = 0;
-            updatePageDots();
-            rebuildHomeCanvas();
+            updatePageDotsInternal();
+            rebuildHomeCanvasInternal();
         }
         closeStats();
         closeDrawer();
@@ -10117,7 +9283,7 @@ public class MainActivity extends Activity
         // jangan tunggu tick terjadwal (detik Mono bisa basi).
         // Settle async juga tick di finishSettle/finishStatsSettle;
         // aman karena tickClock removeCallbacks dulu.
-        tickClock();
+        tickClockInternal();
     }
 
     @Override public void onBackPressed() {
@@ -10125,13 +9291,13 @@ public class MainActivity extends Activity
         else if (folderOpen) closeFolder(true);
         else if (appMenuOpen) closeAppMenu();
         else if (homeMenuOpen) closeHomeMenu();
-        else if (settingsOpen) {
-            if (settingsCategory != null) showSettingsList();
-            else closeSettings();
+        else if (settingsScreens.isOpen()) {
+            if (settingsScreens.category() != null) settingsScreens.showSettingsList();
+            else settingsScreens.closeSettings();
         } else if (statsOpen) closeStats();
         else if (drawerOpen && searchActive()) cancelSearch();
         else if (drawerOpen) closeDrawer();
-        else if (homePage == 1) setHomePage(0, true);
+        else if (homePage == 1) setHomePageInternal(0, true);
     }
 
     // v1.38: lepas cache ikon saat sistem menekan memori supaya

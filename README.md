@@ -411,3 +411,15 @@ folder, dan hitungan launch (tabrakan tetap digabung, posisi
 komponen yang sudah ada tetap menang, token folder_ dan token
 tidak valid tidak disentuh). Format backup dan tampilan tidak
 berubah. Belum diuji di HP.
+
+v1.42: Fase 0.2 langkah 2, refactor SettingsScreens (branch
+mora-launcher-fitur). showSettingsList, showSettingsCategory,
+semua pemilih (style jam, wallpaper blur + kekuatan, icon pack,
+aksi gestur, gaya badge, bentuk ikon, warna aksen, mesin
+pencari, angka), preset sweet2, dan Ekosistem Mora (root
+KazeSU + modul) dipindah utuh dari MainActivity ke
+SettingsScreens.java lewat interface Host; state Settings
+(halaman, kategori aktif, status root, daftar modul) kini milik
+SettingsScreens. Perilaku 100% sama, tidak ada fitur/preferensi
+baru, backup lama tetap bisa direstore. MainActivity
+10.164 -> 9.330 baris. Belum diuji di HP.
