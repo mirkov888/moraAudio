@@ -237,3 +237,10 @@ ditick ulang saat ditutup). Data baterai/storage/glance
 di-cache 15 detik dan hanya dibaca style yang menampilkannya,
 jadi tick detik tidak membaca sticky broadcast + StatFs
 tiap detik.
+
+v1.32: perbaikan audit v1.31. Tick jam style non-Mono (dan Mono
+saat drawer/settings/statistik terbuka) kini selaras batas menit
+berikutnya + buffer 50ms, bukan delay tetap 20 detik, jadi menit
+berganti tepat waktu dan wakeup lebih jarang. Tekan Home dari
+drawer/statistik (onNewIntent) langsung men-tick jam, detik Mono
+tidak basi menunggu tick terjadwal.

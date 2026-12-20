@@ -2224,13 +2224,22 @@ public class MainActivity extends Activity {
             lastGlanceMs = nowMs;
             glanceView.setText(glanceText());
         }
-        // Detik Mono hanya saat beranda benar-benar terlihat;
-        // drawer/settings/statistik terbuka = cukup 20 detik,
-        // ditick ulang saat ditutup (finishSettle/closeSettings).
+        // Detik Mono hanya saat beranda benar-benar terlihat,
+        // selaras batas detik berikutnya. Style lain (dan Mono saat
+        // drawer/settings/statistik terbuka) selaras batas menit
+        // berikutnya + buffer 50ms: menit berganti tepat waktu dan
+        // wakeup lebih jarang daripada delay tetap 20 detik yang
+        // bisa terlambat ~20 detik. Ditick ulang saat ditutup
+        // (finishSettle/closeSettings/finishStatsSettle).
         boolean homeVisible = !drawerOpen && !settingsOpen && !statsOpen;
-        long delay = appliedClockStyle == 5 && homeVisible
-                ? Math.max(50L, 1000L - calendar.get(Calendar.MILLISECOND))
-                : 20000L;
+        long delay;
+        if (appliedClockStyle == 5 && homeVisible) {
+            delay = Math.max(50L, 1000L - calendar.get(Calendar.MILLISECOND));
+        } else {
+            long intoMinuteMs = calendar.get(Calendar.SECOND) * 1000L
+                    + calendar.get(Calendar.MILLISECOND);
+            delay = 60000L - intoMinuteMs + 50L;
+        }
         handler.postDelayed(tickRunnable, delay);
     }
 
@@ -5575,7 +5584,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.31 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.32 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -6728,6 +6737,11 @@ public class MainActivity extends Activity {
         if (homeMenuOpen) closeHomeMenu();
         closeStats();
         closeDrawer();
+        // Tekan Home dari drawer/statistik: segarkan jam sekarang,
+        // jangan tunggu tick terjadwal (detik Mono bisa basi).
+        // Settle async juga tick di finishSettle/finishStatsSettle;
+        // aman karena tickClock removeCallbacks dulu.
+        tickClock();
     }
 
     @Override public void onBackPressed() {
