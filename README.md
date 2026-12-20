@@ -305,3 +305,19 @@ Settings > Gestures. Kunci backup baru iconShape, badgeStyle,
 lockDesktop, drawerTabs, drawerLabels, gesturePinchInAction,
 gesturePinchOutAction, gestureTwoDownAction,
 gestureTwoUpAction (validator Java + Rust, restore penuh atomik).
+Ditambah konsep Smart Launcher di v1.35 yang sama (konsep saja,
+lihat NOTICE): Smart Search di drawer menghitung ekspresi
+(12*8, (3+4)/2, 50% dari pola persen postfix) dan mengonversi
+satuan (10 km ke mil, 100 cm ke inci, 1 gb ke mb, 32 c ke f,
+60 mph ke kmh; panjang/berat/data/suhu/kecepatan, tanpa kurs
+mata uang offline), hasil diketuk untuk disalin, bisa dimatikan
+di Settings > Search bar. Gelembung kategori Smart opsional di
+beranda (chip Sosial/Media/Game/Sistem/Lainnya + jumlah, ketuk
+membuka drawer di tab itu; Settings > Home screen, default
+mati supaya beranda tetap minimal). Aksen ambient wallpaper:
+warna aksen mengikuti warna utama wallpaper (WallpaperColors,
+tanpa izin) untuk badge, tab, ring dock, dan titik halaman;
+memilih warna aksen manual mematikannya. Tab kategori kini
+menampilkan jumlah aplikasi dan isinya diurutkan pintar
+(tersering dulu) ala Smart Launcher. Kunci backup tambahan
+ambientAccent, smartBubbles, smartCalc (Java + Rust).

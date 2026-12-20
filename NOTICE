@@ -9,3 +9,8 @@ kredit pembuat.
 Konsep fitur juga terinspirasi Nova Launcher (tab kategori drawer,
 kunci desktop, gaya badge, gestur cubit/dua jari). Tidak ada kode
 Nova Launcher yang disalin; implementasi ditulis ulang.
+
+Konsep fitur juga terinspirasi Smart Launcher (kategori aplikasi
+otomatis/gelembung kategori, Smart Search kalkulator-konverter,
+aksen ambient wallpaper, urutan kategori pintar). Tidak ada kode
+Smart Launcher yang disalin; implementasi ditulis ulang.

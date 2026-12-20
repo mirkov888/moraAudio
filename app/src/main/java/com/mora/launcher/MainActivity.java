@@ -2,6 +2,7 @@ package com.mora.launcher;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.WallpaperManager;
 import android.app.ActivityOptions;
 import android.animation.ValueAnimator;
 import android.Manifest;
@@ -144,6 +145,8 @@ public class MainActivity extends Activity {
     private float lastDrawerProgress = -1f;
     private LinearLayout home, drawer, dockRow, suggestionsRow;
     private LinearLayout pageDots;
+    private HorizontalScrollView categoryBubblesScroll;
+    private LinearLayout categoryBubblesRow;
     private int homePage = 0; // 0 = halaman 1, 1 = halaman 2
     private boolean pageAnimating = false;
     private FrameLayout folderOverlay;
@@ -299,7 +302,41 @@ public class MainActivity extends Activity {
     private boolean drawerAsGrid() { return prefs.getBoolean("drawerGrid", true); }
     private int drawerCols() { return prefs.getInt("drawerCols", 4); }
     private int drawerIconDp() { return prefs.getInt("drawerIconDp", 62); }
-    private int accentColor() { return prefs.getInt("accent", Color.rgb(255, 92, 138)); }
+    private int ambientColor = 0;
+    private int accentColor() {
+        if (pref("ambientAccent", false) && ambientColor != 0) {
+            return ambientColor;
+        }
+        return prefs.getInt("accent", Color.rgb(255, 92, 138));
+    }
+
+    /** Aksen ambient ala Smart Launcher: warna utama wallpaper
+     *  (WallpaperColors, tanpa izin), kecerahan dijepit supaya
+     *  tetap terbaca sebagai aksen di UI gelap/terang. */
+    private void refreshAmbientColor() {
+        if (!pref("ambientAccent", false)) { ambientColor = 0; return; }
+        try {
+            android.app.WallpaperColors colors = WallpaperManager
+                    .getInstance(this).getWallpaperColors(
+                            WallpaperManager.FLAG_SYSTEM);
+            if (colors == null || colors.getPrimaryColor() == null) return;
+            int c = colors.getPrimaryColor().toArgb();
+            float[] hsv = new float[3];
+            Color.colorToHSV(c, hsv);
+            hsv[1] = Math.max(0.35f, Math.min(0.85f, hsv[1]));
+            hsv[2] = Math.max(0.55f, Math.min(0.92f, hsv[2]));
+            int next = Color.HSVToColor(hsv);
+            if (next != ambientColor) {
+                ambientColor = next;
+                if (home != null) {
+                    updatePageDots();
+                    buildDrawerTabs();
+                    buildCategoryBubbles();
+                    refreshBadges();
+                }
+            }
+        } catch (Exception ignored) { }
+    }
     private boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -323,6 +360,8 @@ public class MainActivity extends Activity {
         applyEdgeToEdge();
         applyRefreshRate();
         buildUi();
+        refreshAmbientColor();
+        buildCategoryBubbles();
         applyGlanceVisibility();
         applyDockSearchVisibility();
         applySurfaceTranslucency();
@@ -848,6 +887,20 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         fp.topMargin = dp(10);
         home.addView(homeCanvas, fp);
+
+        // Gelembung kategori ala Smart Launcher (opsional, default
+        // mati): ketuk membuka drawer langsung di tab kategori itu.
+        categoryBubblesScroll = new HorizontalScrollView(this);
+        categoryBubblesScroll.setHorizontalScrollBarEnabled(false);
+        categoryBubblesScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        categoryBubblesRow = new LinearLayout(this);
+        categoryBubblesRow.setOrientation(LinearLayout.HORIZONTAL);
+        categoryBubblesRow.setGravity(Gravity.CENTER);
+        categoryBubblesRow.setPadding(dp(2), dp(4), dp(2), dp(2));
+        categoryBubblesScroll.addView(categoryBubblesRow);
+        home.addView(categoryBubblesScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Indikator halaman 1/2: ketuk titik untuk pindah halaman.
         pageDots = new LinearLayout(this);
@@ -3228,6 +3281,10 @@ public class MainActivity extends Activity {
 
     private void refreshHome() {
         drawerDirty = true;
+        if (!drawerOpen) {
+            buildDrawerTabs();
+            buildCategoryBubbles();
+        }
         updatePageDots();
         updateFennecIcon();
         rebuildHomeCanvas();
@@ -4685,7 +4742,9 @@ public class MainActivity extends Activity {
                     filtered.add(e);
                 }
             }
-            if (tab == 1) {
+            if (tab >= 1) {
+                // Urutan pintar ala Smart Launcher: yang sering
+                // dipakai naik dulu di dalam kategori.
                 Collections.sort(filtered, (a, b) -> {
                     int byCount = counts.getOrDefault(b.pkg, 0)
                             - counts.getOrDefault(a.pkg, 0);
@@ -4958,7 +5017,8 @@ public class MainActivity extends Activity {
         if (localSearchBox == null) return;
         boolean wantContacts = pref("searchContacts", true);
         boolean wantFiles = pref("searchFiles", true);
-        if (q.length() < 2 || (!wantContacts && !wantFiles)) {
+        if (q.length() < 2 || (!wantContacts && !wantFiles
+                && smartSearchResult(q) == null)) {
             localSearchBox.setVisibility(View.GONE);
             localSearchBox.removeAllViews();
             return;
@@ -5017,6 +5077,23 @@ public class MainActivity extends Activity {
         if (localSearchBox == null) return;
         localSearchBox.removeAllViews();
         boolean any = false;
+        String smart = smartSearchResult(q);
+        if (smart != null) {
+            View row = localRow("=", smart,
+                    "Smart Search · ketuk untuk menyalin hasil");
+            row.setOnClickListener(v -> {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData
+                            .newPlainText("Mora Smart Search", smart));
+                    toast("Hasil disalin: " + smart);
+                }
+            });
+            addLocalRow(row);
+            any = true;
+        }
         if (pref("searchContacts", true)) {
             if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
                 View row = localRow("◎", "Izinkan kontak",
@@ -5306,7 +5383,22 @@ public class MainActivity extends Activity {
         drawerTabsRow.removeAllViews();
         for (int i = 0; i < DRAWER_TABS.length; i++) {
             final int tab = i;
-            TextView chip = text(DRAWER_TABS[i], 14, Color.WHITE, tab == drawerTab);
+            int count = 0;
+            if (!allApps.isEmpty()) {
+                Set<String> hidden = csvSet("hidden");
+                java.util.Map<String, Integer> counts = launchCounts();
+                for (AppEntry e : allApps) {
+                    if (hidden.contains(e.pkg)) continue;
+                    if (tab == 0 || (tab == 1
+                            && counts.getOrDefault(e.pkg, 0) > 0)
+                            || (tab >= 2 && drawerCategory(e) == tab)) {
+                        count++;
+                    }
+                }
+            }
+            TextView chip = text(DRAWER_TABS[i]
+                    + (allApps.isEmpty() ? "" : " " + count),
+                    14, Color.WHITE, tab == drawerTab);
             chip.setShadowLayer(0, 0, 0, 0);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(16), dp(9), dp(16), dp(9));
@@ -5357,6 +5449,211 @@ public class MainActivity extends Activity {
                 "vlc", "podcast", "audio", "equalizer", "maxmpz")) return 3;
         if (e.system) return 5;
         return 6;
+    }
+
+
+    private void buildCategoryBubbles() {
+        if (categoryBubblesRow == null || categoryBubblesScroll == null) {
+            return;
+        }
+        boolean show = pref("smartBubbles", false) && !allApps.isEmpty();
+        categoryBubblesScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+        categoryBubblesRow.removeAllViews();
+        if (!show) return;
+        Set<String> hidden = csvSet("hidden");
+        String[] glyphs = {"", "", "◐", "▸", "✦", "⚙", "▦"};
+        for (int tab = 2; tab <= 6; tab++) {
+            int count = 0;
+            for (AppEntry e : allApps) {
+                if (!hidden.contains(e.pkg) && drawerCategory(e) == tab) {
+                    count++;
+                }
+            }
+            if (count == 0) continue;
+            final int target = tab;
+            TextView chip = text(glyphs[tab] + " " + DRAWER_TABS[tab]
+                    + " " + count, 14, Color.WHITE, false);
+            chip.setShadowLayer(0, 0, 0, 0);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(16), dp(9), dp(16), dp(9));
+            chip.setMinHeight(dp(44));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(999));
+            bg.setColor(Color.argb(90, 10, 30, 36));
+            bg.setStroke(dp(1), accentColor());
+            chip.setBackground(bg);
+            chip.setContentDescription("Kategori " + DRAWER_TABS[tab]);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            chip.setOnClickListener(v -> {
+                drawerTab = target;
+                buildDrawerTabs();
+                filterDirty = true;
+                openDrawer(false);
+            });
+            categoryBubblesRow.addView(chip, lp);
+        }
+    }
+
+    // Smart Search ala Smart Launcher: kalkulator + konverter
+    // satuan langsung di pencarian drawer, ketuk hasil untuk salin.
+    private String smartSearchResult(String raw) {
+        if (!pref("smartCalc", true) || raw == null) return null;
+        String q = raw.trim().toLowerCase(Locale.ROOT);
+        if (q.length() < 3) return null;
+        String converted = convertUnits(q);
+        if (converted != null) return converted;
+        if (!q.matches("[0-9+\\-*/x×÷%^()., ]+")) return null;
+        if (!q.matches(".*[0-9].*") || !q.matches(".*[+\\-*/x×÷%^].*")) {
+            return null;
+        }
+        try {
+            String expr = q.replace(',', '.').replace('×', '*')
+                    .replace('÷', '/').replace('x', '*').replace(" ", "");
+            int[] pos = {0};
+            double value = parseExpr(expr, pos);
+            if (pos[0] != expr.length() || Double.isNaN(value)
+                    || Double.isInfinite(value)) return null;
+            return formatSmartNumber(value);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String formatSmartNumber(double v) {
+        if (Math.abs(v - Math.rint(v)) < 1e-9 && Math.abs(v) < 1e15) {
+            return String.format(Locale.US, "%,.0f", v).replace(',', '.');
+        }
+        String out = String.format(Locale.US, "%.6f", v);
+        out = out.replaceAll("0+$", "").replaceAll("\\.$", "");
+        return out.replace('.', ',');
+    }
+
+    private double parseExpr(String s, int[] pos) {
+        double v = parseTerm(s, pos);
+        while (pos[0] < s.length()
+                && (s.charAt(pos[0]) == '+' || s.charAt(pos[0]) == '-')) {
+            char op = s.charAt(pos[0]++);
+            double rhs = parseTerm(s, pos);
+            v = op == '+' ? v + rhs : v - rhs;
+        }
+        return v;
+    }
+
+    private double parseTerm(String s, int[] pos) {
+        double v = parseFactor(s, pos);
+        while (pos[0] < s.length()
+                && (s.charAt(pos[0]) == '*' || s.charAt(pos[0]) == '/')) {
+            char op = s.charAt(pos[0]++);
+            double rhs = parseFactor(s, pos);
+            v = op == '*' ? v * rhs : v / rhs;
+        }
+        return v;
+    }
+
+    private double parseFactor(String s, int[] pos) {
+        double v = parsePrimary(s, pos);
+        if (pos[0] < s.length() && s.charAt(pos[0]) == '^') {
+            pos[0]++;
+            v = Math.pow(v, parseFactor(s, pos));
+        }
+        return v;
+    }
+
+    private double parsePrimary(String s, int[] pos) {
+        if (pos[0] >= s.length()) throw new IllegalArgumentException();
+        char c = s.charAt(pos[0]);
+        double v;
+        if (c == '(') {
+            pos[0]++;
+            v = parseExpr(s, pos);
+            if (pos[0] >= s.length() || s.charAt(pos[0]) != ')') {
+                throw new IllegalArgumentException();
+            }
+            pos[0]++;
+        } else if (c == '-') {
+            pos[0]++;
+            v = -parsePrimary(s, pos);
+        } else if (c == '+') {
+            pos[0]++;
+            v = parsePrimary(s, pos);
+        } else {
+            int start = pos[0];
+            while (pos[0] < s.length()
+                    && (Character.isDigit(s.charAt(pos[0]))
+                            || s.charAt(pos[0]) == '.')) pos[0]++;
+            if (start == pos[0]) throw new IllegalArgumentException();
+            v = Double.parseDouble(s.substring(start, pos[0]));
+        }
+        if (pos[0] < s.length() && s.charAt(pos[0]) == '%') {
+            pos[0]++;
+            v /= 100.0;
+        }
+        return v;
+    }
+
+    private String convertUnits(String q) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^(-?[0-9]+(?:[.,][0-9]+)?)\\s*([a-z°/]+)\\s*"
+                        + "(?:ke|to|->|=)\\s*([a-z°/]+)$").matcher(q);
+        if (!m.matches()) return null;
+        double value = Double.parseDouble(m.group(1).replace(',', '.'));
+        String from = m.group(2), to = m.group(3);
+        // Suhu khusus (bukan skala linear sederhana).
+        if (isTempUnit(from) && isTempUnit(to)) {
+            double celsius = from.startsWith("f") ? (value - 32) * 5.0 / 9.0
+                    : from.startsWith("k") ? value - 273.15 : value;
+            double out = to.startsWith("f") ? celsius * 9.0 / 5.0 + 32
+                    : to.startsWith("k") ? celsius + 273.15 : celsius;
+            return formatSmartNumber(out) + " " + to;
+        }
+        java.util.Map<String, Double> units = new java.util.HashMap<>();
+        // Panjang (meter), berat (gram), data (byte), kecepatan (km/jam)
+        units.put("mm", 0.001); units.put("cm", 0.01);
+        units.put("m", 1.0); units.put("km", 1000.0);
+        units.put("inci", 0.0254); units.put("inch", 0.0254);
+        units.put("in", 0.0254); units.put("kaki", 0.3048);
+        units.put("ft", 0.3048); units.put("yard", 0.9144);
+        units.put("mil", 1609.344); units.put("mi", 1609.344);
+        units.put("mg", 0.001); units.put("g", 1.0);
+        units.put("kg", 1000.0); units.put("ton", 1_000_000.0);
+        units.put("pon", 453.592); units.put("lb", 453.592);
+        units.put("ons", 100.0);
+        units.put("b", 1.0); units.put("kb", 1024.0);
+        units.put("mb", 1024.0 * 1024); units.put("gb", 1024.0 * 1024 * 1024);
+        units.put("tb", 1024.0 * 1024 * 1024 * 1024);
+        units.put("kmh", 1.0); units.put("mph", 1.609344);
+        Double f = units.get(from), t = units.get(to);
+        if (f == null || t == null) return null;
+        // Hanya konversi dalam jenis yang sama (panjang/berat/
+        // data/kecepatan); meter ke kg ditolak, bukan hasil ngawur.
+        if (!unitGroup(from).equals(unitGroup(to))) return null;
+        return formatSmartNumber(value * f / t) + " " + to;
+    }
+
+    private static String unitGroup(String u) {
+        switch (u) {
+            case "mm": case "cm": case "m": case "km": case "inci":
+            case "inch": case "in": case "kaki": case "ft":
+            case "yard": case "mil": case "mi":
+                return "panjang";
+            case "mg": case "g": case "kg": case "ton": case "pon":
+            case "lb": case "ons":
+                return "berat";
+            case "b": case "kb": case "mb": case "gb": case "tb":
+                return "data";
+            case "kmh": case "mph":
+                return "kecepatan";
+            default:
+                return "?";
+        }
+    }
+
+    private static boolean isTempUnit(String u) {
+        return u.equals("c") || u.equals("°c") || u.equals("f")
+                || u.equals("°f") || u.equals("k");
     }
 
     private boolean lockDesktop() { return pref("lockDesktop", false); }
@@ -7123,6 +7420,14 @@ public class MainActivity extends Activity {
                 settingsHeader("General");
                 LinearLayout card = settingCard();
                 valueRow(card, "Warna aksen", accentName(), () -> chooseAccent());
+                toggleRow(card, "Aksen ambient wallpaper",
+                        "Warna aksen mengikuti wallpaper ala Smart "
+                                + "Launcher",
+                        "ambientAccent", false, () -> {
+                            refreshAmbientColor();
+                            refreshHome();
+                            showSettingsCategory("general");
+                        });
                 toggleRow(card, "Label ikon", "Nama aplikasi di beranda",
                         "labels", true, this::refreshAdapters);
                 toggleRow(card, "Notification dots + angka",
@@ -7193,6 +7498,10 @@ public class MainActivity extends Activity {
                 valueRow(card, "Bentuk ikon", iconShapeName()
                                 + " · bulat/squircle/tetes/segi enam",
                         this::chooseIconShape);
+                toggleRow(card, "Gelembung kategori Smart",
+                        "Chip Sosial/Media/Game/Sistem/Lainnya di "
+                                + "beranda, ketuk membuka kategorinya",
+                        "smartBubbles", false, this::buildCategoryBubbles);
                 toggleRow(card, "Kunci desktop",
                         "Layout tidak bisa diubah: drag, pin, folder, "
                                 + "dock & uninstall dari menu dikunci",
@@ -7322,6 +7631,9 @@ public class MainActivity extends Activity {
                 LinearLayout card = settingCard();
                 toggleRow(card, "Search bar Fennec", "Di bawah dock",
                         "dockSearch", true, this::applyDockSearchVisibility);
+                toggleRow(card, "Smart Search kalkulator & konverter",
+                        "Ketik 12*8 atau 10 km ke mil di drawer",
+                        "smartCalc", true, null);
                 toggleRow(card, "Pencarian pintar",
                         "Alias wa/ig/tt, inisial, fuzzy, aplikasi tersering naik",
                         "smartSearch", true, () -> {
@@ -7600,6 +7912,9 @@ public class MainActivity extends Activity {
     }
 
     private String accentName() {
+        if (pref("ambientAccent", false) && ambientColor != 0) {
+            return "Ambient wallpaper";
+        }
         int a = accentColor();
         if (a == Color.rgb(143, 216, 232)) return "Cyan";
         if (a == Color.rgb(64, 200, 180)) return "Teal";
@@ -7613,7 +7928,9 @@ public class MainActivity extends Activity {
                 Color.rgb(64, 200, 180), Color.rgb(255, 200, 90)};
         prettyMenu("Warna aksen", null, names,
                 new String[]{"●", "●", "●", "●"}, which -> {
-                    prefs.edit().putInt("accent", colors[which]).apply();
+                    prefs.edit().putInt("accent", colors[which])
+                            .putBoolean("ambientAccent", false).apply();
+                    ambientColor = 0;
                     refreshAdapters();
                     showSettingsCategory("general");
                 });
@@ -7732,6 +8049,9 @@ public class MainActivity extends Activity {
             {"gestureSwipeRight", "b", "true"},
             {"gestureLongPress", "b", "true"},
             {"lockDesktop", "b", "false"},
+            {"ambientAccent", "b", "false"},
+            {"smartBubbles", "b", "false"},
+            {"smartCalc", "b", "true"},
             {"drawerTabs", "b", "true"},
             {"drawerLabels", "b", "false"},
     };
@@ -8093,7 +8413,9 @@ public class MainActivity extends Activity {
                 }
                 frequentCache = null;
                 drawerTab = 0;
+                refreshAmbientColor();
                 buildDrawerTabs();
+                buildCategoryBubbles();
                 filterDirty = true;
                 homePage = 0;
                 if (folderOpen) closeFolder(false);
@@ -8755,6 +9077,7 @@ public class MainActivity extends Activity {
         }
         applyRefreshRate();
         refreshWallpaperBlur();
+        refreshAmbientColor();
         maybeRefreshWeather();
         tickClock();
         if (!allApps.isEmpty() && !drawerOpen) {

@@ -407,6 +407,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("gestureSwipeDown", 'b'), ("gestureDoubleTap", 'b'),
     ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
     ("lockDesktop", 'b'), ("drawerTabs", 'b'), ("drawerLabels", 'b'),
+    ("ambientAccent", 'b'), ("smartBubbles", 'b'), ("smartCalc", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -770,7 +771,7 @@ mod tests {
         assert!(out133.contains("wallpaperBlurRadius=i:100"), "{}", out133);
         let v134 = "# Mora Launcher backup\npinned2=s:com.whatsapp\nhomePos2=s:com.whatsapp=10:20\nfolders=s:f1~1~Sosial~com.whatsapp,org.telegram.messenger;f2~0~Kosong~\n";
         assert!(validate_backup(v134).starts_with("OK\n"));
-        let v135 = "# Mora Launcher backup\niconShape=i:99\nbadgeStyle=i:9\nlockDesktop=b:true\ndrawerTabs=b:true\ndrawerLabels=b:true\ngesturePinchInAction=s:settings\ngestureTwoDownAction=s:notifications\n";
+        let v135 = "# Mora Launcher backup\niconShape=i:99\nbadgeStyle=i:9\nlockDesktop=b:true\ndrawerTabs=b:true\ndrawerLabels=b:true\ngesturePinchInAction=s:settings\ngestureTwoDownAction=s:notifications\nambientAccent=b:true\nsmartBubbles=b:true\nsmartCalc=b:false\n";
         let out135 = validate_backup(v135);
         assert!(out135.starts_with("OK\n"), "{}", out135);
         assert!(out135.contains("iconShape=i:5"), "{}", out135);
