@@ -321,3 +321,26 @@ memilih warna aksen manual mematikannya. Tab kategori kini
 menampilkan jumlah aplikasi dan isinya diurutkan pintar
 (tersering dulu) ala Smart Launcher. Kunci backup tambahan
 ambientAccent, smartBubbles, smartCalc (Java + Rust).
+
+v1.36: widget Android asli (AppWidgetHost). Tambah dari menu tekan
+lama beranda "Widget Android" atau Settings > Widgets: picker
+semua widget home screen aplikasi terpasang, bisa dicari, ikon +
+ukuran minimum tampil. Alur sistem penuh: allocateAppWidgetId,
+bindAppWidgetIdIfAllowed, dialog izin bind bila ROM meminta, lalu
+aktivitas konfigurasi widget bila provider punya. Widget tampil di
+canvas halaman 1/2 (posisi bebas tersimpan per halaman), ketuk
+diteruskan ke widget asli dan sentuhan di widget tidak memicu
+swipe drawer/halaman supaya widget scroll tetap jalan. Tekan lama
+lalu geser untuk memindah; tekan lama tanpa geser membuka menu
+Ubah ukuran (preset dihormati resizeMode + min/max provider),
+Pindah halaman, Konfigurasi widget, Hapus widget (konfirmasi,
+deleteAppWidgetId). Kunci desktop mengunci tambah/geser/atur/
+hapus. HostView di-cache per ID supaya rebuild canvas tidak
+flicker, updateAppWidgetSize hanya saat ukuran berubah, host
+startListening saat resumed dan stopListening saat pause/destroy.
+Provider dicopot/nonaktif menampilkan placeholder jujur dan ID
+dipertahankan sampai user menghapus. Pending bind/configure
+disimpan supaya proses mati di tengah dialog tidak kehilangan ID;
+pending basi >10 menit dibersihkan. Widget tidak ikut backup/
+restore karena ID widget khusus perangkat/host ini; reset
+beranda menghapus semua widget.
