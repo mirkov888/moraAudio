@@ -389,9 +389,12 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("launchCounts", 's'), ("searchUrl", 's'),
     ("gestureDoubleTapAction", 's'), ("gestureSwipeRightAction", 's'),
     ("gestureSwipeLeftAction", 's'), ("iconPackPkg", 's'),
+    ("gesturePinchInAction", 's'), ("gesturePinchOutAction", 's'),
+    ("gestureTwoDownAction", 's'), ("gestureTwoUpAction", 's'),
     ("cols", 'i'), ("iconDp", 'i'), ("drawerCols", 'i'),
     ("drawerIconDp", 'i'), ("dockMax", 'i'), ("longPressMs", 'i'),
     ("clockStyle", 'i'), ("accent", 'i'),
+    ("iconShape", 'i'), ("badgeStyle", 'i'),
     ("wallpaperBlurMode", 'i'), ("wallpaperBlurRadius", 'i'),
     ("hz120", 'b'), ("drawerAnim", 'b'), ("batterySaver", 'b'),
     ("labels", 'b'), ("dots", 'b'), ("monoIcons", 'b'), ("freePos", 'b'),
@@ -403,6 +406,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("gestureSwipeUp", 'b'),
     ("gestureSwipeDown", 'b'), ("gestureDoubleTap", 'b'),
     ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
+    ("lockDesktop", 'b'), ("drawerTabs", 'b'), ("drawerLabels", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -412,6 +416,8 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "dockMax" => Some((1, 8)),
         "longPressMs" => Some((200, 2000)),
         "clockStyle" => Some((0, 8)),
+        "iconShape" => Some((0, 5)),
+        "badgeStyle" => Some((0, 2)),
         "wallpaperBlurMode" => Some((0, 2)),
         "wallpaperBlurRadius" => Some((0, 100)),
         _ => None,
@@ -538,7 +544,9 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
             }
         }
         "gestureDoubleTapAction" | "gestureSwipeRightAction"
-        | "gestureSwipeLeftAction" => {
+        | "gestureSwipeLeftAction" | "gesturePinchInAction"
+        | "gesturePinchOutAction" | "gestureTwoDownAction"
+        | "gestureTwoUpAction" => {
             match value {
                 "none" | "sleep" | "drawer" | "search" | "notifications"
                 | "settings" | "stats" | "hidden" => Some(value.to_string()),
@@ -762,6 +770,14 @@ mod tests {
         assert!(out133.contains("wallpaperBlurRadius=i:100"), "{}", out133);
         let v134 = "# Mora Launcher backup\npinned2=s:com.whatsapp\nhomePos2=s:com.whatsapp=10:20\nfolders=s:f1~1~Sosial~com.whatsapp,org.telegram.messenger;f2~0~Kosong~\n";
         assert!(validate_backup(v134).starts_with("OK\n"));
+        let v135 = "# Mora Launcher backup\niconShape=i:99\nbadgeStyle=i:9\nlockDesktop=b:true\ndrawerTabs=b:true\ndrawerLabels=b:true\ngesturePinchInAction=s:settings\ngestureTwoDownAction=s:notifications\n";
+        let out135 = validate_backup(v135);
+        assert!(out135.starts_with("OK\n"), "{}", out135);
+        assert!(out135.contains("iconShape=i:5"), "{}", out135);
+        assert!(out135.contains("badgeStyle=i:2"), "{}", out135);
+        assert!(validate_backup(
+            "# Mora Launcher backup\ngesturePinchInAction=s:evil\n")
+            .starts_with("ERR:"));
         assert!(validate_backup(
             "# Mora Launcher backup\nfolders=s:f1~2~Rusak~com.whatsapp\n")
             .starts_with("ERR:"));

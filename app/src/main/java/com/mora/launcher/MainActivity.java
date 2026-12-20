@@ -69,6 +69,7 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -106,6 +107,8 @@ public class MainActivity extends Activity {
 
     static class AppEntry {
         String label, pkg, cls;
+        boolean system;
+        int category = -1; // ApplicationInfo.category (API 26+)
         AppEntry(String l, String p, String c) { label = l; pkg = p; cls = c; }
     }
 
@@ -161,6 +164,13 @@ public class MainActivity extends Activity {
     private int suggestToken = 0;
     private final Runnable suggestRunnable = this::fetchWebSuggestions;
     private TextView allAppsLabel;
+    private HorizontalScrollView drawerTabsScroll;
+    private LinearLayout drawerTabsRow;
+    private int drawerTab = 0;
+    private boolean multiActive = false;
+    private boolean multiFired = false;
+    private float multiSpan0 = 0f;
+    private float multiCentroidY0 = 0f;
     private LinearLayout webSearchBar;
     private LinearLayout settingsPage, settingsContent;
     private boolean settingsOpen = false;
@@ -984,6 +994,21 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         drawer.addView(drawerScroll, scrollLp);
+
+        // v1.35: tab kategori drawer ala Nova (Semua/Sering/Sosial/
+        // Media/Game/Sistem/Lainnya), chip bisa digeser horizontal.
+        drawerTabsScroll = new HorizontalScrollView(this);
+        drawerTabsScroll.setHorizontalScrollBarEnabled(false);
+        drawerTabsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        drawerTabsRow = new LinearLayout(this);
+        drawerTabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        drawerTabsRow.setPadding(dp(2), dp(2), dp(2), dp(6));
+        drawerTabsScroll.addView(drawerTabsRow);
+        drawerContent.addView(drawerTabsScroll,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        buildDrawerTabs();
 
         suggestionsRow = new LinearLayout(this);
         suggestionsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3067,7 +3092,14 @@ public class MainActivity extends Activity {
             if (pkg.equals(getPackageName())) continue;
             if (!seen.add(pkg + "/" + cls)) continue;
             CharSequence label = ri.loadLabel(pm);
-            out.add(new AppEntry(label == null ? pkg : label.toString(), pkg, cls));
+            AppEntry entry = new AppEntry(
+                    label == null ? pkg : label.toString(), pkg, cls);
+            if (ri.activityInfo.applicationInfo != null) {
+                entry.system = (ri.activityInfo.applicationInfo.flags
+                        & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                entry.category = ri.activityInfo.applicationInfo.category;
+            }
+            out.add(entry);
         }
         Collections.sort(out, (a, b) -> a.label.compareToIgnoreCase(b.label));
         return out;
@@ -3363,6 +3395,7 @@ public class MainActivity extends Activity {
     }
 
     private void createFolderDialog(AppEntry include, int page) {
+        if (lockDesktop()) { toastLocked(); return; }
         EditText input = new EditText(this);
         input.setHint("Nama folder");
         input.setText(include != null ? "Folder" : "");
@@ -3534,6 +3567,7 @@ public class MainActivity extends Activity {
                 .setTitle(folder.name + " · " + folder.pkgs.size()
                         + " aplikasi")
                 .setItems(items, (d, which) -> {
+                    if (which > 0 && lockDesktop()) { toastLocked(); return; }
                     switch (which) {
                         case 0: openFolder(folderId); break;
                         case 1: chooseFolderApps(folderId); break;
@@ -3607,12 +3641,12 @@ public class MainActivity extends Activity {
         }
         wrap.addView(mini, new FrameLayout.LayoutParams(box, box));
         int badge = 0;
-        if (pref("dots", true)) {
-            for (String pkg : folder.pkgs) badge += DotService.countFor(pkg);
-        }
+        for (String pkg : folder.pkgs) badge += badgeCountFor(pkg);
         if (badge > 0) {
-            TextView dot = text(badge > 99 ? "99+" : String.valueOf(badge),
+            TextView dot = text(badgeStyle() == 1 ? ""
+                            : badge > 99 ? "99+" : String.valueOf(badge),
                     10, Color.WHITE, true);
+            dot.setMinWidth(dp(badgeStyle() == 1 ? 14 : 19));
             dot.setShadowLayer(0, 0, 0, 0);
             dot.setGravity(Gravity.CENTER);
             dot.setPadding(dp(4), 0, dp(4), 0);
@@ -4222,7 +4256,7 @@ public class MainActivity extends Activity {
             // mulai drag di view yatim, overlay bisa nyangkut.
             if (cell.getParent() == null || draggingIcon) return;
             longPressed[0] = true;
-            if (!pref("freePos", true)) {
+            if (lockDesktop() || !pref("freePos", true)) {
                 cell.performHapticFeedback(
                         android.view.HapticFeedbackConstants.LONG_PRESS);
                 return;
@@ -4605,8 +4639,7 @@ public class MainActivity extends Activity {
                     if (child instanceof IconCellView) {
                         IconCellView ic = (IconCellView) child;
                         if (ic.entry != null) {
-                            ic.badgeCount = pref("dots", true)
-                                    ? DotService.countFor(ic.entry.pkg) : 0;
+                            ic.badgeCount = badgeCountFor(ic.entry.pkg);
                         }
                     }
                     child.invalidate();
@@ -4642,8 +4675,23 @@ public class MainActivity extends Activity {
         Set<String> hidden = csvSet("hidden");
         filtered.clear();
         if (q.isEmpty()) {
+            int tab = pref("drawerTabs", true) ? drawerTab : 0;
+            java.util.Map<String, Integer> counts = launchCounts();
             for (AppEntry e : allApps) {
-                if (!hidden.contains(e.pkg)) filtered.add(e);
+                if (hidden.contains(e.pkg)) continue;
+                if (tab == 1) {
+                    if (counts.getOrDefault(e.pkg, 0) > 0) filtered.add(e);
+                } else if (tab == 0 || drawerCategory(e) == tab) {
+                    filtered.add(e);
+                }
+            }
+            if (tab == 1) {
+                Collections.sort(filtered, (a, b) -> {
+                    int byCount = counts.getOrDefault(b.pkg, 0)
+                            - counts.getOrDefault(a.pkg, 0);
+                    return byCount != 0 ? byCount
+                            : a.label.compareToIgnoreCase(b.label);
+                });
             }
         } else if (pref("smartSearch", true)) {
             // Pencarian pintar: awalan kata, inisial, fuzzy subsequence,
@@ -4680,16 +4728,33 @@ public class MainActivity extends Activity {
         updateDrawerGridHeight();
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
-            suggestionsRow.setVisibility(!searching && pref("suggestions", true)
+            boolean tabAll = !pref("drawerTabs", true) || drawerTab == 0;
+            suggestionsRow.setVisibility(!searching && tabAll
+                    && pref("suggestions", true)
                     ? View.VISIBLE : View.GONE);
             allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
+            if (!searching) {
+                allAppsLabel.setText(tabAll ? "All apps"
+                        : drawerTabName(drawerTab) + " · "
+                                + filtered.size() + " aplikasi");
+            }
+        }
+        if (drawerTabsScroll != null) {
+            drawerTabsScroll.setVisibility(q.isEmpty()
+                    && pref("drawerTabs", true)
+                    ? View.VISIBLE : View.GONE);
         }
         if (emptySearchLabel != null) {
-            boolean empty = !q.isEmpty() && filtered.isEmpty();
+            boolean empty = filtered.isEmpty()
+                    && (!q.isEmpty() || drawerTab != 0);
             emptySearchLabel.setVisibility(empty ? View.VISIBLE : View.GONE);
             if (empty) {
-                emptySearchLabel.setText(
-                        "Tidak ada aplikasi untuk \"" + q + "\"");
+                emptySearchLabel.setText(!q.isEmpty()
+                        ? "Tidak ada aplikasi untuk \"" + q + "\""
+                        : drawerTab == 1
+                                ? "Belum ada aplikasi yang sering dipakai"
+                                : "Tidak ada aplikasi di tab "
+                                        + drawerTabName(drawerTab));
             }
         }
         updateWebSuggestions();
@@ -5222,16 +5287,225 @@ public class MainActivity extends Activity {
         setIconThemeChoice(on, "");
     }
 
+
+    // ---------- v1.35: gabungan konsep Lawnchair + Nova Pro ----------
+    // Bentuk ikon (Lawnchair icon shape), tab kategori drawer +
+    // kunci desktop + gaya badge + gestur cubit/dua jari (Nova).
+    // Konsep saja: tidak ada kode Lawnchair/Nova yang disalin.
+
+    private static final String[] DRAWER_TABS = {
+            "Semua", "Sering", "Sosial", "Media", "Game", "Sistem",
+            "Lainnya"};
+
+    private String drawerTabName(int tab) {
+        return DRAWER_TABS[Math.max(0, Math.min(DRAWER_TABS.length - 1, tab))];
+    }
+
+    private void buildDrawerTabs() {
+        if (drawerTabsRow == null) return;
+        drawerTabsRow.removeAllViews();
+        for (int i = 0; i < DRAWER_TABS.length; i++) {
+            final int tab = i;
+            TextView chip = text(DRAWER_TABS[i], 14, Color.WHITE, tab == drawerTab);
+            chip.setShadowLayer(0, 0, 0, 0);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(16), dp(9), dp(16), dp(9));
+            chip.setMinHeight(dp(44));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(999));
+            bg.setColor(tab == drawerTab ? accentColor()
+                    : Color.argb(48, 255, 255, 255));
+            chip.setBackground(bg);
+            chip.setContentDescription("Tab drawer " + DRAWER_TABS[i]);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            chip.setOnClickListener(v -> {
+                if (drawerTab == tab) return;
+                drawerTab = tab;
+                buildDrawerTabs();
+                filterDirty = true;
+                applyFilter();
+                if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
+            });
+            drawerTabsRow.addView(chip, lp);
+        }
+    }
+
+    private static boolean hasAny(String hay, String... needles) {
+        for (String n : needles) if (hay.contains(n)) return true;
+        return false;
+    }
+
+    /** Kategori tab drawer: ApplicationInfo.category dulu, lalu
+     *  kata kunci paket/label, aplikasi sistem, sisanya Lainnya. */
+    private int drawerCategory(AppEntry e) {
+        String hay = (e.pkg + " " + e.label).toLowerCase(Locale.ROOT);
+        if (e.category == 0 || hasAny(hay, "game", "chess", "pokedaisy",
+                "sgame", "tencent.ig", "roblox", "minecraft", "genshin",
+                "pubg", "mobilelegends", "freefire", "com.fct.")) return 4;
+        if (e.category == 4 || hasAny(hay, "whatsapp", "telegram",
+                "nagram", "instagram", "facebook", "katana", "twitter",
+                "discord", "signal", "messenger", "trill", "tiktok",
+                "reddit", "snapchat", "wechat", "com.tencent.mm",
+                "fedilab", "mastodon", "threads", "line.android")) return 2;
+        if (e.category == 1 || e.category == 2 || e.category == 3
+                || e.category == 5 || hasAny(hay, "youtube", "newpipe",
+                "spotify", "music", "camera", "aperture", "gallery",
+                "photos", "aves", "video", "player", "netflix", "twitch",
+                "vlc", "podcast", "audio", "equalizer", "maxmpz")) return 3;
+        if (e.system) return 5;
+        return 6;
+    }
+
+    private boolean lockDesktop() { return pref("lockDesktop", false); }
+
+    private void toastLocked() {
+        toast("Desktop terkunci · buka di menu tekan lama / Settings");
+    }
+
+    /** 0 angka, 1 titik saja, 2 mati (toggle dots tetap master). */
+    private int badgeStyle() {
+        return Math.max(0, Math.min(2, prefs.getInt("badgeStyle", 0)));
+    }
+
+    private int badgeCountFor(String pkg) {
+        if (!pref("dots", true) || badgeStyle() == 2) return 0;
+        return DotService.countFor(pkg);
+    }
+
+    private String badgeStyleName() {
+        return badgeStyle() == 1 ? "Titik saja"
+                : badgeStyle() == 2 ? "Mati" : "Angka";
+    }
+
+    private void chooseBadgeStyle() {
+        String[] names = {"Angka", "Titik saja", "Mati"};
+        String[] labels = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            labels[i] = names[i] + (i == badgeStyle() ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(this).setTitle("Gaya badge notifikasi")
+                .setItems(labels, (d, which) -> {
+                    prefs.edit().putInt("badgeStyle", which).apply();
+                    refreshBadges();
+                    refreshHome();
+                    if (settingsOpen) showSettingsCategory(settingsCategory);
+                }).show();
+    }
+
+    private int iconShape() {
+        return Math.max(0, Math.min(5, prefs.getInt("iconShape", 0)));
+    }
+
+    private String iconShapeName() {
+        switch (iconShape()) {
+            case 1: return "Squircle";
+            case 2: return "Kotak membulat";
+            case 3: return "Tetes";
+            case 4: return "Segi enam";
+            case 5: return "Kotak";
+            default: return "Bulat";
+        }
+    }
+
+    private void chooseIconShape() {
+        String[] names = {"Bulat", "Squircle", "Kotak membulat",
+                "Tetes", "Segi enam", "Kotak"};
+        String[] labels = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            labels[i] = names[i] + (i == iconShape() ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(this).setTitle("Bentuk ikon")
+                .setItems(labels, (d, which) -> {
+                    prefs.edit().putInt("iconShape", which).apply();
+                    applyIconTheme();
+                    if (settingsOpen) showSettingsCategory(settingsCategory);
+                }).show();
+    }
+
+    private Path iconShapePath(int shape, float size) {
+        Path path = new Path();
+        float r = size / 2f;
+        switch (shape) {
+            case 1: { // squircle: superellipse
+                for (int i = 0; i <= 72; i++) {
+                    double a = Math.PI * 2.0 * i / 72.0;
+                    double c = Math.cos(a), sn = Math.sin(a);
+                    float x = r + (float) (r * Math.signum(c)
+                            * Math.pow(Math.abs(c), 0.55));
+                    float y = r + (float) (r * Math.signum(sn)
+                            * Math.pow(Math.abs(sn), 0.55));
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+                break;
+            }
+            case 2:
+                path.addRoundRect(new RectF(0, 0, size, size),
+                        size * 0.22f, size * 0.22f, Path.Direction.CW);
+                break;
+            case 3: { // tetes: tiga sudut bulat, kanan bawah kecil
+                float big = size * 0.5f, small = size * 0.12f;
+                path.addRoundRect(new RectF(0, 0, size, size),
+                        new float[]{big, big, big, big, small, small,
+                                big, big}, Path.Direction.CW);
+                break;
+            }
+            case 4: { // segi enam
+                for (int i = 0; i < 6; i++) {
+                    double a = Math.PI / 3.0 * i - Math.PI / 2.0;
+                    float x = r + (float) (r * Math.cos(a));
+                    float y = r + (float) (r * Math.sin(a));
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+                break;
+            }
+            case 5:
+                path.addRoundRect(new RectF(0, 0, size, size),
+                        size * 0.07f, size * 0.07f, Path.Direction.CW);
+                break;
+            default:
+                path.addCircle(r, r, r, Path.Direction.CW);
+                break;
+        }
+        return path;
+    }
+
+    /** Terapkan bentuk ikon ke bitmap tema apa pun (mono/asli/pack).
+     *  Sumber dibesarkan sedikit supaya sudut bentuk terisi penuh. */
+    private Bitmap shapedIcon(Bitmap src) {
+        int shape = iconShape();
+        if (src == null || shape == 0) return src;
+        int size = 192;
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        canvas.clipPath(iconShapePath(shape, size));
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setColor(Color.rgb(40, 56, 60));
+        canvas.drawRect(0, 0, size, size, bg);
+        float inset = -size * 0.09f;
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
+                | Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(src, null,
+                new RectF(inset, inset, size - inset, size - inset), paint);
+        return out;
+    }
+
     private Bitmap loadIconSync(AppEntry e) {
         // Icon pack eksternal menang bila dipilih; gagal/tak
         // terpetakan jatuh ke mono/asli, tidak pernah ikon kosong.
         Bitmap packIcon = loadPackIcon(e);
-        if (packIcon != null) return packIcon;
+        if (packIcon != null) return shapedIcon(packIcon);
         // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
         // bisa dimatikan di Settings > General).
-        if (monoIcons()) return MonoIcons.render(e.pkg, e.label);
-        try { return makeCircular(getPackageManager().getApplicationIcon(e.pkg)); }
-        catch (Exception ex) { return null; }
+        if (monoIcons()) return shapedIcon(MonoIcons.render(e.pkg, e.label));
+        try {
+            return shapedIcon(makeCircular(
+                    getPackageManager().getApplicationIcon(e.pkg)));
+        } catch (Exception ex) { return null; }
     }
 
     /** Ikon dimuat di background: bind sel tidak lagi blokir thread utama. */
@@ -5251,9 +5525,9 @@ public class MainActivity extends Activity {
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = monoIcons() && iconPackPkg().isEmpty()
+            placeholderIcon = shapedIcon(monoIcons() && iconPackPkg().isEmpty()
                     ? MonoIcons.render("", "")
-                    : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon));
+                    : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon)));
         }
         return placeholderIcon;
     }
@@ -5291,6 +5565,7 @@ public class MainActivity extends Activity {
         int badgeCount = 0;
         int badgeColor = 0;
         boolean dragAttached = false;
+        boolean showDrawerLabel = false;
         private Bitmap cachedIcon;
         private int cachedGen = -1;
         private int sizePx;
@@ -5309,7 +5584,7 @@ public class MainActivity extends Activity {
         void bind(AppEntry e, int sizeDp) {
             entry = e;
             iconSizeDp = sizeDp;
-            badgeCount = pref("dots", true) ? DotService.countFor(e.pkg) : 0;
+            badgeCount = badgeCountFor(e.pkg);
             badgeColor = accentColor();
             cachedIcon = null;
             cachedGen = -1;
@@ -5327,7 +5602,7 @@ public class MainActivity extends Activity {
 
         @Override protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec);
-            int h = dp(iconSizeDp + 12);
+            int h = dp(iconSizeDp + (showDrawerLabel ? 34 : 12));
             setMeasuredDimension(w, h);
         }
 
@@ -5348,16 +5623,32 @@ public class MainActivity extends Activity {
                 if (cachedIcon == placeholderIcon) cachedGen = -1;
             }
             canvas.drawBitmap(cachedIcon, null, iconRect, paint);
+            if (showDrawerLabel && entry.label != null) {
+                dotPaint.setColor(Color.WHITE);
+                dotPaint.setTextSize(dp(11));
+                dotPaint.setTypeface(Typeface.DEFAULT);
+                dotPaint.setTextAlign(Paint.Align.CENTER);
+                String name = entry.label;
+                float maxW = Math.max(dp(40), getWidth() - dp(6));
+                while (name.length() > 1
+                        && dotPaint.measureText(name) > maxW) {
+                    name = name.substring(0, name.length() - 1);
+                }
+                if (!name.equals(entry.label)) name = name + "…";
+                canvas.drawText(name, getWidth() / 2f,
+                        top + size + dp(20), dotPaint);
+            }
             int count = badgeCount;
             if (count > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
-                String label = count > 99 ? "99+" : String.valueOf(count);
+                String label = badgeStyle() == 1 ? ""
+                        : count > 99 ? "99+" : String.valueOf(count);
                 dotPaint.setColor(Color.WHITE);
                 dotPaint.setTextSize(dp(11));
                 dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
                 dotPaint.setTextAlign(Paint.Align.CENTER);
                 float textW = dotPaint.measureText(label);
-                float badgeH = dp(20);
+                float badgeH = dp(badgeStyle() == 1 ? 14 : 20);
                 float badgeW = Math.max(badgeH, textW + dp(10));
                 float right = left + size + dp(4);
                 float badgeTop = top - dp(2);
@@ -5390,7 +5681,7 @@ public class MainActivity extends Activity {
         if (drawerGrid == null) return;
         int cols = Math.max(1, drawerCols());
         int rows = (filtered.size() + cols - 1) / cols;
-        int cellH = drawerIconDp() + 12;
+        int cellH = drawerIconDp() + (pref("drawerLabels", false) ? 34 : 12);
         // Hitung dalam px, bukan dp: dp(74)+dp(26) membulat ke atas
         // per baris, sedangkan dp(rows*100) tidak, selisihnya menumpuk
         // ~10dp di 28 baris dan baris terakhir ter-clip GridView
@@ -5505,10 +5796,11 @@ public class MainActivity extends Activity {
         }
         h.ring.setVisibility(h.showRing && isFrequent(e.pkg)
                 ? View.VISIBLE : View.GONE);
-        int count = pref("dots", true) ? DotService.countFor(e.pkg) : 0;
+        int count = badgeCountFor(e.pkg);
         if (count > 0) {
-            h.dot.setText(count > 99 ? "99+" : String.valueOf(count));
-            h.dot.setMinWidth(dp(19));
+            h.dot.setText(badgeStyle() == 1 ? ""
+                    : count > 99 ? "99+" : String.valueOf(count));
+            h.dot.setMinWidth(dp(badgeStyle() == 1 ? 14 : 19));
             h.dot.setVisibility(View.VISIBLE);
         } else {
             h.dot.setVisibility(View.GONE);
@@ -5555,6 +5847,7 @@ public class MainActivity extends Activity {
                 IconCellView cell = convert instanceof IconCellView
                         ? (IconCellView) convert : new IconCellView(MainActivity.this);
                 final AppEntry e = items.get(i);
+                cell.showDrawerLabel = pref("drawerLabels", false);
                 cell.bind(e, iconSizeDp > 0 ? iconSizeDp : drawerIconDp());
                 attachDrawerDrag(cell, e);
                 return cell;
@@ -5918,6 +6211,10 @@ public class MainActivity extends Activity {
     }
 
     private void appMenuPick(AppEntry e, int which) {
+        if (lockDesktop() && which >= 1 && which <= 6) {
+            toastLocked();
+            return;
+        }
         Set<String> dock = csvSet("dock");
         switch (which) {
             case 0:
@@ -6107,7 +6404,8 @@ public class MainActivity extends Activity {
                         cell.animate().scaleX(1f).scaleY(1f)
                                 .setDuration(120).start();
                     }
-                    if (longPressed[0] && !external[0] && moved > dp(18)) {
+                    if (longPressed[0] && !external[0] && moved > dp(18)
+                            && !lockDesktop()) {
                         external[0] = true;
                         AppEntry cur = cell instanceof IconCellView
                                 ? ((IconCellView) cell).entry : e;
@@ -6388,9 +6686,11 @@ public class MainActivity extends Activity {
                 freeDragLabel(), "Style jam · " + clockStyleName(),
                 "Aplikasi tersembunyi", "Home settings", "Dot notifikasi",
                 "Folder baru",
-                homePage == 0 ? "Halaman kedua" : "Halaman pertama"};
+                homePage == 0 ? "Halaman kedua" : "Halaman pertama",
+                lockDesktop() ? "Kunci desktop: Nyala"
+                        : "Kunci desktop: Mati"};
         String[] icons = {"▦", "⠿", "◐", "✥", "◷", "◑", "⌂", "●",
-                "▭", "▦"};
+                "▭", "▦", "⚿"};
 
         homeMenuOverlay = new FrameLayout(this);
         homeMenuOverlay.setBackgroundColor(Color.argb(64, 0, 0, 0));
@@ -6431,6 +6731,10 @@ public class MainActivity extends Activity {
                     closeHomeMenu();
                     handler.postDelayed(this::chooseIconPack, 100);
                 });
+            } else if (which == 10) {
+                prefs.edit().putBoolean("lockDesktop", !lockDesktop()).apply();
+                label.setText(lockDesktop() ? "Kunci desktop: Nyala"
+                        : "Kunci desktop: Mati");
             } else if (which == 3) {
                 // Tombol on/off drag bebas: ketuk langsung ganti, menu
                 // tetap terbuka, ikon snap grid simetris saat mati.
@@ -6692,10 +6996,10 @@ public class MainActivity extends Activity {
         categoryRow("⌂", "Home screen", "Style jam, grid, icons", "home");
         categoryRow("◉", "At a Glance", "Style jam, what to show", "glance");
         categoryRow("☆", "Dock", "Search bar, icon count", "dock");
-        categoryRow("▦", "App drawer", "Hidden apps, column count, icons", "drawer");
+        categoryRow("▦", "App drawer", "Tab kategori, hidden apps, icons", "drawer");
         categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
         categoryRow("▭", "Folders", "Folder aplikasi halaman 1 & 2", "folders");
-        categoryRow("∿", "Gestures", "Taps and swipes", "gestures");
+        categoryRow("∿", "Gestures", "Taps, swipes, cubit, dua jari", "gestures");
         categoryRow("↺", "Backup and restore", "Save current setup, restore backups", "backup");
         categoryRow("ⓘ", "About", "Mora Launcher", "about");
     }
@@ -6824,6 +7128,12 @@ public class MainActivity extends Activity {
                 toggleRow(card, "Notification dots + angka",
                         "Badge jumlah notifikasi di semua aplikasi",
                         "dots", true, this::refreshAdapters);
+                valueRow(card, "Gaya badge", badgeStyleName()
+                                + " · angka / titik saja / mati",
+                        this::chooseBadgeStyle);
+                valueRow(card, "Bentuk ikon", iconShapeName()
+                                + " · ala Lawnchair",
+                        this::chooseIconShape);
                 valueRow(card, "Akses notification dots", "Aktifkan akses listener",
                         () -> startActivity(new Intent(
                                 "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
@@ -6880,6 +7190,13 @@ public class MainActivity extends Activity {
                         this::chooseIconPack);
                 valueRow(card, "Wallpaper blur", wallpaperBlurLabel(),
                         this::chooseWallpaperBlur);
+                valueRow(card, "Bentuk ikon", iconShapeName()
+                                + " · bulat/squircle/tetes/segi enam",
+                        this::chooseIconShape);
+                toggleRow(card, "Kunci desktop",
+                        "Layout tidak bisa diubah: drag, pin, folder, "
+                                + "dock & uninstall dari menu dikunci",
+                        "lockDesktop", false, null);
                 toggleRow(card, "Drag bebas ikon (on/off)",
                         "Nyala: tekan lama lalu geser ke mana pun. "
                                 + "Mati: ikon snap ke grid simetris",
@@ -6988,6 +7305,16 @@ public class MainActivity extends Activity {
                                 }));
                 toggleRow(card, "Baris saran", "4 ikon di atas All apps",
                         "suggestions", true, null);
+                toggleRow(card, "Tab kategori drawer",
+                        "Semua/Sering/Sosial/Media/Game/Sistem/Lainnya "
+                                + "ala Nova",
+                        "drawerTabs", true, () -> {
+                            filterDirty = true;
+                            applyFilter();
+                        });
+                toggleRow(card, "Label ikon drawer",
+                        "Nama aplikasi di bawah ikon drawer ala Nova",
+                        "drawerLabels", false, this::applyDrawerLayout);
                 break;
             }
             case "search": {
@@ -7074,6 +7401,26 @@ public class MainActivity extends Activity {
                                 "gestureSwipeLeftAction", "stats")),
                         () -> chooseGestureAction("Aksi geser kiri",
                                 "gestureSwipeLeftAction", "stats"));
+                valueRow(card, "Cubit masuk (pinch in)",
+                        gestureActionLabel(prefs.getString(
+                                "gesturePinchInAction", "settings")),
+                        () -> chooseGestureAction("Cubit masuk",
+                                "gesturePinchInAction", "settings"));
+                valueRow(card, "Cubit keluar (pinch out)",
+                        gestureActionLabel(prefs.getString(
+                                "gesturePinchOutAction", "drawer")),
+                        () -> chooseGestureAction("Cubit keluar",
+                                "gesturePinchOutAction", "drawer"));
+                valueRow(card, "Dua jari geser bawah",
+                        gestureActionLabel(prefs.getString(
+                                "gestureTwoDownAction", "notifications")),
+                        () -> chooseGestureAction("Dua jari geser bawah",
+                                "gestureTwoDownAction", "notifications"));
+                valueRow(card, "Dua jari geser atas",
+                        gestureActionLabel(prefs.getString(
+                                "gestureTwoUpAction", "search")),
+                        () -> chooseGestureAction("Dua jari geser atas",
+                                "gestureTwoUpAction", "search"));
                 toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
                         "gestureLongPress", true, null);
                 valueRow(card, "Durasi tekan lama",
@@ -7105,7 +7452,7 @@ public class MainActivity extends Activity {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.34 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.35 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", this::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -7357,10 +7704,15 @@ public class MainActivity extends Activity {
             {"iconPackPkg", "s", ""},
             {"gestureSwipeRightAction", "s", "none"},
             {"gestureSwipeLeftAction", "s", "stats"},
+            {"gesturePinchInAction", "s", "settings"},
+            {"gesturePinchOutAction", "s", "drawer"},
+            {"gestureTwoDownAction", "s", "notifications"},
+            {"gestureTwoUpAction", "s", "search"},
             {"cols", "i", "5"}, {"iconDp", "i", "56"},
             {"drawerCols", "i", "4"}, {"drawerIconDp", "i", "62"},
             {"dockMax", "i", "4"}, {"longPressMs", "i", "450"},
             {"clockStyle", "i", "0"},
+            {"iconShape", "i", "0"}, {"badgeStyle", "i", "0"},
             {"wallpaperBlurMode", "i", "1"},
             {"wallpaperBlurRadius", "i", "40"},
             {"accent", "i", "-41846"}, // Color.rgb(255, 92, 138)
@@ -7379,6 +7731,9 @@ public class MainActivity extends Activity {
             {"gestureDoubleTap", "b", "true"},
             {"gestureSwipeRight", "b", "true"},
             {"gestureLongPress", "b", "true"},
+            {"lockDesktop", "b", "false"},
+            {"drawerTabs", "b", "true"},
+            {"drawerLabels", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -7389,6 +7744,8 @@ public class MainActivity extends Activity {
             case "dockMax": return new int[]{1, 8};
             case "longPressMs": return new int[]{200, 2000};
             case "clockStyle": return new int[]{0, 8};
+            case "iconShape": return new int[]{0, 5};
+            case "badgeStyle": return new int[]{0, 2};
             case "wallpaperBlurMode": return new int[]{0, 2};
             case "wallpaperBlurRadius": return new int[]{0, 100};
             default: return null;
@@ -7518,6 +7875,10 @@ public class MainActivity extends Activity {
             case "gestureDoubleTapAction":
             case "gestureSwipeRightAction":
             case "gestureSwipeLeftAction":
+            case "gesturePinchInAction":
+            case "gesturePinchOutAction":
+            case "gestureTwoDownAction":
+            case "gestureTwoUpAction":
                 switch (value) {
                     case "none": case "sleep": case "drawer": case "search":
                     case "notifications": case "settings": case "stats":
@@ -7731,6 +8092,8 @@ public class MainActivity extends Activity {
                     return;
                 }
                 frequentCache = null;
+                drawerTab = 0;
+                buildDrawerTabs();
                 filterDirty = true;
                 homePage = 0;
                 if (folderOpen) closeFolder(false);
@@ -7801,6 +8164,7 @@ public class MainActivity extends Activity {
             drawerDirty = false;
         }
         suggestionsRow.setVisibility(pref("suggestions", true)
+                && (!pref("drawerTabs", true) || drawerTab == 0)
                 && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
         applyFilter();
         if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
@@ -8011,6 +8375,38 @@ public class MainActivity extends Activity {
                 }
                 break;
             case MotionEvent.ACTION_MOVE: {
+                if (multiActive && ev.getPointerCount() >= 2) {
+                    if (!multiFired) {
+                        float span = (float) Math.hypot(
+                                ev.getX(0) - ev.getX(1),
+                                ev.getY(0) - ev.getY(1));
+                        float centroidY = (ev.getY(0) + ev.getY(1)) / 2f;
+                        float ratio = multiSpan0 > 1f
+                                ? span / multiSpan0 : 1f;
+                        String action = null;
+                        if (ratio < 0.72f) {
+                            action = prefs.getString(
+                                    "gesturePinchInAction", "settings");
+                        } else if (ratio > 1.38f) {
+                            action = prefs.getString(
+                                    "gesturePinchOutAction", "drawer");
+                        } else if (centroidY - multiCentroidY0 > dp(56)) {
+                            action = prefs.getString(
+                                    "gestureTwoDownAction", "notifications");
+                        } else if (multiCentroidY0 - centroidY > dp(56)) {
+                            action = prefs.getString(
+                                    "gestureTwoUpAction", "search");
+                        }
+                        if (action != null) {
+                            multiFired = true;
+                            swipeHandled = true;
+                            handler.removeCallbacks(longPressRunnable);
+                            sendCancel(ev);
+                            performGestureAction(action);
+                        }
+                    }
+                    return true;
+                }
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
                 long dt = Math.max(1L, ev.getEventTime() - lastTouchTime);
@@ -8162,6 +8558,17 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_POINTER_DOWN:
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
                 handler.removeCallbacks(longPressRunnable);
+                if (!drawerOpen && !statsOpen
+                        && ev.getPointerCount() >= 2) {
+                    // Gestur cubit / dua jari ala Nova di beranda.
+                    multiActive = true;
+                    multiFired = false;
+                    multiSpan0 = (float) Math.hypot(
+                            ev.getX(0) - ev.getX(1),
+                            ev.getY(0) - ev.getY(1));
+                    multiCentroidY0 = (ev.getY(0) + ev.getY(1)) / 2f;
+                    return true;
+                }
                 if (statsDragging) {
                     settleStats(statsProgress()
                             > (statsDragWasOpen ? 0.65f : 0.28f), 2.2f);
@@ -8175,8 +8582,20 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 break;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (multiActive) {
+                    multiActive = false;
+                    if (multiFired) {
+                        multiFired = false;
+                        swipeHandled = false;
+                        return true;
+                    }
+                }
+                break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                multiActive = false;
+                multiFired = false;
                 handler.removeCallbacks(longPressRunnable);
                 boolean cancelled =
                         ev.getActionMasked() == MotionEvent.ACTION_CANCEL;

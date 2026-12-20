@@ -282,3 +282,26 @@ Hapus), tekan lama aplikasi di folder untuk mengeluarkan,
 tekan lama folder untuk atur/pindah halaman/hapus. Kunci
 backup baru pinned2, homePos2, folders (validator Java +
 Rust, restore penuh atomik).
+
+v1.35: gabungan konsep fitur Lawnchair + Nova Launcher Pro
+(konsep saja, tidak ada kode Lawnchair/Nova yang disalin; lihat
+NOTICE). Bentuk ikon ala Lawnchair: Bulat (default, tampilan
+sebelumnya), Squircle, Kotak membulat, Tetes, Segi enam, Kotak,
+diterapkan ke tema mono/asli/icon pack di beranda, dock, drawer,
+saran, dan folder (Settings > General/Home screen). Tab kategori
+drawer ala Nova: Semua/Sering/Sosial/Media/Game/Sistem/Lainnya,
+chip digeser horizontal di atas saran, kategori dari
+ApplicationInfo.category + kata kunci paket/label + flag sistem,
+Sering urut jumlah launch; pencarian tetap mencari semua
+aplikasi. Label ikon drawer on/off. Kunci desktop ala Nova:
+drag ikon, pin/remove, folder, dock, sembunyikan, dan uninstall
+dari menu dikunci sampai dibuka lagi (menu tekan lama beranda
+atau Settings > Home screen). Gaya badge notifikasi: Angka
+(default), Titik saja, Mati. Gestur ala Nova yang bisa dipilih
+aksinya: cubit masuk (default Pengaturan), cubit keluar
+(default App drawer), dua jari geser bawah (default Panel
+notifikasi), dua jari geser atas (default Pencarian), di
+Settings > Gestures. Kunci backup baru iconShape, badgeStyle,
+lockDesktop, drawerTabs, drawerLabels, gesturePinchInAction,
+gesturePinchOutAction, gestureTwoDownAction,
+gestureTwoUpAction (validator Java + Rust, restore penuh atomik).

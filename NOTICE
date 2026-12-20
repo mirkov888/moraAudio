@@ -5,3 +5,7 @@ Konsep launcher terinspirasi Lawnchair (https://github.com/Goooler/LawnchairRele
 fork Lawnchair). Tidak ada kode Lawnchair/Launcher3 yang disalin ke proyek ini;
 implementasi ditulis ulang. Atribusi konsep dicatat di sini terpisah dari
 kredit pembuat.
+
+Konsep fitur juga terinspirasi Nova Launcher (tab kategori drawer,
+kunci desktop, gaya badge, gestur cubit/dua jari). Tidak ada kode
+Nova Launcher yang disalin; implementasi ditulis ulang.
