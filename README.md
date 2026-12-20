@@ -388,3 +388,14 @@ kunci paket dimigrasi otomatis ke ikon launcher pertama
 paketnya (tabrakan digabung), dan backup lama tetap bisa
 direstore lalu dimigrasi. Validasi backup Java + Rust menerima
 format lama dan baru. Tampilan tidak berubah.
+
+v1.40: Fase 0.2 langkah 1, refactor BackupManager (branch
+mora-launcher-fitur). exportSettings, importSettings, validasi
+backup, BACKUP_KEYS, sanitizePrefs, dan penanganan hasil picker
+file (request 41/42) dipindah utuh dari MainActivity ke
+BackupManager.java lewat interface Host kecil (activity, prefs,
+toast, onBackupRestored). Perilaku 100% sama: format file,
+whitelist kunci, validasi Java + Rust, restore atomik penuh
+bukan merge, backup lama tetap bisa direstore, pesan toast sama.
+MainActivity 10.563 -> 10.131 baris. Label About diperbarui ke
+v1.40 (sebelumnya tertinggal di v1.38). Tidak ada fitur baru.
