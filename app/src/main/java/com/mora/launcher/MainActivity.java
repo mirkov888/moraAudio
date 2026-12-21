@@ -3013,6 +3013,26 @@ public class MainActivity extends Activity
                     }
                 }
             }
+            // Snapshot salinan entri untuk warm-up background di
+            // bawah. Handler main thread mengurutkan + memigrasi
+            // `loaded` (Collections.sort di handler dan di
+            // migrateIdentityKeys); bila thread ini mengiterasi
+            // list yang sama, iterator-nya melempar
+            // ConcurrentModificationException dan proses mati
+            // tiap start (FC v1.59/v1.60, thread mora-load-apps).
+            // Salinan entri juga membuat loadIconSync tidak
+            // membaca field yang sedang diubah handler.
+            List<AppEntry> warmSnapshot = new ArrayList<>(loaded.size());
+            for (AppEntry e : loaded) {
+                AppEntry copy = new AppEntry(e.origLabel, e.pkg, e.cls);
+                copy.label = e.label;
+                copy.iconSource = e.iconSource;
+                copy.iconPackCustom = e.iconPackCustom;
+                copy.iconVersion = e.iconVersion;
+                copy.system = e.system;
+                copy.category = e.category;
+                warmSnapshot.add(copy);
+            }
             handler.post(() -> {
                 // Reload lama yang selesai belakangan jangan
                 // menimpa daftar hasil reload yang lebih baru.
@@ -3023,6 +3043,7 @@ public class MainActivity extends Activity
                 // cache ikon yang kustomisasinya berubah.
                 java.util.Map<String, CoreLogic.AppCustom> fresh =
                         appCustomMap();
+                boolean customChanged = false;
                 for (AppEntry e : loaded) {
                     String oldLabel = e.label;
                     String oldSource = e.iconSource;
@@ -3034,8 +3055,13 @@ public class MainActivity extends Activity
                         e.iconVersion++;
                         iconCache.remove(e.key);
                         iconFailAt.remove(e.key);
+                        customChanged = true;
                     }
                 }
+                // Snapshot warm-up background jadi basi: naikkan
+                // generasi supaya hasil ikon lama tidak masuk
+                // cache sesudah handler membuangnya di atas.
+                if (customChanged) appCustomGen++;
                 Collections.sort(loaded, (a, b) ->
                         a.label.compareToIgnoreCase(b.label));
                 allApps.clear();
@@ -3053,7 +3079,7 @@ public class MainActivity extends Activity
             // Panaskan cache ikon semua aplikasi di background supaya
             // scroll drawer langsung mulus 120fps tanpa decode di tengah jalan.
             int warmed = 0;
-            for (AppEntry e : loaded) {
+            for (AppEntry e : warmSnapshot) {
                 // Tema/kustomisasi/reload ganti: berhenti, ikon
                 // dimuat lazy dari state terbaru.
                 if (gen != iconGen || customGen != appCustomGen

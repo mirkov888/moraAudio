@@ -729,7 +729,11 @@ lama glance/search pill tidak lagi memicu menu plus klik.
 Tidak ada preferensi baru, backup lama tetap bisa direstore.
 Belum diuji di HP.
 
-v1.61: Fase 3.1, pencarian pengaturan + kalender
+v1.61: Fase 3.1, pencarian pengaturan + kalender,
+plus perbaikan FC ConcurrentModificationException
+thread mora-load-apps (warm-up ikon background kini
+mengiterasi snapshot salinan entri, bukan list yang
+disortir handler main thread; FC v1.59/v1.60)
 (branch mora-launcher-fitur). Ketik bluetooth, wifi,
 baterai, tampilan, dll. di drawer memunculkan maks 3
 pintasan halaman Settings sistem (daftar Intent
