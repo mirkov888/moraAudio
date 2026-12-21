@@ -11,7 +11,11 @@
   selamanya saat fetch UsageStats latar sedang jalan;
   placeholder ikon drawer hanya minta load sekali per bind
   (onDraw scroll murni menggambar); ambang dp gestur di-cache
-  dan removeCallbacks tekan lama hanya sekali.
+  dan removeCallbacks tekan lama hanya sekali. Sesi media
+  sama dikenali dari token (expanded/shuffle/sampul tidak
+  reset tiap resume), tarik-tutup drawer jalan walau
+  drawerAnim mati, status ekosistem tidak lagi menyatakan
+  "Tidak terpasang" sebelum daftar modul dimuat.
 
 ## v1.90
 

@@ -838,6 +838,19 @@ final class GlanceMediaCard {
     }
 
     private void setController(MediaController next) {
+        // v1.91: getActiveSessions membuat objek baru tiap
+        // panggilan; sesi sama dikenali dari token, bukan ==,
+        // supaya expanded/shuffle/sampul tidak reset tiap resume.
+        if (controller != null && next != null) {
+            try {
+                if (controller.getSessionToken() != null
+                        && controller.getSessionToken().equals(
+                                next.getSessionToken())) {
+                    registerCallbackIfNeeded();
+                    return;
+                }
+            } catch (Exception ignored) { }
+        }
         if (controller == next) return;
         unregisterCallback();
         controller = next;

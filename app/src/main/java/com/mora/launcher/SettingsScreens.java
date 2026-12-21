@@ -123,6 +123,7 @@ final class SettingsScreens {
     private boolean settingsOpen = false;
     private String settingsCategory = null;
     private boolean rootGranted = false;
+    private boolean modulesLoaded = false;
     private String rootStatus = "Belum diminta · ketuk untuk minta akses root";
     private final List<String[]> moraModules = new ArrayList<>();
     // Tile profil T.1 (v1.63): state terakhir yang dibaca root.
@@ -411,7 +412,7 @@ final class SettingsScreens {
                     valueRow(statusCard, "USB DAC",
                             EcosystemStatus.dacLabel(host.activity()),
                             null);
-                    if (!rootGranted) {
+                    if (!modulesLoaded) {
                         valueRow(statusCard, "Muat status (butuh root)",
                                 "Status Mora Shield & Mora Audio",
                                 this::requestRootEcosystem);
@@ -1236,6 +1237,7 @@ final class SettingsScreens {
                 + "done";
         runRoot(script, (ok, out) -> {
             rootGranted = ok && out.contains("uid=0");
+            modulesLoaded = rootGranted;
             moraModules.clear();
             if (rootGranted) {
                 boolean inMods = false;

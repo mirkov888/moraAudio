@@ -636,6 +636,15 @@ final class GestureController {
                         return true;
                     }
                 }
+                // v1.91: drawerAnim mati tetap bisa tarik-tutup.
+                if (host.drawerController().isOpen() && dy > dp48
+                        && host.drawerController().drawerAtTop()
+                        && !host.pref("drawerAnim", true)) {
+                    host.drawerController().closeDrawer();
+                    swipeHandled = true;
+                    sendCancel(ev);
+                    return true;
+                }
                 if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy > dp48
                         && host.pref("gestureSwipeDown", true)
                         && downY < host.homeView().getHeight() * 0.4f) {
