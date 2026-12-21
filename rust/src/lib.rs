@@ -425,6 +425,11 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("iconGestures", 's'), ("iconGestureDot", 'b'),
     ("hiddenLock", 'b'),
     ("newAppDot", 'b'), ("newAppSeen", 's'), ("appBubbles", 'b'),
+    // T.4 (v1.67): gestur tepi layar, default mati.
+    ("edgeGestures", 'b'), ("edgeZoneDp", 'i'),
+    ("edgeLeftTopAction", 's'), ("edgeLeftMidAction", 's'),
+    ("edgeLeftBottomAction", 's'), ("edgeRightTopAction", 's'),
+    ("edgeRightMidAction", 's'), ("edgeRightBottomAction", 's'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -441,6 +446,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "drawerScrubberSide" => Some((0, 1)),
         "homePages" => Some((2, 8)),
         "folderStyle" => Some((0, 1)),
+        "edgeZoneDp" => Some((8, 32)),
         _ => None,
     };
     match range {
@@ -858,7 +864,10 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
         "gestureDoubleTapAction" | "gestureSwipeRightAction"
         | "gestureSwipeLeftAction" | "gesturePinchInAction"
         | "gesturePinchOutAction" | "gestureTwoDownAction"
-        | "gestureTwoUpAction" => {
+        | "gestureTwoUpAction"
+        | "edgeLeftTopAction" | "edgeLeftMidAction"
+        | "edgeLeftBottomAction" | "edgeRightTopAction"
+        | "edgeRightMidAction" | "edgeRightBottomAction" => {
             match value {
                 "none" | "sleep" | "drawer" | "search" | "notifications"
                 | "settings" | "stats" | "hidden" => Some(value.to_string()),
@@ -1323,6 +1332,28 @@ mod tests {
             "# Mora Launcher backup\nnewAppDot=i:1\n",
             "# Mora Launcher backup\nnewAppSeen=s:com.x;reboot\n",
             "# Mora Launcher backup\nappBubbles=s:ya\n",
+        ] {
+            assert!(validate_backup(bad).starts_with("ERR:"),
+                    "{}", bad);
+        }
+    }
+
+    #[test]
+    fn edge_gesture_backup() {
+        // v1.67 (T.4): toggle, lebar zona (di-clamp 8..32),
+        // dan 6 aksi tepi ikut backup; backup lama tanpa
+        // kunci ini OK, aksi asing ditolak.
+        let out = validate_backup(
+            "# Mora Launcher backup\nedgeGestures=b:true\nedgeZoneDp=i:99\nedgeLeftTopAction=s:notifications\nedgeLeftMidAction=s:search\nedgeLeftBottomAction=s:drawer\nedgeRightTopAction=s:settings\nedgeRightMidAction=s:stats\nedgeRightBottomAction=s:sleep\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("edgeGestures=b:true"), "{}", out);
+        assert!(out.contains("edgeZoneDp=i:32"), "{}", out);
+        assert!(out.contains("edgeRightBottomAction=s:sleep"),
+                "{}", out);
+        for bad in [
+            "# Mora Launcher backup\nedgeGestures=i:1\n",
+            "# Mora Launcher backup\nedgeZoneDp=s:lebar\n",
+            "# Mora Launcher backup\nedgeLeftMidAction=s:terbang\n",
         ] {
             assert!(validate_backup(bad).starts_with("ERR:"),
                     "{}", bad);

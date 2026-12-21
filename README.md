@@ -854,3 +854,21 @@ baru (batas 64 folder / 256 isi tetap dijaga, tidak ada
 penambahan sebagian diam-diam). Kunci desktop mengunci
 ketiga aksi. Tidak ada preferensi baru, backup lama tetap
 bisa direstore. Belum diuji di HP.
+
+v1.67: T.4 gestur tepi layar (branch mora-launcher-fitur).
+Geser ke dalam dari tepi kiri/kanan beranda, zona atas/
+tengah/bawah, memicu aksi pilihan seperti gestur lain
+(pencarian, drawer, notifikasi, Statistik, pengaturan,
+tidur/kunci layar, aplikasi tersembunyi, tidak ada).
+Toggle di Settings > Gestures, default mati; lebar zona
+default 16dp bisa dipilih 12/16/20/24/32dp. Hanya di
+beranda (drawer/Statistik/Settings/menu terbuka tidak
+memicu). Arbitrase: swipe ke dalam dominan horizontal
+>= 36dp memicu aksi dan membatalkan target sel; gerak
+vertikal/keluar melepas ke gestur ikon/folder/halaman/
+drawer; jari kedua dan CANCEL sistem membatalkan tanpa
+aksi. Jujur soal batas: gestur back sistem bisa mengambil
+alih sentuhan paling tepi sebelum launcher menerimanya;
+lebarkan zona bila itu terjadi. Preferensi baru
+edgeGestures/edgeZoneDp + 6 aksi tepi ikut backup Java +
+Rust, backup lama tetap bisa direstore. Belum diuji di HP.

@@ -303,6 +303,15 @@ final class CoreLogic {
             {"newAppDot", "b", "true"},
             {"newAppSeen", "s", ""},
             {"appBubbles", "b", "true"},
+            // T.4 (v1.67): gestur tepi layar, default mati.
+            {"edgeGestures", "b", "false"},
+            {"edgeZoneDp", "i", "16"},
+            {"edgeLeftTopAction", "s", "notifications"},
+            {"edgeLeftMidAction", "s", "search"},
+            {"edgeLeftBottomAction", "s", "drawer"},
+            {"edgeRightTopAction", "s", "notifications"},
+            {"edgeRightMidAction", "s", "stats"},
+            {"edgeRightBottomAction", "s", "sleep"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -320,6 +329,7 @@ final class CoreLogic {
             case "drawerScrubberSide": return new int[]{0, 1};
             case "homePages": return new int[]{2, 8};
             case "folderStyle": return new int[]{0, 1};
+            case "edgeZoneDp": return new int[]{8, 32};
             default: return null;
         }
     }
@@ -642,6 +652,12 @@ final class CoreLogic {
             case "gesturePinchOutAction":
             case "gestureTwoDownAction":
             case "gestureTwoUpAction":
+            case "edgeLeftTopAction":
+            case "edgeLeftMidAction":
+            case "edgeLeftBottomAction":
+            case "edgeRightTopAction":
+            case "edgeRightMidAction":
+            case "edgeRightBottomAction":
                 switch (value) {
                     case "none": case "sleep": case "drawer": case "search":
                     case "notifications": case "settings": case "stats":
@@ -1190,6 +1206,49 @@ final class CoreLogic {
             result.error = "header backup Mora Launcher tidak ditemukan";
         }
         return result;
+    }
+
+    // ---------- Gestur tepi layar (T.4, v1.67) ----------
+    // Zona: 0 kiri-atas, 1 kiri-tengah, 2 kiri-bawah,
+    // 3 kanan-atas, 4 kanan-tengah, 5 kanan-bawah; -1 bukan tepi.
+    static final String[] EDGE_ACTION_KEYS = {
+            "edgeLeftTopAction", "edgeLeftMidAction",
+            "edgeLeftBottomAction", "edgeRightTopAction",
+            "edgeRightMidAction", "edgeRightBottomAction"};
+    static final String[] EDGE_ACTION_DEFAULTS = {
+            "notifications", "search", "drawer",
+            "notifications", "stats", "sleep"};
+
+    static int edgeZoneIndex(float x, float y, float width,
+            float height, float zonePx) {
+        if (width <= 0 || height <= 0 || zonePx <= 0) return -1;
+        int side;
+        if (x >= 0 && x < zonePx) side = 0;
+        else if (x > width - zonePx && x <= width) side = 1;
+        else return -1;
+        if (y < 0 || y > height) return -1;
+        int third = y < height / 3f ? 0
+                : (y < height * 2f / 3f ? 1 : 2);
+        return side * 3 + third;
+    }
+
+    /** Swipe ke dalam layar dominan horizontal melewati ambang. */
+    static boolean edgeGestureTriggered(int zone, float dx, float dy,
+            float thresholdPx) {
+        if (zone < 0 || zone > 5) return false;
+        float inward = zone < 3 ? dx : -dx;
+        return inward >= thresholdPx
+                && inward > Math.abs(dy) * 1.2f;
+    }
+
+    /** Gerak jelas bukan swipe tepi: lepas ke gestur lain. */
+    static boolean edgeGestureRelease(int zone, float dx, float dy,
+            float releasePx) {
+        if (zone < 0 || zone > 5) return true;
+        float inward = zone < 3 ? dx : -dx;
+        return inward < -releasePx
+                || (Math.abs(dy) > releasePx
+                        && Math.abs(dy) > Math.abs(dx) * 1.15f);
     }
 
     /** Aksi gestur yang dikenal performGestureAction + backup. */

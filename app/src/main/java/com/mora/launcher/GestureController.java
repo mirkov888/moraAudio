@@ -117,6 +117,11 @@ final class GestureController {
     private boolean iconGestureHasUp = false;
     private boolean iconGestureHasDown = false;
     private boolean resizeStreamSwallow = false;
+    // Gestur tepi layar (T.4): kandidat zona saat DOWN di beranda;
+    // hanya swipe ke dalam dominan horizontal yang memicu aksi,
+    // gerak vertikal/keluar/jari kedua/CANCEL sistem (back)
+    // melepasnya tanpa aksi.
+    private int edgeZone = -1;
     private boolean touchStreamActive = false;
     private boolean multiActive = false;
     private boolean multiFired = false;
@@ -291,6 +296,19 @@ final class GestureController {
                 multiFired = false;
                 touchStreamActive = true;
                 folderSwipeId = host.folderSwipeTarget(ev);
+                edgeZone = -1;
+                if (!host.drawerController().isOpen()
+                        && !host.isStatsOpen()
+                        && host.pref("edgeGestures", false)
+                        && host.homeView() != null) {
+                    int zoneDp = Math.max(8, Math.min(32,
+                            host.prefs().getInt("edgeZoneDp", 16)));
+                    edgeZone = CoreLogic.edgeZoneIndex(
+                            ev.getX(), ev.getY(),
+                            host.homeView().getWidth(),
+                            host.homeView().getHeight(),
+                            host.dp(zoneDp));
+                }
                 String igTarget = host.drawerController().isOpen()
                         || host.isStatsOpen() ? null
                         : host.iconGestureTarget(ev);
@@ -323,6 +341,43 @@ final class GestureController {
                 // Jari di scrubber huruf drawer (v1.49): scrubber yang
                 // punya gestur, jangan drag tutup drawer/scroll.
                 if (host.drawerController().isScrubberActive()) break;
+                if (edgeZone >= 0 && (host.isDraggingIcon()
+                        || longPressFired)) {
+                    // Drag ikon / menu tekan lama sudah mengambil
+                    // alih: aksi tepi tidak boleh menimpanya.
+                    edgeZone = -1;
+                }
+                if (edgeZone >= 0 && ev.getPointerCount() == 1
+                        && !host.widgetController().isTouchActive()) {
+                    float edx = ev.getX() - downX;
+                    float edy = ev.getY() - downY;
+                    if (CoreLogic.edgeGestureTriggered(edgeZone,
+                            edx, edy, host.dp(36))) {
+                        int zone = edgeZone;
+                        edgeZone = -1;
+                        iconGestureKey = null;
+                        folderSwipeId = null;
+                        swipeHandled = true;
+                        host.handler()
+                                .removeCallbacks(longPressRunnable);
+                        sendCancel(ev);
+                        performGestureAction(host.prefs().getString(
+                                CoreLogic.EDGE_ACTION_KEYS[zone],
+                                CoreLogic.EDGE_ACTION_DEFAULTS[zone]));
+                        return true;
+                    }
+                    if (CoreLogic.edgeGestureRelease(edgeZone,
+                            edx, edy, host.dp(24))) {
+                        // Bukan swipe tepi: gestur ikon/folder/
+                        // halaman/drawer berjalan pada MOVE ini.
+                        edgeZone = -1;
+                    } else {
+                        // Masih mungkin swipe tepi: halaman/stats
+                        // jangan mulai, sel tetap terima MOVE
+                        // (tekan lama tetap bisa jalan).
+                        break;
+                    }
+                }
                 if (iconGestureKey != null
                         && ev.getPointerCount() == 1) {
                     float igdx = ev.getX() - downX;
@@ -567,6 +622,7 @@ final class GestureController {
             case MotionEvent.ACTION_POINTER_DOWN:
                 folderSwipeId = null;
                 iconGestureKey = null;
+                edgeZone = -1;
                 if (host.widgetController().isTouchActive()) break;
                 if (host.drawerController().isScrubberActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
@@ -623,6 +679,7 @@ final class GestureController {
             case MotionEvent.ACTION_CANCEL: {
                 folderSwipeId = null;
                 iconGestureKey = null;
+                edgeZone = -1;
                 touchStreamActive = false;
                 if (host.widgetController().isTouchActive()) {
                     host.widgetController().setTouchActive(false);

@@ -861,6 +861,53 @@ final class SettingsScreens {
                                 + "geser atas/bawah (tekan lama ikon > "
                                 + "Gestur ikon)",
                         "iconGestureDot", true, host::refreshHome);
+                toggleRow(card, "Gestur tepi layar",
+                        "Geser ke dalam dari tepi kiri/kanan "
+                                + "beranda (zona atas/tengah/bawah). "
+                                + "Bila gestur back sistem mengambil "
+                                + "alih, lebarkan zona di bawah",
+                        "edgeGestures", false, null);
+                valueRow(card, "Lebar zona tepi",
+                        host.prefs().getInt("edgeZoneDp", 16) + "dp",
+                        () -> chooseInt("Lebar zona tepi (dp)",
+                                new int[]{12, 16, 20, 24, 32},
+                                host.prefs().getInt("edgeZoneDp", 16),
+                                v -> {
+                                    host.prefs().edit()
+                                            .putInt("edgeZoneDp", v)
+                                            .apply();
+                                    showSettingsCategory("gestures");
+                                }));
+                valueRow(card, "Tepi kiri atas",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "edgeLeftTopAction", "notifications")),
+                        () -> chooseGestureAction("Tepi kiri atas",
+                                "edgeLeftTopAction", "notifications"));
+                valueRow(card, "Tepi kiri tengah",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "edgeLeftMidAction", "search")),
+                        () -> chooseGestureAction("Tepi kiri tengah",
+                                "edgeLeftMidAction", "search"));
+                valueRow(card, "Tepi kiri bawah",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "edgeLeftBottomAction", "drawer")),
+                        () -> chooseGestureAction("Tepi kiri bawah",
+                                "edgeLeftBottomAction", "drawer"));
+                valueRow(card, "Tepi kanan atas",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "edgeRightTopAction", "notifications")),
+                        () -> chooseGestureAction("Tepi kanan atas",
+                                "edgeRightTopAction", "notifications"));
+                valueRow(card, "Tepi kanan tengah",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "edgeRightMidAction", "stats")),
+                        () -> chooseGestureAction("Tepi kanan tengah",
+                                "edgeRightMidAction", "stats"));
+                valueRow(card, "Tepi kanan bawah",
+                        host.gestureActionLabel(host.prefs().getString(
+                                "edgeRightBottomAction", "sleep")),
+                        () -> chooseGestureAction("Tepi kanan bawah",
+                                "edgeRightBottomAction", "sleep"));
                 toggleRow(card, "App Bubbles",
                         "Tekan lama ikon > Bubble: jendela melayang "
                                 + "freeform lewat root + bubble di "
@@ -912,7 +959,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.66 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.67 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
