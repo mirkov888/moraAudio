@@ -1,3 +1,6 @@
+## v1.88
+- Ring dock lebih tebal pastel warna-warni per posisi, badge notifikasi pastel per aplikasi teks gelap terbaca. Termasuk fix kartu media v1.87.
+
 ## v1.87
 - Kartu media: satu seek bar saat expand (tidak double), ikon sebelum/berikut simple arah benar, animasi expand/ciut smooth.
 

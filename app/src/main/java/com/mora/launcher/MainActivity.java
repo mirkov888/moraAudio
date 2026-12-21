@@ -492,6 +492,20 @@ public class MainActivity extends Activity
         return prefs.getInt("accent", Color.rgb(255, 92, 138));
     }
 
+    // Pastel warna-warni ring dock + badge (v1.88): biru,
+    // pink, mint, kuning, lavender, peach. Teks badge gelap
+    // supaya tetap terbaca di atas pastel.
+    private static final int[] PASTEL = {
+            Color.rgb(147, 197, 253), Color.rgb(249, 168, 212),
+            Color.rgb(110, 231, 183), Color.rgb(253, 224, 71),
+            Color.rgb(196, 181, 253), Color.rgb(253, 186, 116)};
+    private static int pastelAt(int index) {
+        return PASTEL[Math.floorMod(index, PASTEL.length)];
+    }
+    private static int pastelFor(String key) {
+        return pastelAt(key == null ? 0 : key.hashCode());
+    }
+
     /** Aksen ambient ala Smart Launcher: warna utama wallpaper
      *  (WallpaperColors, tanpa izin), kecerahan dijepit supaya
      *  tetap terbaca sebagai aksen di UI gelap/terang. */
@@ -5648,13 +5662,13 @@ public class MainActivity extends Activity
         if (badge > 0) {
             TextView dot = makeText(currentBadgeStyle() == 1 ? ""
                             : badge > 99 ? "99+" : String.valueOf(badge),
-                    10, Color.WHITE, true);
+                    10, Color.rgb(30, 41, 59), true);
             dot.setMinWidth(dpInternal(currentBadgeStyle() == 1 ? 14 : 19));
             dot.setShadowLayer(0, 0, 0, 0);
             dot.setGravity(Gravity.CENTER);
             dot.setPadding(dpInternal(4), 0, dpInternal(4), 0);
             GradientDrawable dg = new GradientDrawable();
-            dg.setColor(currentAccentColor());
+            dg.setColor(pastelFor("folder_" + folder.id));
             dg.setCornerRadius(dpInternal(999));
             dg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
             dot.setBackground(dg);
@@ -6738,6 +6752,7 @@ public class MainActivity extends Activity
                 if (!one.isEmpty()) byKey.put(token, one.get(0));
             }
         }
+        int dockIndex = 0;
         for (String token : tokens) {
             View cell = null;
             if (CoreLogic.isFolderToken(token)) {
@@ -6748,6 +6763,14 @@ public class MainActivity extends Activity
                 if (e != null) cell = makeCell(e, false, 0, true, true);
             }
             if (cell != null) {
+                if (cell.getTag() instanceof Holder) {
+                    Holder hh = (Holder) cell.getTag();
+                    hh.ringIndex = dockIndex;
+                    if (hh.entry != null) {
+                        bindCell(cell, hh.entry, false, 0);
+                    }
+                }
+                dockIndex++;
                 dockRow.addView(cell, new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             }
@@ -7373,7 +7396,7 @@ public class MainActivity extends Activity
                     : String.valueOf(badgeCount);
             drawLabel = null;
             drawLabelWidth = -1;
-            badgeColor = currentAccentColor();
+            badgeColor = pastelFor(e.pkg);
             // T.2: titik aplikasi baru, state di-bind per sel
             // recycle (bukan dibaca ulang di onDraw).
             newAppDot = e.newApp && prefInternal("newAppDot", true);
@@ -7444,7 +7467,7 @@ public class MainActivity extends Activity
                 dotPaint.setStyle(Paint.Style.STROKE);
                 dotPaint.setStrokeWidth(dpInternal(2));
                 dotPaint.setStrokeCap(Paint.Cap.ROUND);
-                dotPaint.setColor(Color.WHITE);
+                dotPaint.setColor(Color.rgb(30, 41, 59));
                 canvas.drawLine(ccx - dpInternal(5), ccy,
                         ccx - dpInternal(1), ccy + dpInternal(4),
                         dotPaint);
@@ -7489,7 +7512,7 @@ public class MainActivity extends Activity
             if (count > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
                 String label = badgeLabel;
-                dotPaint.setColor(Color.WHITE);
+                dotPaint.setColor(Color.rgb(30, 41, 59));
                 dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
                 dotPaint.setTextAlign(Paint.Align.CENTER);
@@ -7530,6 +7553,7 @@ public class MainActivity extends Activity
         TextView dot;
         View ring;
         boolean showRing;
+        int ringIndex = -1;
         View gestureDot;
         boolean gestureSurface;
     }
@@ -7547,7 +7571,7 @@ public class MainActivity extends Activity
         GradientDrawable ringBg = new GradientDrawable();
         ringBg.setShape(GradientDrawable.OVAL);
         ringBg.setColor(Color.TRANSPARENT);
-        ringBg.setStroke(dpInternal(2), currentAccentColor());
+        ringBg.setStroke(dpInternal(3), pastelAt(0));
         h.ring.setBackground(ringBg);
         h.ring.setVisibility(View.GONE);
         FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
@@ -7561,13 +7585,13 @@ public class MainActivity extends Activity
         iconWrap.addView(h.icon, ilp);
         // Badge angka notifikasi, bukan dot polos.
         h.dot = new TextView(this);
-        h.dot.setTextColor(Color.WHITE);
+        h.dot.setTextColor(Color.rgb(30, 41, 59));
         h.dot.setTextSize(10);
         h.dot.setTypeface(Typeface.DEFAULT_BOLD);
         h.dot.setGravity(Gravity.CENTER);
         h.dot.setPadding(dpInternal(4), 0, dpInternal(4), 0);
         GradientDrawable dg = new GradientDrawable();
-        dg.setColor(currentAccentColor());
+        dg.setColor(pastelAt(1));
         dg.setCornerRadius(dpInternal(999));
         dg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
         h.dot.setBackground(dg);
@@ -7642,6 +7666,16 @@ public class MainActivity extends Activity
         }
         h.ring.setVisibility(h.showRing && isFrequent(e.key)
                 ? View.VISIBLE : View.GONE);
+        if (h.ring.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) h.ring.getBackground()).setStroke(
+                    dpInternal(3), h.ringIndex >= 0
+                            ? pastelAt(h.ringIndex)
+                            : pastelFor(e.key));
+        }
+        if (h.dot.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) h.dot.getBackground())
+                    .setColor(pastelFor(e.pkg));
+        }
         h.gestureDot.setVisibility(h.gestureSurface
                 && prefInternal("iconGestureDot", true)
                 && hasIconGesture(e.key)
