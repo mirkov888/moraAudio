@@ -1,6 +1,8 @@
 package com.mora.launcher;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.view.animation.DecelerateInterpolator;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
@@ -105,6 +107,7 @@ final class GlanceMediaCard {
     private ControlButton shuffleBtn, repeatBtn, favoriteBtn,
             muteBtn, openBtn;
     private boolean expanded = false;
+    private ValueAnimator expandAnimator;
     private boolean seekDragging = false;
     // Mode shuffle/repeat tidak terbaca dari framework
     // MediaController (hanya MediaControllerCompat); ikon
@@ -520,15 +523,14 @@ final class GlanceMediaCard {
             if (kind == 0 || kind == 2) {
                 // Sebelum/berikut: balok + segitiga, tanpa lingkaran.
                 float dir = kind == 0 ? -1f : 1f;
-                float barX = cx + dir * 8f * u;
-                c.drawRoundRect(Math.min(barX, barX + dir * 3.5f * u),
-                        cy - 8f * u,
-                        Math.max(barX, barX + dir * 3.5f * u),
-                        cy + 8f * u, 1.8f * u, 1.8f * u, paint);
+                float barX = cx + dir * 9.5f * u;
+                c.drawRoundRect(barX - 1.75f * u, cy - 8f * u,
+                        barX + 1.75f * u, cy + 8f * u,
+                        1.8f * u, 1.8f * u, paint);
                 path.reset();
-                path.moveTo(cx + dir * 5f * u, cy - 8.5f * u);
-                path.lineTo(cx + dir * 5f * u, cy + 8.5f * u);
-                path.lineTo(cx - dir * 8f * u, cy);
+                path.moveTo(cx - dir * 6f * u, cy - 8.5f * u);
+                path.lineTo(cx - dir * 6f * u, cy + 8.5f * u);
+                path.lineTo(cx + dir * 6.5f * u, cy);
                 path.close();
                 c.drawPath(path, paint);
             } else if (kind == 3) {
@@ -954,8 +956,11 @@ final class GlanceMediaCard {
     private void showMedia() {
         accessRow.setVisibility(View.GONE);
         mediaRow.setVisibility(View.VISIBLE);
+        // Satu bar saja: saat expand seek bar menggantikan
+        // progress tipis, tidak tampil double.
         progressBar.setVisibility(
-                durationMs > 0 ? View.VISIBLE : View.GONE);
+                durationMs > 0 && !expanded
+                        ? View.VISIBLE : View.GONE);
         root.setVisibility(View.VISIBLE);
     }
 
@@ -986,23 +991,58 @@ final class GlanceMediaCard {
     private void toggleExpanded() {
         if (controller == null || extraRow == null) return;
         expanded = !expanded;
+        if (expandAnimator != null) expandAnimator.cancel();
+        int width = extraRow.getWidth() > 0 ? extraRow.getWidth()
+                : root.getWidth() - root.getPaddingLeft()
+                        - root.getPaddingRight();
+        extraRow.measure(
+                View.MeasureSpec.makeMeasureSpec(
+                        Math.max(1, width),
+                        View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(
+                        0, View.MeasureSpec.UNSPECIFIED));
+        int targetH = extraRow.getMeasuredHeight();
+        int startH = extraRow.getVisibility() == View.VISIBLE
+                ? extraRow.getHeight() : 0;
         if (expanded) {
             refreshMuteIcon();
+            progressBar.setVisibility(View.GONE);
             extraRow.setVisibility(View.VISIBLE);
-            extraRow.setAlpha(0f);
-            extraRow.setTranslationY(-host.dp(8));
-            extraRow.animate().alpha(1f).translationY(0f)
-                    .setDuration(180).start();
             updateProgress();
-        } else {
-            extraRow.animate().alpha(0f)
-                    .translationY(-host.dp(8)).setDuration(140)
-                    .withEndAction(() -> {
-                        if (!expanded) {
-                            extraRow.setVisibility(View.GONE);
-                        }
-                    }).start();
         }
+        extraRow.getLayoutParams().height = startH;
+        extraRow.requestLayout();
+        expandAnimator = ValueAnimator.ofInt(startH,
+                expanded ? targetH : 0);
+        expandAnimator.setDuration(260);
+        expandAnimator.setInterpolator(new DecelerateInterpolator());
+        expandAnimator.addUpdateListener(anim -> {
+            int h = (Integer) anim.getAnimatedValue();
+            extraRow.getLayoutParams().height = h;
+            extraRow.setAlpha(targetH == 0 ? 1f
+                    : Math.min(1f, h / (float) targetH));
+            extraRow.requestLayout();
+        });
+        expandAnimator.addListener(
+                new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(
+                    android.animation.Animator animation) {
+                if (expanded) {
+                    extraRow.getLayoutParams().height =
+                            ViewGroup.LayoutParams.WRAP_CONTENT;
+                    extraRow.setAlpha(1f);
+                } else {
+                    extraRow.setVisibility(View.GONE);
+                    extraRow.getLayoutParams().height =
+                            ViewGroup.LayoutParams.WRAP_CONTENT;
+                    extraRow.setAlpha(1f);
+                    progressBar.setVisibility(durationMs > 0
+                            ? View.VISIBLE : View.GONE);
+                }
+                extraRow.requestLayout();
+            }
+        });
+        expandAnimator.start();
     }
 
     /** Deteksi dukungan shuffle/repeat/favorit dari action bit

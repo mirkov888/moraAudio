@@ -1,3 +1,6 @@
+## v1.87
+- Kartu media: satu seek bar saat expand (tidak double), ikon sebelum/berikut simple arah benar, animasi expand/ciut smooth.
+
 ## v1.86
 
 - Kartu media bisa diketuk untuk membuka kontrol tambahan
