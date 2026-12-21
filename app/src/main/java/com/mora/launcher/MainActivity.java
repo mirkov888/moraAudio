@@ -7763,6 +7763,10 @@ public class MainActivity extends Activity
                         from, 0, 0, from.getWidth(), from.getHeight()).toBundle();
             }
             startActivity(intent, opts);
+            // N5: hasil pencarian diketuk = kueri terpakai.
+            if (drawerController.isOpen()) {
+                drawerController.noteSearchResultUsed();
+            }
             recordLaunch(e.key);
             drawerController.closeDrawer();
         } catch (Exception ex) {

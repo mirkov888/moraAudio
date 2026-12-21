@@ -568,6 +568,10 @@ final class CoreLogic {
             {"glanceMedia", "b", "false"},
             // N3 (v1.85): kartu status ekosistem, default mati.
             {"ecosystemStatus", "b", "false"},
+            // N5 (v1.89): riwayat pencarian, default mati.
+            // Hanya toggle ikut backup; data riwayat
+            // (searchHistoryData) lokal, tidak ikut backup.
+            {"searchHistory", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

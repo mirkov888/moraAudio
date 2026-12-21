@@ -111,6 +111,7 @@ final class DrawerController {
     private LinearLayout categoryBubblesRow;
     private LinearLayout webSuggestBox;
     private LinearLayout localSearchBox;
+    private LinearLayout historyBox;
     private int localSearchToken = 0;
     private final Runnable localSearchRunnable = this::fetchLocalSearch;
     private final ExecutorService searchExecutor =
@@ -224,6 +225,9 @@ final class DrawerController {
         }
         if (webSuggestBox != null) {
             webSuggestBox.setVisibility(View.GONE);
+        }
+        if (historyBox != null) {
+            historyBox.setVisibility(View.GONE);
         }
         updateBulkBar();
         notifyAdapter();
@@ -384,6 +388,9 @@ final class DrawerController {
             public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilter(); }
             public void afterTextChanged(Editable s) { }
         });
+        // N5: riwayat tampil saat kolom pencarian aktif+kosong.
+        searchBox.setOnFocusChangeListener(
+                (v, hasFocus) -> updateSearchHistory());
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
             // Mode pilih banyak: Enter tidak meluncurkan aplikasi.
             if (bulkMode) return true;
@@ -448,6 +455,17 @@ final class DrawerController {
         suggestionsRow.setGravity(Gravity.CENTER);
         drawerContent.addView(suggestionsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // N5 (v1.89): riwayat pencarian lokal, default mati.
+        // Kotak GONE; toggle mati = tidak pernah diisi.
+        historyBox = new LinearLayout(host.activity());
+        historyBox.setOrientation(LinearLayout.VERTICAL);
+        historyBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams histLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        histLp.topMargin = host.dp(10);
+        drawerContent.addView(historyBox, histLp);
 
         // Baris "All apps" saja di tengah (v1.69): Pilih banyak
         // tidak lagi tampil permanen, masuknya lewat tekan lama
@@ -743,6 +761,7 @@ final class DrawerController {
         }
         updateScrubber(q);
         updateWebSuggestions();
+        updateSearchHistory();
     }
 
     // ---------- Scrubber huruf drawer (Fase 1.1, v1.49) ----------
@@ -1029,7 +1048,16 @@ final class DrawerController {
         return "https://duckduckgo.com/?q=" + enc;
     }
 
+    /** N5: hasil pencarian diketuk, catat kueri terpakai.
+     *  No-op total bila toggle riwayat mati. */
+    void noteSearchResultUsed() {
+        if (searchBox == null) return;
+        SearchHistory.record(host.prefs(),
+                searchBox.getText().toString());
+    }
+
     private void openWebQuery(String q) {
+        SearchHistory.record(host.prefs(), q);
         String fennec = "org.mozilla.fennec_fdroid";
         Intent[] tries = new Intent[3];
         tries[0] = new Intent(Intent.ACTION_WEB_SEARCH);
@@ -1100,6 +1128,103 @@ final class DrawerController {
             webSuggestBox.addView(row, lp);
             shown++;
         }
+    }
+
+    /**
+     * N5 (v1.89): riwayat pencarian, maks 5 teratas, tampil
+     * hanya saat toggle nyala + drawer terbuka + kolom
+     * pencarian fokus + masih kosong. Toggle mati = kotak
+     * GONE dan tidak ada data dibaca/dibangun.
+     */
+    private void updateSearchHistory() {
+        if (historyBox == null) return;
+        boolean show = SearchHistory.enabled(host.prefs())
+                && drawerOpen && !bulkMode
+                && searchBox != null && searchBox.hasFocus()
+                && searchBox.getText().toString().trim().isEmpty();
+        List<String> items = show
+                ? SearchHistory.load(host.prefs())
+                : Collections.emptyList();
+        if (items.isEmpty()) {
+            historyBox.setVisibility(View.GONE);
+            historyBox.removeAllViews();
+            return;
+        }
+        historyBox.removeAllViews();
+        LinearLayout head = new LinearLayout(host.activity());
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = host.text("Riwayat pencarian", 13,
+                Color.argb(200, 220, 240, 242), true);
+        title.setShadowLayer(0, 0, 0, 0);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView clearAll = host.text("Hapus semua", 13,
+                host.accentColor(), true);
+        clearAll.setShadowLayer(0, 0, 0, 0);
+        clearAll.setGravity(Gravity.CENTER);
+        clearAll.setMinHeight(host.dp(44));
+        clearAll.setPadding(host.dp(10), host.dp(6),
+                host.dp(10), host.dp(6));
+        clearAll.setOnClickListener(v -> {
+            SearchHistory.clear(host.prefs());
+            updateSearchHistory();
+            host.toast("Riwayat pencarian dihapus");
+        });
+        head.addView(clearAll);
+        historyBox.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        int shown = Math.min(items.size(), SearchHistory.SHOW);
+        for (int i = 0; i < shown; i++) {
+            final String query = items.get(i);
+            LinearLayout row = new LinearLayout(host.activity());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(host.dp(14), host.dp(4),
+                    host.dp(6), host.dp(4));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.argb(120, 10, 30, 36));
+            bg.setCornerRadius(host.dp(16));
+            row.setBackground(bg);
+            TextView icon = host.text("\u21ba", 16,
+                    Color.rgb(143, 216, 232), true);
+            icon.setShadowLayer(0, 0, 0, 0);
+            icon.setGravity(Gravity.CENTER);
+            row.addView(icon, new LinearLayout.LayoutParams(
+                    host.dp(30),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView label = host.text(query, 15, Color.WHITE, false);
+            label.setShadowLayer(0, 0, 0, 0);
+            label.setMaxLines(1);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(label, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView del = host.text("\u2715", 15,
+                    Color.argb(200, 220, 240, 242), true);
+            del.setShadowLayer(0, 0, 0, 0);
+            del.setGravity(Gravity.CENTER);
+            del.setMinWidth(host.dp(44));
+            del.setMinHeight(host.dp(44));
+            del.setContentDescription("Hapus riwayat " + query);
+            del.setOnClickListener(v -> {
+                SearchHistory.removeOne(host.prefs(), query);
+                updateSearchHistory();
+            });
+            row.addView(del);
+            row.setOnClickListener(v -> {
+                searchBox.setText(query);
+                searchBox.setSelection(query.length());
+                searchBox.requestFocus();
+            });
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = host.dp(6);
+            historyBox.addView(row, lp);
+        }
+        historyBox.setVisibility(View.VISIBLE);
     }
 
     private void updateWebSuggestions() {
@@ -1230,6 +1355,7 @@ final class DrawerController {
             View row = localRow("=", smart,
                     "Smart Search · ketuk untuk menyalin hasil");
             row.setOnClickListener(v -> {
+                noteSearchResultUsed();
                 android.content.ClipboardManager cm =
                         (android.content.ClipboardManager)
                                 host.activity().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
@@ -1266,6 +1392,7 @@ final class DrawerController {
                     final long end = parseLongOr(e[4], 0);
                     View row = localRow("▦", e[1], e[2]);
                     row.setOnClickListener(v -> {
+                        noteSearchResultUsed();
                         try {
                             Uri uri = ContentUris.withAppendedId(
                                     CalendarContract.Events.CONTENT_URI,
@@ -1302,6 +1429,7 @@ final class DrawerController {
                     final String id = c[0];
                     View row = localRow("◎", c[1], c[2]);
                     row.setOnClickListener(v -> {
+                        noteSearchResultUsed();
                         try {
                             Uri uri = ContentUris.withAppendedId(
                                     ContactsContract.Contacts.CONTENT_URI,
@@ -1340,6 +1468,7 @@ final class DrawerController {
                     final String mime = f[3];
                     View row = localRow("▤", f[1], f[2]);
                     row.setOnClickListener(v -> {
+                        noteSearchResultUsed();
                         try {
                             Intent intent = new Intent(Intent.ACTION_VIEW);
                             intent.setDataAndType(Uri.parse(uriStr),
@@ -1413,6 +1542,7 @@ final class DrawerController {
     }
 
     private void openSettingsShortcut(String id) {
+        noteSearchResultUsed();
         String action = settingsActionFor(id);
         if (action == null) {
             host.toast("Halaman pengaturan tidak tersedia");

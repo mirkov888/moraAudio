@@ -792,6 +792,18 @@ final class SettingsScreens {
                 toggleRow(card, "Web suggestions",
                         "Saran pencarian web di drawer (DuckDuckGo)",
                         "webSuggestions", true, null);
+                toggleRow(card, "Riwayat pencarian",
+                        "Kueri yang hasilnya diketuk tampil lagi "
+                                + "saat kolom pencarian kosong; "
+                                + "tersimpan lokal, tidak ikut "
+                                + "backup, dimatikan = dihapus",
+                        "searchHistory", false, () -> {
+                            if (!host.pref("searchHistory", false)) {
+                                SearchHistory.clear(host.prefs());
+                            }
+                            host.markFilterDirty();
+                            host.applyFilter();
+                        });
                 toggleRow(card, "Cari pengaturan sistem",
                         "Bluetooth, wifi, baterai, tampilan, dll. "
                                 + "muncul saat mencari di drawer",
@@ -1057,7 +1069,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.88 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.89 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

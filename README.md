@@ -1,3 +1,19 @@
+## v1.89
+
+- N5 riwayat pencarian lokal (toggle Settings > Search bar >
+  "Riwayat pencarian", default mati; mati = pencarian identik
+  sebelumnya, tanpa pencatatan/tampilan, dan mematikan toggle
+  langsung menghapus data): kueri yang hasilnya benar-benar
+  diketuk (aplikasi, web, pengaturan, kontak/file/kalender,
+  Smart Search) disimpan maks 20 tanpa duplikat, terbaru di
+  atas; tampil maks 5 saat kolom pencarian drawer fokus dan
+  masih kosong, ketuk untuk mengisi ulang, hapus per item
+  (✕) dan "Hapus semua". Data tersimpan lokal saja dan
+  TIDAK ikut backup (hanya toggle searchHistory yang ikut
+  backup Java + Rust, backup lama tetap bisa direstore).
+  Pencarian pengaturan sistem sudah ada sejak v1.61, tidak
+  diduplikat. Class terpisah SearchHistory.java.
+
 ## v1.88
 - Ring dock lebih tebal pastel warna-warni per posisi, badge notifikasi pastel per aplikasi teks gelap terbaca. Termasuk fix kartu media v1.87.
 

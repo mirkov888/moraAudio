@@ -590,6 +590,9 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("glanceMedia", 'b'),
     // N3 (v1.85): kartu status ekosistem, default mati.
     ("ecosystemStatus", 'b'),
+    // N5 (v1.89): riwayat pencarian, default mati. Hanya
+    // toggle ikut backup; data riwayat tidak ikut backup.
+    ("searchHistory", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1703,6 +1706,22 @@ mod tests {
         assert!(out.contains("ecosystemStatus=b:true"), "{}", out);
         assert!(validate_backup(
             "# Mora Launcher backup\necosystemStatus=i:1\n")
+            .starts_with("ERR:"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
+    }
+
+    #[test]
+    fn search_history_backup() {
+        let out = validate_backup(
+            "# Mora Launcher backup\nsearchHistory=b:true\n");
+        assert!(out.contains("searchHistory=b:true"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\nsearchHistory=i:1\n")
+            .starts_with("ERR:"));
+        // Data riwayat tidak ikut backup: kunci data asing.
+        assert!(validate_backup(
+            "# Mora Launcher backup\nsearchHistoryData=s:wa\n")
             .starts_with("ERR:"));
         assert!(validate_backup(
             "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
