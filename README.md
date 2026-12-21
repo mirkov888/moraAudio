@@ -728,3 +728,21 @@ folder cover tidak membuka folder di bawahnya, dan tekan
 lama glance/search pill tidak lagi memicu menu plus klik.
 Tidak ada preferensi baru, backup lama tetap bisa direstore.
 Belum diuji di HP.
+
+v1.61: Fase 3.1, pencarian pengaturan + kalender
+(branch mora-launcher-fitur). Ketik bluetooth, wifi,
+baterai, tampilan, dll. di drawer memunculkan maks 3
+pintasan halaman Settings sistem (daftar Intent
+Settings.ACTION_* statis, alias Indonesia/Inggris,
+hanya tampil bila resolve di ROM). Event kalender 7
+hari ke depan yang judulnya cocok tampil maks 3, ketuk
+membuka event; izin READ_CALENDAR hanya diminta saat
+toggle Cari kalender dihidupkan (default mati) atau
+baris izin diketuk. Toggle per sumber di Settings >
+Search bar (Cari pengaturan sistem default nyala,
+Cari kalender default mati), debounce 250ms dan query
+background sama seperti kontak/file. Pref
+searchSettings/searchCalendar ikut backup lewat
+BACKUP_KEYS + whitelist Java + validate_backup Rust,
+lengkap test di kedua sisi; backup lama tetap bisa
+direstore. Belum diuji di HP.

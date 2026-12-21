@@ -92,6 +92,7 @@ final class SettingsScreens {
         void tickClock(); void requestWeatherPerm();
         void refreshWeather(boolean force); void refreshGlanceNow();
         void requestSearchPerms(boolean contacts);
+        void requestCalendarPerm();
         void openDrawer(boolean focusSearch);
         void showWidgetPicker(int page);
         void showWidgetMenu(WidgetController.WidgetItem item);
@@ -617,6 +618,20 @@ final class SettingsScreens {
                 toggleRow(card, "Web suggestions",
                         "Saran pencarian web di drawer (DuckDuckGo)",
                         "webSuggestions", true, null);
+                toggleRow(card, "Cari pengaturan sistem",
+                        "Bluetooth, wifi, baterai, tampilan, dll. "
+                                + "muncul saat mencari di drawer",
+                        "searchSettings", true, null);
+                toggleRow(card, "Cari kalender",
+                        "Event 7 hari ke depan ikut dicari; izin "
+                                + "kalender diminta saat dihidupkan",
+                        "searchCalendar", false, () -> {
+                            if (host.pref("searchCalendar", false)
+                                    && !host.hasPerm(Manifest.permission
+                                            .READ_CALENDAR)) {
+                                host.requestCalendarPerm();
+                            }
+                        });
                 toggleRow(card, "Cari kontak",
                         "Kontak ikut muncul saat mencari di drawer",
                         "searchContacts", true, () -> {
@@ -797,7 +812,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.60 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.61 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

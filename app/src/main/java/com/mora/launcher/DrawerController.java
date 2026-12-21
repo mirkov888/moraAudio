@@ -15,7 +15,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
+import android.provider.CalendarContract;
 import android.provider.ContactsContract;
+import android.provider.Settings;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -891,6 +893,11 @@ final class DrawerController {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    void requestCalendarPermission() {
+        host.activity().requestPermissions(
+                new String[]{Manifest.permission.READ_CALENDAR}, 1283);
+    }
+
     void requestSearchPermissions(boolean contacts) {
         if (contacts) {
             host.activity().requestPermissions(
@@ -910,13 +917,16 @@ final class DrawerController {
         if (localSearchBox == null) return;
         boolean wantContacts = host.pref("searchContacts", true);
         boolean wantFiles = host.pref("searchFiles", true);
+        boolean wantSettings = host.pref("searchSettings", true);
+        boolean wantCalendar = host.pref("searchCalendar", false);
         if (q.length() < 2 || (!wantContacts && !wantFiles
+                && !wantSettings && !wantCalendar
                 && smartSearchResult(q) == null)) {
             localSearchBox.setVisibility(View.GONE);
             localSearchBox.removeAllViews();
             return;
         }
-        renderLocalSearch(q, null, null);
+        renderLocalSearch(q, null, null, null, null);
         host.handler().postDelayed(localSearchRunnable, 250);
     }
 
@@ -964,8 +974,9 @@ final class DrawerController {
         localSearchBox.addView(row, lp);
     }
 
-    /** contacts/files null = masih memuat / belum izin. */
+    /** Daftar null = masih memuat / belum izin. */
     private void renderLocalSearch(String q,
+            List<String[]> settings, List<String[]> events,
             List<String[]> contacts, List<String[]> files) {
         if (localSearchBox == null) return;
         localSearchBox.removeAllViews();
@@ -986,6 +997,54 @@ final class DrawerController {
             });
             addLocalRow(row);
             any = true;
+        }
+        if (host.pref("searchSettings", true) && settings != null) {
+            for (String[] item : settings) {
+                final String id = item[0];
+                View row = localRow("⚙", item[1],
+                        "Pengaturan sistem · ketuk untuk membuka");
+                row.setOnClickListener(v -> openSettingsShortcut(id));
+                addLocalRow(row);
+                any = true;
+            }
+        }
+        if (host.pref("searchCalendar", false)) {
+            if (!hasPermission(Manifest.permission.READ_CALENDAR)) {
+                View row = localRow("▦", "Izinkan kalender",
+                        "Supaya event 7 hari ke depan ikut dicari");
+                row.setOnClickListener(v -> requestCalendarPermission());
+                addLocalRow(row);
+                any = true;
+            } else if (events != null) {
+                for (String[] e : events) {
+                    final String eventId = e[0];
+                    final long begin = parseLongOr(e[3], 0);
+                    final long end = parseLongOr(e[4], 0);
+                    View row = localRow("▦", e[1], e[2]);
+                    row.setOnClickListener(v -> {
+                        try {
+                            Uri uri = ContentUris.withAppendedId(
+                                    CalendarContract.Events.CONTENT_URI,
+                                    Long.parseLong(eventId));
+                            Intent intent = new Intent(
+                                    Intent.ACTION_VIEW, uri);
+                            intent.putExtra(CalendarContract
+                                    .EXTRA_EVENT_BEGIN_TIME, begin);
+                            intent.putExtra(CalendarContract
+                                    .EXTRA_EVENT_END_TIME, end);
+                            intent.addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK);
+                            host.activity().startActivity(intent);
+                            hideKeyboard();
+                            closeDrawer();
+                        } catch (Exception ex) {
+                            host.toast("Tidak bisa membuka event");
+                        }
+                    });
+                    addLocalRow(row);
+                    any = true;
+                }
+            }
         }
         if (host.pref("searchContacts", true)) {
             if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
@@ -1059,6 +1118,162 @@ final class DrawerController {
         localSearchBox.setVisibility(any ? View.VISIBLE : View.GONE);
     }
 
+    private static long parseLongOr(String s, long def) {
+        try { return Long.parseLong(s); } catch (Exception e) {
+            return def;
+        }
+    }
+
+    /** Id katalog CoreLogic -> halaman Settings sistem. */
+    private static String settingsActionFor(String id) {
+        switch (id == null ? "" : id) {
+            case "bluetooth": return Settings.ACTION_BLUETOOTH_SETTINGS;
+            case "wifi": return Settings.ACTION_WIFI_SETTINGS;
+            case "network": return Settings.ACTION_WIRELESS_SETTINGS;
+            case "datausage": return Settings.ACTION_DATA_USAGE_SETTINGS;
+            case "apn": return Settings.ACTION_APN_SETTINGS;
+            case "battery": return Settings.ACTION_BATTERY_SAVER_SETTINGS;
+            case "display": return Settings.ACTION_DISPLAY_SETTINGS;
+            case "sound": return Settings.ACTION_SOUND_SETTINGS;
+            case "notifications":
+                return Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS;
+            case "dnd": return Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS;
+            case "apps": return Settings.ACTION_APPLICATION_SETTINGS;
+            case "defaultapps":
+                return Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS;
+            case "home": return Settings.ACTION_HOME_SETTINGS;
+            case "storage":
+                return Settings.ACTION_INTERNAL_STORAGE_SETTINGS;
+            case "location":
+                return Settings.ACTION_LOCATION_SOURCE_SETTINGS;
+            case "security": return Settings.ACTION_SECURITY_SETTINGS;
+            case "privacy": return Settings.ACTION_PRIVACY_SETTINGS;
+            case "accessibility":
+                return Settings.ACTION_ACCESSIBILITY_SETTINGS;
+            case "language": return Settings.ACTION_LOCALE_SETTINGS;
+            case "keyboard":
+                return Settings.ACTION_INPUT_METHOD_SETTINGS;
+            case "datetime": return Settings.ACTION_DATE_SETTINGS;
+            case "accounts": return Settings.ACTION_SYNC_SETTINGS;
+            case "vpn": return Settings.ACTION_VPN_SETTINGS;
+            case "nfc": return Settings.ACTION_NFC_SETTINGS;
+            case "airplane":
+                return Settings.ACTION_AIRPLANE_MODE_SETTINGS;
+            case "cast": return Settings.ACTION_CAST_SETTINGS;
+            case "print": return Settings.ACTION_PRINT_SETTINGS;
+            case "developer":
+                return Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS;
+            case "about": return Settings.ACTION_DEVICE_INFO_SETTINGS;
+            default: return null;
+        }
+    }
+
+    private void openSettingsShortcut(String id) {
+        String action = settingsActionFor(id);
+        if (action == null) {
+            host.toast("Halaman pengaturan tidak tersedia");
+            return;
+        }
+        try {
+            host.activity().startActivity(new Intent(action)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            hideKeyboard();
+            closeDrawer();
+        } catch (Exception ex) {
+            host.toast("Halaman pengaturan tidak tersedia di ROM ini");
+        }
+    }
+
+    /**
+     * Pintasan Settings yang cocok DAN resolve di ROM ini.
+     * Dipanggil dari thread background pencarian lokal.
+     */
+    private List<String[]> fetchSettingsShortcuts(String q) {
+        List<String[]> out = new ArrayList<>();
+        if (!host.pref("searchSettings", true)) return out;
+        for (String[] item
+                : CoreLogic.settingsShortcutMatches(q, 8)) {
+            String action = settingsActionFor(item[0]);
+            if (action == null) continue;
+            try {
+                if (host.activity().getPackageManager()
+                        .resolveActivity(new Intent(action),
+                                PackageManager.MATCH_DEFAULT_ONLY)
+                        != null) {
+                    out.add(item);
+                    if (out.size() >= 3) break;
+                }
+            } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    /**
+     * Event kalender 7 hari ke depan yang judulnya cocok,
+     * maks 3, urut waktu mulai. Thread background saja.
+     */
+    private List<String[]> fetchCalendarEvents(String q) {
+        List<String[]> out = new ArrayList<>();
+        if (!host.pref("searchCalendar", false)
+                || !hasPermission(Manifest.permission.READ_CALENDAR)) {
+            return out;
+        }
+        long now = System.currentTimeMillis();
+        long until = now + 7L * 24 * 60 * 60 * 1000;
+        Uri uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+                .appendPath(String.valueOf(now))
+                .appendPath(String.valueOf(until)).build();
+        java.text.SimpleDateFormat fmt = new java.text
+                .SimpleDateFormat("EEE, d MMM HH:mm",
+                        new Locale("id", "ID"));
+        java.text.SimpleDateFormat fmtDay = new java.text
+                .SimpleDateFormat("EEE, d MMM",
+                        new Locale("id", "ID"));
+        // Event seharian disimpan tengah malam UTC; format
+        // dengan zona UTC agar tanggalnya tidak bergeser.
+        fmtDay.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        Set<String> seen = new HashSet<>();
+        try (Cursor cur = host.activity().getContentResolver().query(
+                uri,
+                new String[]{
+                        CalendarContract.Instances.EVENT_ID,
+                        CalendarContract.Instances.TITLE,
+                        CalendarContract.Instances.BEGIN,
+                        CalendarContract.Instances.END,
+                        CalendarContract.Instances.ALL_DAY,
+                        CalendarContract.Instances.EVENT_LOCATION},
+                CalendarContract.Instances.TITLE
+                        + " LIKE ? ESCAPE '\\'",
+                new String[]{likeArg(q)},
+                CalendarContract.Instances.BEGIN + " ASC")) {
+            while (cur != null && cur.moveToNext()
+                    && out.size() < 3) {
+                long eventId = cur.getLong(0);
+                String title = cur.getString(1);
+                long begin = cur.getLong(2);
+                long end = cur.getLong(3);
+                if (title == null || title.trim().isEmpty()
+                        || !seen.add(eventId + "|" + begin)) {
+                    continue;
+                }
+                boolean allDay = cur.getInt(4) != 0;
+                String when = allDay
+                        ? fmtDay.format(new java.util.Date(begin))
+                                + " · Seharian"
+                        : fmt.format(new java.util.Date(begin));
+                String loc = cur.getString(5);
+                if (loc != null && !loc.trim().isEmpty()) {
+                    when += " · " + loc.trim();
+                }
+                out.add(new String[]{String.valueOf(eventId),
+                        title.trim(), when,
+                        String.valueOf(begin),
+                        String.valueOf(end)});
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
     private static String likeArg(String q) {
         return "%" + q.replace("\\", "\\\\").replace("%", "\\%")
                 .replace("_", "\\_") + "%";
@@ -1070,6 +1285,8 @@ final class DrawerController {
         if (q.length() < 2 || !drawerOpen) return;
         final int token = ++localSearchToken;
         searchExecutor.execute(() -> {
+            List<String[]> settings = fetchSettingsShortcuts(q);
+            List<String[]> events = fetchCalendarEvents(q);
             List<String[]> contacts = new ArrayList<>();
             List<String[]> files = new ArrayList<>();
             if (host.pref("searchContacts", true)
@@ -1162,7 +1379,7 @@ final class DrawerController {
             host.handler().post(() -> {
                 if (token == localSearchToken && drawerOpen
                         && q.equals(searchBox.getText().toString().trim())) {
-                    renderLocalSearch(q, contacts, files);
+                    renderLocalSearch(q, settings, events, contacts, files);
                 }
             });
         });

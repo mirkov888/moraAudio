@@ -102,6 +102,8 @@ final class CoreLogic {
             {"suggestions", "b", "true"}, {"smartSearch", "b", "true"},
             {"webSuggestions", "b", "true"}, {"drawerGrid", "b", "true"},
             {"searchContacts", "b", "true"}, {"searchFiles", "b", "true"},
+            {"searchSettings", "b", "true"},
+            {"searchCalendar", "b", "false"},
             {"widgetWeather", "b", "true"},
             {"gestureSwipeUp", "b", "true"}, {"gestureSwipeDown", "b", "true"},
             {"gestureDoubleTap", "b", "true"},
@@ -1151,6 +1153,121 @@ final class CoreLogic {
         if (pinned.contains(key)) score += 25;
         if (dock.contains(key)) score += 20;
         return score;
+    }
+
+
+    // ---------- Pencarian pengaturan + kalender (Fase 3.1, v1.61) ----------
+
+    /**
+     * Katalog pintasan halaman Settings sistem: {id, label,
+     * alias Indonesia/Inggris dipisah koma}. Id dipetakan ke
+     * Settings.ACTION_* di DrawerController; baris hanya tampil
+     * bila intent-nya resolve di ROM (dicek di background).
+     */
+    static final String[][] SETTINGS_SHORTCUTS = {
+            {"bluetooth", "Bluetooth", "bluetooth,blutut"},
+            {"wifi", "Wi-Fi", "wifi,wi-fi,wlan"},
+            {"network", "Jaringan & internet",
+                    "jaringan,network,internet,data seluler,"
+                            + "mobile data,sim,kartu sim,hotspot,"
+                            + "tethering,nirkabel,wireless"},
+            {"datausage", "Penggunaan data",
+                    "penggunaan data,data usage,kuota"},
+            {"apn", "APN", "apn,access point"},
+            {"battery", "Baterai & penghemat baterai",
+                    "baterai,battery,penghemat baterai,"
+                            + "battery saver,daya"},
+            {"display", "Tampilan",
+                    "tampilan,display,layar,screen,kecerahan,"
+                            + "brightness,tema,theme,mode gelap,"
+                            + "dark mode"},
+            {"sound", "Suara",
+                    "suara,sound,audio,volume,nada dering,"
+                            + "ringtone,getar,vibration"},
+            {"notifications", "Notifikasi",
+                    "notifikasi,notification,notifications"},
+            {"dnd", "Jangan ganggu",
+                    "jangan ganggu,do not disturb,dnd,mode fokus"},
+            {"apps", "Aplikasi",
+                    "aplikasi,apps,applications,kelola aplikasi"},
+            {"defaultapps", "Aplikasi bawaan",
+                    "aplikasi bawaan,default apps,aplikasi default"},
+            {"home", "Launcher bawaan",
+                    "launcher bawaan,home app,aplikasi beranda"},
+            {"storage", "Penyimpanan",
+                    "penyimpanan,storage,memori internal,ruang"},
+            {"location", "Lokasi", "lokasi,location,gps"},
+            {"security", "Keamanan",
+                    "keamanan,security,kunci layar,screen lock,"
+                            + "pin,sandi,password,sidik jari,"
+                            + "fingerprint,biometrik,biometric"},
+            {"privacy", "Privasi & izin",
+                    "privasi,privacy,izin,permissions,permission"},
+            {"accessibility", "Aksesibilitas",
+                    "aksesibilitas,accessibility"},
+            {"language", "Bahasa", "bahasa,language,locale"},
+            {"keyboard", "Keyboard",
+                    "keyboard,papan ketik,input method"},
+            {"datetime", "Tanggal & waktu",
+                    "tanggal,date,tanggal dan waktu,zona waktu,"
+                            + "timezone,time zone"},
+            {"accounts", "Akun & sinkronisasi",
+                    "akun,account,accounts,sinkronisasi,sync"},
+            {"vpn", "VPN", "vpn"},
+            {"nfc", "NFC", "nfc"},
+            {"airplane", "Mode pesawat",
+                    "mode pesawat,airplane,flight mode"},
+            {"cast", "Cast", "cast,transmisi layar,screencast"},
+            {"print", "Cetak", "print,cetak,printer"},
+            {"developer", "Opsi pengembang",
+                    "pengembang,developer,opsi pengembang,"
+                            + "usb debugging,debugging"},
+            {"about", "Tentang ponsel",
+                    "tentang,about,perangkat,device info,"
+                            + "versi android,android version"},
+    };
+
+    private static String compactSearch(String s) {
+        return normalizeSearchFallback(s).replaceAll("[^a-z0-9]", "");
+    }
+
+    /**
+     * Pintasan Settings yang cocok dengan query, terbaik dulu,
+     * maks limit. Cocok persis/awalan alias menang atas sekadar
+     * mengandung; "wi-fi"/"wi fi" sama dengan "wifi".
+     */
+    static List<String[]> settingsShortcutMatches(String rawQuery,
+            int limit) {
+        List<String[]> out = new ArrayList<>();
+        String q = normalizeSearchFallback(rawQuery);
+        String qc = compactSearch(rawQuery);
+        if (qc.length() < 2 || limit <= 0) return out;
+        List<int[]> scored = new ArrayList<>();
+        for (int i = 0; i < SETTINGS_SHORTCUTS.length; i++) {
+            String[] item = SETTINGS_SHORTCUTS[i];
+            int score = -1;
+            String label = normalizeSearchFallback(item[1]);
+            if (label.equals(q)) score = 100;
+            else if (label.startsWith(q)) score = 85;
+            else if (label.contains(q)) score = 60;
+            for (String alias : item[2].split(",")) {
+                String a = alias.trim();
+                String ac = compactSearch(a);
+                if (ac.equals(qc)) score = Math.max(score, 100);
+                else if (ac.startsWith(qc)) score = Math.max(score, 80);
+                else if (qc.length() >= 3 && ac.contains(qc)) {
+                    score = Math.max(score, 55);
+                }
+            }
+            if (score >= 0) scored.add(new int[]{score, i});
+        }
+        scored.sort((a, b) -> a[0] != b[0]
+                ? b[0] - a[0] : a[1] - b[1]);
+        for (int[] sc : scored) {
+            if (out.size() >= limit) break;
+            out.add(SETTINGS_SHORTCUTS[sc[1]]);
+        }
+        return out;
     }
 
     static String smartSearchResult(String raw) {

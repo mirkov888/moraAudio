@@ -5936,7 +5936,8 @@ public class MainActivity extends Activity
             String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions,
                 grantResults);
-        if (requestCode == 1281 || requestCode == 1282) {
+        if (requestCode == 1281 || requestCode == 1282
+                || requestCode == 1283) {
             drawerController.markFilterDirty();
             drawerController.applyFilter();
         }
@@ -9145,6 +9146,7 @@ public class MainActivity extends Activity
     @Override public void refreshWeather(boolean force) { refreshWeatherInternal(force); }
     @Override public void refreshGlanceNow() { refreshGlanceNowInternal(); }
     @Override public void requestSearchPerms(boolean contacts) { drawerController.requestSearchPermissions(contacts); }
+    @Override public void requestCalendarPerm() { drawerController.requestCalendarPermission(); }
     @Override public void openDrawer(boolean focusSearch) { drawerController.openDrawer(focusSearch); }
     @Override public void showWidgetPicker(int page) { widgetController.showPicker(page); }
     @Override public void showWidgetMenu(WidgetController.WidgetItem item) { widgetController.showMenu(item); }

@@ -410,7 +410,9 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("dockSearch", 'b'), ("dockAuto", 'b'), ("dockRing", 'b'),
     ("dockButton", 'b'), ("suggestions", 'b'), ("smartSearch", 'b'),
     ("webSuggestions", 'b'), ("drawerGrid", 'b'),
-    ("searchContacts", 'b'), ("searchFiles", 'b'), ("widgetWeather", 'b'),
+    ("searchContacts", 'b'), ("searchFiles", 'b'),
+    ("searchSettings", 'b'), ("searchCalendar", 'b'),
+    ("widgetWeather", 'b'),
     ("gestureSwipeUp", 'b'),
     ("gestureSwipeDown", 'b'), ("gestureDoubleTap", 'b'),
     ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
@@ -1261,6 +1263,24 @@ mod tests {
             "# Mora Launcher backup\niconGestures=s:folder_|launcher:search|none\n",
             "# Mora Launcher backup\niconGestures=s:com.whatsapp|app:folder_f1|none\n",
             "# Mora Launcher backup\niconGestureDot=i:1\n",
+        ] {
+            assert!(validate_backup(bad).starts_with("ERR:"),
+                    "{}", bad);
+        }
+    }
+
+    #[test]
+    fn settings_calendar_search_backup() {
+        // v1.61 (Fase 3.1): toggle pencarian pengaturan +
+        // kalender ikut backup; backup lama tanpa kunci OK.
+        let out = validate_backup(
+            "# Mora Launcher backup\nsearchSettings=b:false\nsearchCalendar=b:true\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("searchSettings=b:false"), "{}", out);
+        assert!(out.contains("searchCalendar=b:true"), "{}", out);
+        for bad in [
+            "# Mora Launcher backup\nsearchSettings=i:1\n",
+            "# Mora Launcher backup\nsearchCalendar=s:ya\n",
         ] {
             assert!(validate_backup(bad).starts_with("ERR:"),
                     "{}", bad);
