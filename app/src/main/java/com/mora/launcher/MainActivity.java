@@ -2997,6 +2997,27 @@ public class MainActivity extends Activity
         }
     }
 
+    /**
+     * Commit hasil warm-up ikon di main thread dengan cek ulang
+     * generasi di sana. Cek-di-background lalu put terpisah
+     * (TOCTOU) bisa menaruh ikon generasi lama sesudah main
+     * thread membuang cache karena ganti tema/kustomisasi, dan
+     * reload yang sudah tersupersede (paket berubah) bisa
+     * menaruh ikon pra-update sesudah evict receiver paket.
+     */
+    private void commitWarmIcon(String key, Bitmap bmp, int gen,
+            int customGen, int loadGen) {
+        handler.post(() -> {
+            if (gen != iconGen || customGen != appCustomGen
+                    || loadGen != loadAppsGen) return;
+            if (bmp != null) {
+                iconCache.put(key, bmp);
+            } else {
+                iconFailAt.put(key, System.currentTimeMillis());
+            }
+        });
+    }
+
     private void loadAppsAsyncInternal() {
         final int gen = iconGen;
         final int loadGen = ++loadAppsGen;
@@ -3010,20 +3031,14 @@ public class MainActivity extends Activity
             warm.addAll(csvSetInternal("dock"));
             for (Folder f : loadFolders()) warm.addAll(f.pkgs);
             for (AppEntry e : loaded) {
+                // Reload tersupersede (paket berubah di tengah
+                // warm-up): berhenti, jangan isi cache lagi.
+                if (loadGen != loadAppsGen) break;
                 if ((warm.contains(e.key) || warm.contains(e.pkg))
                         && iconCache.get(e.key) == null
                         && !iconRecentlyFailed(e.key)) {
                     Bitmap d = loadIconSync(e);
-                    // Tema/kustomisasi bisa ganti di tengah warm-up:
-                    // hasil generasi lama jangan masuk cache baru.
-                    if (d != null && gen == iconGen
-                            && customGen == appCustomGen) {
-                        iconCache.put(e.key, d);
-                    } else if (d == null && gen == iconGen
-                            && customGen == appCustomGen) {
-                        iconFailAt.put(e.key,
-                                System.currentTimeMillis());
-                    }
+                    commitWarmIcon(e.key, d, gen, customGen, loadGen);
                 }
             }
             // Snapshot salinan entri untuk warm-up background di
@@ -3100,13 +3115,7 @@ public class MainActivity extends Activity
                 if (iconCache.get(e.key) != null
                         || iconRecentlyFailed(e.key)) continue;
                 Bitmap d = loadIconSync(e);
-                if (d != null && gen == iconGen
-                        && customGen == appCustomGen) {
-                    iconCache.put(e.key, d);
-                } else if (d == null && gen == iconGen
-                        && customGen == appCustomGen) {
-                    iconFailAt.put(e.key, System.currentTimeMillis());
-                }
+                commitWarmIcon(e.key, d, gen, customGen, loadGen);
                 if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
             }
             handler.post(this::scheduleIconRefresh);
@@ -4058,7 +4067,7 @@ public class MainActivity extends Activity
             Folder f = list.get(i);
             labels[i] = (f.pkgs.contains(e.key) ? "✓ " : "")
                     + f.name + " · halaman " + (f.page + 1)
-                    + " (" + f.pkgs.size() + ")";
+                    + " (" + visibleFolderCount(f) + ")";
         }
         labels[list.size()] = "＋ Folder baru…";
         new AlertDialog.Builder(this)
@@ -4230,8 +4239,8 @@ public class MainActivity extends Activity
                 "Gestur ikon",
                 "Hapus folder"};
         new AlertDialog.Builder(this)
-                .setTitle(folder.name + " · " + folder.pkgs.size()
-                        + " aplikasi")
+                .setTitle(folder.name + " · "
+                        + visibleFolderCount(folder) + " aplikasi")
                 .setItems(items, (d, which) -> {
                     if (which > 0 && lockDesktopInternal()) { toastLockedInternal(); return; }
                     switch (which) {
@@ -4444,6 +4453,12 @@ public class MainActivity extends Activity
             default: break;
         }
         if (action.startsWith("app:")) {
+            // Gestur lama ke aplikasi yang kini tersembunyi +
+            // terkunci: nama target tidak ditampilkan.
+            if (hiddenLockEnabled() && isHiddenPkg(
+                    pkgOfAppKey(action.substring(4)))) {
+                return "Aplikasi tersembunyi (terkunci)";
+            }
             List<AppEntry> found = entriesFor(
                     new LinkedHashSet<>(Arrays.asList(
                             action.substring(4))));
@@ -4459,6 +4474,10 @@ public class MainActivity extends Activity
         }
         if (action.startsWith("shortcut:")) {
             String[] f = action.substring(9).split(":", -1);
+            if (hiddenLockEnabled() && f.length == 3
+                    && isHiddenPkg(f[0])) {
+                return "Aplikasi tersembunyi (terkunci)";
+            }
             String label = f.length == 3
                     ? CoreLogic.decodeText(f[2], 80, 320, false)
                     : null;
@@ -4679,6 +4698,13 @@ public class MainActivity extends Activity
                 break;
         }
         if (action.startsWith("app:")) {
+            // Gestur dibuat sebelum target disembunyikan: kunci
+            // nyala = tidak bisa meluncurkan tanpa autentikasi.
+            if (hiddenLockEnabled() && isHiddenPkg(
+                    pkgOfAppKey(action.substring(4)))) {
+                toast("Aplikasi tujuan gestur tidak tersedia");
+                return;
+            }
             List<AppEntry> found = entriesFor(
                     new LinkedHashSet<>(Arrays.asList(
                             action.substring(4))));
@@ -4701,6 +4727,11 @@ public class MainActivity extends Activity
                 return;
             }
             String[] f = action.substring(9).split(":", -1);
+            if (hiddenLockEnabled() && f.length == 3
+                    && isHiddenPkg(f[0])) {
+                toast("Shortcut gestur tidak tersedia");
+                return;
+            }
             String shortcutId = f.length == 3
                     ? CoreLogic.decodeText(f[1], 256, 1024, false)
                     : null;
@@ -5214,7 +5245,11 @@ public class MainActivity extends Activity
         }
         List<CoreLogic.PinnedShortcut> pageShortcuts = new ArrayList<>();
         for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
-            if (pin.page == homePage) pageShortcuts.add(pin);
+            // Shortcut aplikasi tersembunyi ikut disembunyikan
+            // dari beranda, sama seperti pin/dock/folder.
+            if (pin.page == homePage && !isHiddenPkg(pin.pkg)) {
+                pageShortcuts.add(pin);
+            }
         }
         List<WidgetController.WidgetItem> pageWidgets = new ArrayList<>();
         for (WidgetController.WidgetItem w : widgetController.loadItems()) {
@@ -5986,6 +6021,19 @@ public class MainActivity extends Activity
             drawerController.markFilterDirty();
             drawerController.applyFilter();
         }
+        // Penolakan permanen kalender: sistem tidak lagi
+        // menampilkan dialog, jadi beri tahu jalan manualnya
+        // supaya baris izin tidak jadi jalan buntu diam.
+        if (requestCode == 1283 && grantResults.length > 0
+                && grantResults[0]
+                        != PackageManager.PERMISSION_GRANTED
+                && !shouldShowRequestPermissionRationale(
+                        Manifest.permission.READ_CALENDAR)) {
+            Toast.makeText(this, "Izin kalender ditolak permanen"
+                    + " · aktifkan di Pengaturan sistem > Aplikasi"
+                    + " > Mora Launcher > Izin",
+                    Toast.LENGTH_LONG).show();
+        }
         if (requestCode == 1331) {
             if (drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 refreshWeatherInternal(true);
@@ -6095,6 +6143,24 @@ public class MainActivity extends Activity
             }
         }
         return hiddenBadgePkgs;
+    }
+
+    /** Paket punya ikon tersembunyi (cache sama dengan badge). */
+    @Override public boolean isHiddenPkg(String pkg) {
+        return pkg != null && hiddenBadgePkgs().contains(pkg);
+    }
+
+    /** Anggota folder yang terlihat; anggota tersembunyi tidak
+     *  ikut dihitung supaya selisih jumlah tidak membocorkan
+     *  berapa aplikasi tersembunyi di folder itu. */
+    private int visibleFolderCount(Folder folder) {
+        Set<String> hidden = csvSetInternal("hidden");
+        int n = 0;
+        for (String token : folder.pkgs) {
+            if (!hidden.contains(token)
+                    && !isHiddenPkg(pkgOfAppKey(token))) n++;
+        }
+        return n;
     }
 
     private String currentBadgeStyleName() {
@@ -9404,13 +9470,15 @@ public class MainActivity extends Activity
         toggleHiddenLockInternal();
     }
     // Backup berisi daftar tersembunyi apa adanya dan restore
-    // bisa mengubah kunci/daftar: keduanya digerbang autentikasi
-    // yang sama bila kunci nyala.
+    // bisa mengubah kunci/daftar: autentikasi digerbang di
+    // onActivityResult sesudah file dipilih, sebelum commit
+    // (lihat komentar di sana). Picker sendiri tidak membaca
+    // atau menulis apa pun.
     @Override public void exportBackup() {
-        authenticateHidden(backupManager::exportSettings, false);
+        backupManager.exportSettings();
     }
     @Override public void importBackup() {
-        authenticateHidden(backupManager::importSettings, false);
+        backupManager.importSettings();
     }
     @Override public void showOpeningIntro() { showOpeningIntroInternal(); }
     @Override public void syncPinnedShortcuts() {
@@ -9555,6 +9623,20 @@ public class MainActivity extends Activity
             return;
         }
         if (handleCustomGalleryResult(requestCode, resultCode, data)) {
+            return;
+        }
+        // Gerbang kunci di titik commit, bukan sebelum picker:
+        // picker SAF membuat launcher ke background (sesi gugur
+        // di onPause), jadi autentikasi sebelum picker tidak
+        // melindungi file yang dipilih sesudahnya. Di sini sesi
+        // selalu sudah gugur, prompt tampil sekali sebelum
+        // backup ditulis / restore di-commit.
+        if ((requestCode == 41 || requestCode == 42)
+                && resultCode == RESULT_OK && data != null
+                && data.getData() != null && hiddenLockEnabled()) {
+            authenticateHidden(() -> backupManager
+                    .handleActivityResult(requestCode, resultCode,
+                            data), false);
             return;
         }
         backupManager.handleActivityResult(requestCode, resultCode, data);

@@ -795,3 +795,23 @@ timeout 90 detik, tanpa reboot. Profil dasar/manual
 dan efektif otomatis ditampilkan terpisah. Tidak ada
 preferensi baru, backup lama tetap bisa direstore.
 Belum diuji di HP.
+
+v1.64: patch audit v1.61-v1.62 (branch mora-launcher-fitur).
+Autentikasi backup/restore digeser ke sesudah file dipilih,
+sebelum backup ditulis/restore di-commit, karena picker SAF
+membuat sesi 30 detik gugur di onPause sehingga gerbang
+sebelum picker tidak melindungi file yang dipilih sesudahnya.
+Gestur ikon lama ke aplikasi/shortcut yang kini tersembunyi
+dan terkunci tidak lagi meluncurkan atau menampilkan nama
+target, shortcut terpin aplikasi tersembunyi ikut
+disembunyikan dari beranda, dan picker widget tidak lagi
+menawarkan aplikasi tersembunyi. Jumlah aplikasi di Settings
+dan jumlah anggota folder hanya menghitung yang terlihat
+selama kunci nyala, supaya selisihnya tidak membocorkan
+jumlah tersembunyi. Penolakan permanen izin kalender kini
+diberi toast arahan mengaktifkan manual di pengaturan
+sistem. Hasil warm-up ikon kini di-commit di main thread
+dengan cek ulang generasi, dan warm-up reload lama berhenti
+saat paket berubah, supaya ikon basi tidak masuk cache
+sesudah dibuang. Tidak ada preferensi baru, backup lama
+tetap bisa direstore. Belum diuji di HP.

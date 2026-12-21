@@ -61,6 +61,8 @@ final class WidgetController {
         TextView text(String s, float sp, int color, boolean bold);
         GradientDrawable glass(int alpha, float radiusDp);
         void toast(String s);
+        /** Paket punya ikon tersembunyi (picker widget). */
+        boolean isHiddenPkg(String pkg);
         boolean lockDesktop();
         void toastLocked();
         int accentColor();
@@ -390,9 +392,14 @@ final class WidgetController {
         try {
             for (AppWidgetProviderInfo info
                     : widgetManager.getInstalledProviders()) {
+                // Aplikasi tersembunyi tidak ditawarkan di picker
+                // (nama + widgetnya membocorkan keberadaannya).
                 if ((info.widgetCategory
                         & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
-                        != 0) all.add(info);
+                        != 0 && !host.isHiddenPkg(
+                                info.provider.getPackageName())) {
+                    all.add(info);
+                }
             }
         } catch (Exception e) {
             Log.w("MoraLauncher", "getInstalledProviders gagal", e);

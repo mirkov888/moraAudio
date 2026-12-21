@@ -98,6 +98,7 @@ final class SettingsScreens {
         void showWidgetMenu(WidgetController.WidgetItem item);
         void folderMenu(String folderId); void showHidden();
         boolean hiddenLock(); String hiddenLockLabel();
+        boolean isHiddenPkg(String pkg);
         void toggleHiddenLock();
         void exportBackup(); void importBackup();
         void showOpeningIntro();
@@ -273,6 +274,18 @@ final class SettingsScreens {
         card.addView(row);
     }
 
+    /** Anggota folder terlihat saja (tersembunyi tidak dihitung). */
+    private int visibleFolderCount(MainActivity.Folder f) {
+        java.util.Set<String> hidden = host.csvSet("hidden");
+        int n = 0;
+        for (String token : f.pkgs) {
+            if (!hidden.contains(token)
+                    && !host.isHiddenPkg(
+                            MainActivity.pkgOfAppKey(token))) n++;
+        }
+        return n;
+    }
+
     void showSettingsCategory(String category) {
         settingsCategory = category;
         settingsContent.removeAllViews();
@@ -301,7 +314,13 @@ final class SettingsScreens {
                             host.refreshAdapters();
                             showSettingsCategory("sweet2");
                         });
-                valueRow(card, "Muat ulang daftar aplikasi", host.allAppsSize() + " aplikasi",
+                // Jumlah total termasuk tersembunyi; selama kunci
+                // nyala jangan tampilkan (selisih dengan tab drawer
+                // = jumlah tersembunyi persis).
+                valueRow(card, "Muat ulang daftar aplikasi",
+                        host.hiddenLock()
+                                ? "Ketuk untuk memuat ulang"
+                                : host.allAppsSize() + " aplikasi",
                         () -> { host.loadAppsAsync(); host.toast("Memuat ulang aplikasi"); });
                 valueRow(card, "Perangkat", Build.MODEL + " · Android "
                         + Build.VERSION.RELEASE, null);
@@ -767,7 +786,8 @@ final class SettingsScreens {
                 for (MainActivity.Folder f : folderList) {
                     final String fid = f.id;
                     valueRow(card, f.name,
-                            f.pkgs.size() + " aplikasi · halaman "
+                            visibleFolderCount(f)
+                                    + " aplikasi · halaman "
                                     + (f.page + 1)
                                     + (host.csvSet("dock").contains(
                                             "folder_" + f.id)
@@ -861,7 +881,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.63 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.64 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
