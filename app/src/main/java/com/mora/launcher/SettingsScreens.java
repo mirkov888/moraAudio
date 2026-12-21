@@ -97,6 +97,9 @@ final class SettingsScreens {
         void showWidgetPicker(int page);
         void showWidgetMenu(WidgetController.WidgetItem item);
         void folderMenu(String folderId); void showHidden();
+        boolean hiddenLock(); String hiddenLockLabel();
+        void toggleHiddenLock();
+        void exportBackup(); void importBackup();
         void showOpeningIntro();
         void syncPinnedShortcuts();
     }
@@ -561,9 +564,13 @@ final class SettingsScreens {
                 settingsHeader("App drawer");
                 LinearLayout card = settingCard();
                 valueRow(card, "Aplikasi tersembunyi",
-                        host.csvSet("hidden").size()
-                                + " disembunyikan · ketuk untuk kelola",
+                        host.hiddenLock()
+                                ? "Terkunci biometrik · ketuk untuk kelola"
+                                : host.csvSet("hidden").size()
+                                        + " disembunyikan · ketuk untuk kelola",
                         host::showHidden);
+                valueRow(card, "Kunci aplikasi tersembunyi",
+                        host.hiddenLockLabel(), host::toggleHiddenLock);
                 valueRow(card, "Kolom drawer", String.valueOf(host.drawerCols()),
                         () -> chooseInt("Kolom drawer", new int[]{4, 5}, host.drawerCols(), v -> {
                             host.prefs().edit().putInt("drawerCols", v).apply();
@@ -802,17 +809,20 @@ final class SettingsScreens {
                                 + host.homePageCount() + " halaman · "
                                 + host.folders().size() + " folder · "
                                 + host.csvSet("dock").size() + " dock · "
-                                + host.csvSet("hidden").size() + " tersembunyi · "
+                                + (host.hiddenLock()
+                                        ? "tersembunyi terkunci · "
+                                        : host.csvSet("hidden").size()
+                                                + " tersembunyi · ")
                                 + "posisi ikon, tema, gestur ikut tersimpan",
-                        host.backupManager()::exportSettings);
+                        host::exportBackup);
                 valueRow(card, "Restore layout + pengaturan",
-                        "Pilih file backup Mora Launcher", host.backupManager()::importSettings);
+                        "Pilih file backup Mora Launcher", host::importBackup);
                 break;
             }
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.61 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.62 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

@@ -7,6 +7,10 @@ import android.app.ActivityOptions;
 import android.animation.ValueAnimator;
 import android.Manifest;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentUris;
@@ -386,6 +390,15 @@ public class MainActivity extends Activity
     private final java.util.Map<String, Long> iconPackFailAt =
             Collections.synchronizedMap(new java.util.HashMap<>());
     private boolean iconRetryScheduled = false;
+    // Kunci aplikasi tersembunyi (Fase 3.2, v1.62): waktu
+    // autentikasi terakhir (sesi 30 detik, CoreLogic), prompt
+    // sedang tampil, dialog daftar tersembunyi yang terbuka
+    // (ditutup saat onPause), dan cache paket badge tersembunyi.
+    private long hiddenAuthAtMs = 0L;
+    private boolean hiddenAuthInFlight = false;
+    private AlertDialog hiddenDialog = null;
+    private String hiddenBadgeRaw = null;
+    private final Set<String> hiddenBadgePkgs = new HashSet<>();
 
     private int homeColsInternal() { return prefs.getInt("cols", 5); }
     private int homeIconDp() { return prefs.getInt("iconDp", 56); }
@@ -4584,9 +4597,15 @@ public class MainActivity extends Activity
 
     private void chooseIconGestureApp(String key, String title,
             AppEntry owner, boolean up) {
+        // Aplikasi tersembunyi tidak ditawarkan sebagai target
+        // gestur (sama seperti edit isi folder): daftar ini
+        // tidak boleh membocorkan aplikasi tersembunyi.
+        Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> candidates = new ArrayList<>();
         for (AppEntry e : allApps) {
-            if (!e.key.equals(key)) candidates.add(e);
+            if (!e.key.equals(key) && !hidden.contains(e.key)) {
+                candidates.add(e);
+            }
         }
         if (candidates.isEmpty()) {
             toast("Tidak ada aplikasi lain");
@@ -6055,7 +6074,27 @@ public class MainActivity extends Activity
 
     private int badgeCountFor(String pkg) {
         if (!prefInternal("dots", true) || currentBadgeStyle() == 2) return 0;
+        // Kunci tersembunyi nyala: badge paket yang punya ikon
+        // tersembunyi tidak ditampilkan (termasuk badge gabungan
+        // folder), supaya jumlah notifikasi tidak membocorkan
+        // aplikasi tersembunyi. Cache per nilai pref hidden.
+        if (hiddenLockEnabled() && hiddenBadgePkgs().contains(pkg)) {
+            return 0;
+        }
         return DotService.countFor(pkg);
+    }
+
+    private Set<String> hiddenBadgePkgs() {
+        String raw = prefs.getString("hidden", "");
+        if (raw == null) raw = "";
+        if (!raw.equals(hiddenBadgeRaw)) {
+            hiddenBadgeRaw = raw;
+            hiddenBadgePkgs.clear();
+            for (String token : csvSetInternal("hidden")) {
+                hiddenBadgePkgs.add(pkgOfAppKey(token));
+            }
+        }
+        return hiddenBadgePkgs;
     }
 
     private String currentBadgeStyleName() {
@@ -8978,9 +9017,165 @@ public class MainActivity extends Activity
         }
     }
 
+    // ---------- Kunci aplikasi tersembunyi (Fase 3.2, v1.62) ----------
+
+    private boolean hiddenLockEnabled() {
+        return prefInternal("hiddenLock", false);
+    }
+
+    /** Perangkat bisa autentikasi: kunci layar aman (PIN/pola/
+     *  sandi) dan/atau biometrik terdaftar. Fallback kredensial
+     *  perangkat selalu diizinkan, jadi kunci layar aman saja
+     *  sudah cukup walau tanpa sidik jari/wajah. */
+    private boolean hiddenLockCapable() {
+        try {
+            KeyguardManager km = (KeyguardManager)
+                    getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isDeviceSecure()) return true;
+        } catch (Exception ignored) { }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                BiometricManager bm = (BiometricManager)
+                        getSystemService(Context.BIOMETRIC_SERVICE);
+                return bm != null && bm.canAuthenticate(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators
+                                        .DEVICE_CREDENTIAL)
+                        == BiometricManager.BIOMETRIC_SUCCESS;
+            } catch (Exception ignored) { }
+        }
+        return false;
+    }
+
+    private boolean hiddenSessionValid() {
+        return CoreLogic.hiddenLockSessionValid(
+                hiddenAuthAtMs, System.currentTimeMillis());
+    }
+
+    /** Jalankan aksi sesudah autentikasi. Bila kunci mati atau
+     *  sesi 30 detik masih sah, langsung jalan. Bila kunci layar
+     *  sudah tidak ada (dihapus pengguna), kunci dimatikan
+     *  jujur supaya daftar tidak terkunci selamanya. */
+    private void authenticateHidden(Runnable onSuccess, boolean force) {
+        if (!force && (!hiddenLockEnabled() || hiddenSessionValid())) {
+            onSuccess.run();
+            return;
+        }
+        if (hiddenAuthInFlight) {
+            toast("Autentikasi sedang berjalan");
+            return;
+        }
+        if (!hiddenLockCapable()) {
+            if (hiddenLockEnabled()) {
+                prefs.edit().putBoolean("hiddenLock", false).apply();
+                hiddenAuthAtMs = 0L;
+                refreshBadgeViews();
+                if (settingsScreens.isOpen()
+                        && "drawer".equals(settingsScreens.category())) {
+                    settingsScreens.showSettingsCategory("drawer");
+                }
+                toast("Kunci layar/biometrik tidak tersedia, "
+                        + "kunci aplikasi tersembunyi dimatikan");
+            } else {
+                toast("Atur kunci layar atau biometrik dulu "
+                        + "di pengaturan sistem");
+            }
+            if (!force) onSuccess.run();
+            return;
+        }
+        hiddenAuthInFlight = true;
+        try {
+            BiometricPrompt.Builder builder =
+                    new BiometricPrompt.Builder(this)
+                            .setTitle("Aplikasi tersembunyi")
+                            .setSubtitle("Autentikasi untuk melanjutkan")
+                            .setConfirmationRequired(false);
+            if (Build.VERSION.SDK_INT >= 30) {
+                builder.setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators
+                                        .DEVICE_CREDENTIAL);
+            } else {
+                builder.setDeviceCredentialAllowed(true);
+            }
+            builder.build().authenticate(new CancellationSignal(),
+                    getMainExecutor(),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override public void onAuthenticationSucceeded(
+                                BiometricPrompt.AuthenticationResult result) {
+                            hiddenAuthInFlight = false;
+                            hiddenAuthAtMs = System.currentTimeMillis();
+                            onSuccess.run();
+                        }
+
+                        @Override public void onAuthenticationError(
+                                int errorCode, CharSequence errString) {
+                            hiddenAuthInFlight = false;
+                            if (errorCode != BiometricPrompt
+                                            .BIOMETRIC_ERROR_USER_CANCELED
+                                    && errorCode != BiometricPrompt
+                                            .BIOMETRIC_ERROR_CANCELED) {
+                                toast("Autentikasi gagal: " + errString);
+                            }
+                        }
+                    });
+        } catch (Exception e) {
+            hiddenAuthInFlight = false;
+            toast("Autentikasi tidak tersedia di perangkat ini");
+        }
+    }
+
+    /** Toggle Settings > App drawer. Menghidupkan wajib lolos
+     *  autentikasi dulu (bukti prompt jalan di ROM ini);
+     *  mematikan juga wajib autentikasi/sesi sah supaya kunci
+     *  tidak bisa dilepas dari launcher yang sedang terbuka. */
+    private void toggleHiddenLockInternal() {
+        if (!hiddenLockEnabled()) {
+            if (!hiddenLockCapable()) {
+                toast("Tidak bisa dikunci: atur kunci layar "
+                        + "atau biometrik dulu di pengaturan sistem");
+                return;
+            }
+            authenticateHidden(() -> {
+                prefs.edit().putBoolean("hiddenLock", true).apply();
+                refreshBadgeViews();
+                if (settingsScreens.isOpen()
+                        && "drawer".equals(settingsScreens.category())) {
+                    settingsScreens.showSettingsCategory("drawer");
+                }
+                toast("Kunci aplikasi tersembunyi nyala");
+            }, true);
+        } else {
+            authenticateHidden(() -> {
+                prefs.edit().putBoolean("hiddenLock", false).apply();
+                hiddenAuthAtMs = 0L;
+                refreshBadgeViews();
+                if (settingsScreens.isOpen()
+                        && "drawer".equals(settingsScreens.category())) {
+                    settingsScreens.showSettingsCategory("drawer");
+                }
+                toast("Kunci aplikasi tersembunyi mati");
+            }, false);
+        }
+    }
+
+    private String hiddenLockLabelInternal() {
+        if (hiddenLockEnabled()) {
+            return "Nyala · biometrik/PIN perangkat, sesi 30 detik";
+        }
+        return hiddenLockCapable()
+                ? "Mati · ketuk untuk mengunci daftar tersembunyi"
+                : "Tidak tersedia · atur kunci layar/biometrik dulu";
+    }
+
     /** Kelola aplikasi tersembunyi: centang = sembunyi dari drawer,
-     *  beranda, dock, saran, dan pencarian. */
+     *  beranda, dock, saran, dan pencarian. Bila kunci nyala,
+     *  wajib autentikasi (sesi 30 detik) sebelum daftar tampil. */
     private void showHiddenApps() {
+        authenticateHidden(this::showHiddenAppsInternal, false);
+    }
+
+    private void showHiddenAppsInternal() {
         if (allApps.isEmpty()) {
             toast("Daftar aplikasi belum termuat");
             return;
@@ -8997,7 +9192,7 @@ public class MainActivity extends Activity
             labels[i] = entries.get(i).label;
             checked[i] = hidden.contains(entries.get(i).key);
         }
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Aplikasi tersembunyi (" + hidden.size() + ")")
                 .setMultiChoiceItems(labels, checked,
                         (d, which, isChecked) -> checked[which] = isChecked)
@@ -9010,6 +9205,9 @@ public class MainActivity extends Activity
                     drawerController.markFilterDirty();
                     drawerController.applyFilter();
                     refreshHomeViews();
+                    if (hiddenLockEnabled()) {
+                        hiddenAuthAtMs = System.currentTimeMillis();
+                    }
                     toast(next.size() + " aplikasi disembunyikan");
                     if (settingsScreens.isOpen() && "drawer".equals(settingsScreens.category())) {
                         settingsScreens.showSettingsCategory("drawer");
@@ -9021,9 +9219,22 @@ public class MainActivity extends Activity
                     drawerController.markFilterDirty();
                     drawerController.applyFilter();
                     refreshHomeViews();
+                    if (hiddenLockEnabled()) {
+                        hiddenAuthAtMs = System.currentTimeMillis();
+                    }
                     toast("Semua aplikasi ditampilkan");
                 })
-                .show();
+                .create();
+        hiddenDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (hiddenDialog == dialog) hiddenDialog = null;
+            // Sesi 30 detik dihitung dari selesai mengedit,
+            // bukan dari prompt, supaya tidak minta berulang.
+            if (hiddenLockEnabled() && activityResumed) {
+                hiddenAuthAtMs = System.currentTimeMillis();
+            }
+        });
+        dialog.show();
     }
 
 
@@ -9054,6 +9265,13 @@ public class MainActivity extends Activity
     @Override public SharedPreferences prefs() { return prefs; }
 
     @Override public void onBackupRestored() {
+        // Restore bisa mengubah kunci/daftar tersembunyi:
+        // sesi autentikasi lama tidak berlaku lagi.
+        hiddenAuthAtMs = 0L;
+        if (hiddenDialog != null) {
+            hiddenDialog.dismiss();
+            hiddenDialog = null;
+        }
         frequentCache = null;
         // Backup lama kunci paket dimigrasi sekarang juga;
         // bila daftar aplikasi belum termuat, loadAppsAsync
@@ -9178,6 +9396,22 @@ public class MainActivity extends Activity
     @Override public void showWidgetMenu(WidgetController.WidgetItem item) { widgetController.showMenu(item); }
     @Override public void folderMenu(String folderId) { showFolderMenu(folderId); }
     @Override public void showHidden() { showHiddenApps(); }
+    @Override public boolean hiddenLock() { return hiddenLockEnabled(); }
+    @Override public String hiddenLockLabel() {
+        return hiddenLockLabelInternal();
+    }
+    @Override public void toggleHiddenLock() {
+        toggleHiddenLockInternal();
+    }
+    // Backup berisi daftar tersembunyi apa adanya dan restore
+    // bisa mengubah kunci/daftar: keduanya digerbang autentikasi
+    // yang sama bila kunci nyala.
+    @Override public void exportBackup() {
+        authenticateHidden(backupManager::exportSettings, false);
+    }
+    @Override public void importBackup() {
+        authenticateHidden(backupManager::importSettings, false);
+    }
     @Override public void showOpeningIntro() { showOpeningIntroInternal(); }
     @Override public void syncPinnedShortcuts() {
         shortcutResolveCache.clear();
@@ -9390,6 +9624,13 @@ public class MainActivity extends Activity
 
     @Override protected void onPause() {
         activityResumed = false;
+        // Daftar tersembunyi tidak boleh tetap tampil saat
+        // launcher ke background; sesi autentikasi ikut gugur.
+        if (hiddenDialog != null) {
+            hiddenDialog.dismiss();
+            hiddenDialog = null;
+        }
+        hiddenAuthAtMs = 0L;
         if (gestureController != null) {
             gestureController.cancelLongPress();
         }

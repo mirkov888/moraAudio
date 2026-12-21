@@ -8,6 +8,9 @@
     <!-- Pencarian kalender drawer (Fase 3.1): diminta hanya saat
          toggle Cari kalender dihidupkan / baris izin diketuk. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Kunci aplikasi tersembunyi (Fase 3.2): BiometricPrompt
+         platform dengan fallback PIN/pola perangkat. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />

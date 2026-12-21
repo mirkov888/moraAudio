@@ -750,3 +750,28 @@ searchSettings/searchCalendar ikut backup lewat
 BACKUP_KEYS + whitelist Java + validate_backup Rust,
 lengkap test di kedua sisi; backup lama tetap bisa
 direstore. Belum diuji di HP.
+
+v1.62: Fase 3.2, sembunyikan aplikasi dengan biometrik
+(branch mora-launcher-fitur). Toggle "Kunci aplikasi
+tersembunyi" di Settings > App drawer (default mati):
+menghidupkan wajib lolos BiometricPrompt platform
+(android.hardware.biometrics, tanpa AndroidX) dengan
+fallback PIN/pola/sandi perangkat, mematikan juga wajib
+autentikasi. Membuka "Aplikasi tersembunyi" dari Settings,
+menu tekan lama, atau aksi gestur wajib autentikasi dengan
+sesi 30 detik sejak selesai mengedit; dialog daftar ditutup
+dan sesi digugurkan saat launcher ke background. Aplikasi
+tersembunyi tetap tidak muncul di pencarian, dan selama
+kunci nyala badge notifikasi paket yang punya ikon
+tersembunyi tidak ditampilkan (termasuk badge gabungan
+folder). Jumlah tersembunyi tidak ditampilkan di Settings
+selama terkunci, dan ekspor/restore backup digerbang
+autentikasi yang sama karena backup berisi daftar
+tersembunyi. Bila perangkat tidak punya kunci layar/
+biometrik, toggle ditolak jujur; bila kunci layar dihapus
+sesudahnya, kunci dimatikan jujur supaya daftar tidak
+terkunci selamanya. Pref hiddenLock ikut backup lewat
+BACKUP_KEYS + whitelist Java + validate_backup Rust,
+lengkap test di kedua sisi; backup lama tetap bisa
+direstore. Izin baru USE_BIOMETRIC di manifest. Belum
+diuji di HP.

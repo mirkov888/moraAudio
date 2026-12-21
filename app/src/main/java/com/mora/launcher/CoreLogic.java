@@ -57,6 +57,16 @@ final class CoreLogic {
         return true;
     }
 
+    /** Sesi autentikasi aplikasi tersembunyi (Fase 3.2, v1.62):
+     *  sah 30 detik sejak autentikasi berhasil; jam yang mundur
+     *  (now < authAt) tidak sah. */
+    static final long HIDDEN_LOCK_SESSION_MS = 30_000L;
+
+    static boolean hiddenLockSessionValid(long authAtMs, long nowMs) {
+        return authAtMs > 0L && nowMs >= authAtMs
+                && nowMs - authAtMs < HIDDEN_LOCK_SESSION_MS;
+    }
+
     static final String BACKUP_HEADER = "# Mora Launcher backup";
     static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}
@@ -123,6 +133,7 @@ final class CoreLogic {
             {"folderStyle", "i", "0"},
             {"iconGestures", "s", ""},
             {"iconGestureDot", "b", "true"},
+            {"hiddenLock", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

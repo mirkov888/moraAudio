@@ -423,6 +423,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("pinnedShortcuts", 's'), ("monoSystem", 'b'),
     ("folderStyle", 'i'),
     ("iconGestures", 's'), ("iconGestureDot", 'b'),
+    ("hiddenLock", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1281,6 +1282,23 @@ mod tests {
         for bad in [
             "# Mora Launcher backup\nsearchSettings=i:1\n",
             "# Mora Launcher backup\nsearchCalendar=s:ya\n",
+        ] {
+            assert!(validate_backup(bad).starts_with("ERR:"),
+                    "{}", bad);
+        }
+    }
+
+    #[test]
+    fn hidden_lock_backup() {
+        // v1.62 (Fase 3.2): toggle kunci aplikasi tersembunyi
+        // ikut backup; backup lama tanpa kunci ini OK.
+        let out = validate_backup(
+            "# Mora Launcher backup\nhiddenLock=b:true\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("hiddenLock=b:true"), "{}", out);
+        for bad in [
+            "# Mora Launcher backup\nhiddenLock=i:1\n",
+            "# Mora Launcher backup\nhiddenLock=s:ya\n",
         ] {
             assert!(validate_backup(bad).starts_with("ERR:"),
                     "{}", bad);
