@@ -1081,7 +1081,7 @@ public class BubbleService extends Service {
             handler.postDelayed(() -> {
                 if (!b.removed && b.expanded
                         && gen == b.toggleGen) {
-                    restoreBounds(b);
+                    restoreBounds(b, gen);
                 }
             }, 420);
         });
@@ -1123,13 +1123,21 @@ public class BubbleService extends Service {
             // TaskId belum tercache: baca sekali di
             // background lalu minimize, UI sudah berubah.
             String q = CoreLogic.bubbleTaskScript(b.pkg);
-            if (q == null) return;
+            if (q == null) {
+                failMinimize(b, restore, gen);
+                return;
+            }
             runRoot(q, out -> {
                 if (b.removed || gen != b.toggleGen) return;
                 int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
                 if (task != null && task[0] > 0) {
                     b.taskId = task[0];
                     minimizeTaskOffscreen(b, restore, 0, gen);
+                } else {
+                    // Minimize sangat cepat sesudah buka
+                    // pertama: task belum terbaca, pulihkan
+                    // UI + toast, jangan gagal diam-diam.
+                    failMinimize(b, restore, gen);
                 }
             });
             return;
@@ -1137,12 +1145,28 @@ public class BubbleService extends Service {
         minimizeTaskOffscreen(b, restore, 0, gen);
     }
 
+    /** Minimize gagal: UI dipulihkan utuh + toast jujur. */
+    private void failMinimize(Bubble b, int[] restore, int gen) {
+        if (b.removed || gen != b.toggleGen) return;
+        b.expanded = true;
+        activeBubble = b;
+        b.bounds = restore;
+        showBubbleBar(b);
+        showHandle(b);
+        updateBubbleState(b);
+        toast("Minimize " + b.label
+                + " gagal, panel tetap tampil");
+    }
+
     private void minimizeTaskOffscreen(Bubble b, int[] restore,
                                        int attempt, int gen) {
         String script = CoreLogic.bubbleMinimizeAttemptScript(
                 b.pkg, b.taskId, attempt, screenW, screenH,
                 restore[0], restore[1], restore[2], restore[3]);
-        if (script == null) return;
+        if (script == null) {
+            failMinimize(b, restore, gen);
+            return;
+        }
         runRoot(script, out -> {
             if (b.removed || b.expanded
                     || gen != b.toggleGen) return;
@@ -1229,13 +1253,17 @@ public class BubbleService extends Service {
             }
             if (target == null) return;
             final Bubble b = target;
+            final int gen = b.toggleGen;
             if (!handleWatchBusy) {
                 String script = CoreLogic.bubbleTaskScript(b.pkg);
                 if (script != null) {
                     handleWatchBusy = true;
                     runRoot(script, out -> {
                         handleWatchBusy = false;
-                        if (b.removed || !b.expanded) return;
+                        // v1.82: minimize lalu buka lagi cepat,
+                        // hasil watch lama tidak collapse panel baru.
+                        if (b.removed || !b.expanded
+                                || gen != b.toggleGen) return;
                         int[] task = CoreLogic
                                 .parseBubbleTask(out, b.pkg);
                         // Ketat v1.81: hanya visible=false
@@ -1511,11 +1539,14 @@ public class BubbleService extends Service {
         }
     }
 
-    private void restoreBounds(Bubble b) {
+    private void restoreBounds(Bubble b, int gen) {
         String script = CoreLogic.bubbleTaskScript(b.pkg);
         if (script == null) return;
         runRoot(script, out -> {
-            if (b.removed) return;
+            // v1.82: callback basi sesudah minimize/toggle
+            // tidak boleh resize panel kembali tampil.
+            if (b.removed || !b.expanded
+                    || gen != b.toggleGen) return;
             int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
             if (task != null && task[0] < 0 && task[5] == 1) {
                 // ROM menolak freeform: fullscreen nyata,

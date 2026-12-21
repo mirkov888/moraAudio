@@ -1,3 +1,7 @@
+## v1.82
+
+- Patch audit v1.81: header drawer reset saat hasil pencarian kosong, guard generasi handleWatch + restoreBounds bubble, minimize cepat yang gagal memulihkan UI + toast.
+
 ## v1.81
 - Patch audit v1.80: offset header drawer kontinu mengikuti
   scroll grid (tidak hilang mendadak separuh saat melewati

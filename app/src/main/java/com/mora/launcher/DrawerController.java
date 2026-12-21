@@ -704,7 +704,11 @@ final class DrawerController {
         // utuh lagi (sebelumnya grid tertinggal di posisi
         // scroll lama, hasil pencarian terpotong header).
         boolean searchingNow = !q.isEmpty();
-        if (searchingNow && searchWasEmpty) scrollDrawerTop();
+        // v1.82: hasil kosong juga reset header. Tanpa ini
+        // header yang sudah INVISIBLE karena scroll tetap
+        // hilang, label kosong + Cari di web ikut lenyap.
+        if ((searchingNow && searchWasEmpty)
+                || host.filtered().isEmpty()) scrollDrawerTop();
         searchWasEmpty = !searchingNow;
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
@@ -825,7 +829,12 @@ final class DrawerController {
         int headerH = drawerHeader.getHeight();
         if (headerH <= 0) return;
         View first = drawerGrid.getChildAt(0);
-        if (first == null) return;
+        if (first == null) {
+            // Grid kosong: header wajib utuh lagi.
+            drawerHeader.setTranslationY(0f);
+            drawerHeader.setVisibility(View.VISIBLE);
+            return;
+        }
         int rowPitch = first.getHeight()
                 + drawerGrid.getVerticalSpacing();
         float ty = CoreLogic.drawerHeaderTranslation(
