@@ -12,10 +12,13 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
+import android.media.Rating;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -27,6 +30,7 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.List;
@@ -38,9 +42,10 @@ import java.util.concurrent.Executors;
  * judul, artis, tombol sebelumnya/putar-jeda/berikutnya, dan bar
  * progres tipis dari sesi media aktif, memakai notification
  * listener yang sudah ada (DotService) sebagai komponen akses
- * MediaSessionManager. Ketuk kartu membuka aplikasi pemutarnya
- * (sessionActivity); tanpa sesi aktif kartu tidak tampil sama
- * sekali dan tidak memakan ruang.
+ * MediaSessionManager. Ketuk kartu membuka kontrol tambahan
+ * (shuffle, repeat, seek, favorit, mute, buka pemutar), ketuk
+ * lagi menciutkan; tekan lama membuka aplikasi pemutarnya.
+ * Tanpa sesi aktif kartu tidak tampil sama sekali.
  *
  * Toggle "Kartu media" (glanceMedia, default mati): class ini
  * hanya dibuat/dipasang saat toggle menyala, jadi toggle mati =
@@ -92,6 +97,25 @@ final class GlanceMediaCard {
     private ControlButton prevBtn, playBtn, nextBtn;
     private LinearLayout progressBar;
     private View progressFill, progressSpacer;
+    // Ekspansi v1.86: kontrol tambahan, hanya tampil saat
+    // kartu diketuk; ketuk lagi menciutkan.
+    private LinearLayout extraRow;
+    private SeekBar seekBar;
+    private TextView seekPosView, seekDurView;
+    private ControlButton shuffleBtn, repeatBtn, favoriteBtn,
+            muteBtn, openBtn;
+    private boolean expanded = false;
+    private boolean seekDragging = false;
+    // Mode shuffle/repeat tidak terbaca dari framework
+    // MediaController (hanya MediaControllerCompat); ikon
+    // mengikuti ketukan terakhir di kartu ini.
+    private int shuffleMode = 0; // 0 mati, 1 semua
+    private int repeatMode = 0; // 0 mati, 2 semua, 1 satu lagu
+    private boolean favoriteOn = false;
+    private PlaybackState.CustomAction shuffleAction,
+            repeatAction, favoriteAction;
+    private boolean shuffleSupported = false,
+            repeatSupported = false, favoriteSupported = false;
 
     private MediaSessionManager sessionManager;
     private ComponentName listenerComponent;
@@ -178,8 +202,13 @@ final class GlanceMediaCard {
         root.setPadding(host.dp(12), host.dp(10),
                 host.dp(12), host.dp(10));
         root.setVisibility(View.GONE);
-        root.setContentDescription("Kartu media");
-        root.setOnClickListener(v -> openPlayer());
+        root.setContentDescription(
+                "Kartu media, ketuk untuk kontrol tambahan");
+        root.setOnClickListener(v -> toggleExpanded());
+        root.setOnLongClickListener(v -> {
+            openPlayer();
+            return true;
+        });
 
         accessRow = host.text(
                 "Aktifkan akses notifikasi untuk kartu media",
@@ -286,6 +315,90 @@ final class GlanceMediaCard {
         barLp.topMargin = host.dp(10);
         root.addView(progressBar, barLp);
 
+        // Ekspansi v1.86: seek + shuffle/repeat/favorit/mute/
+        // buka pemutar. Awalnya ciut (GONE), ketuk kartu untuk
+        // membuka, ketuk lagi untuk menciutkan.
+        extraRow = new LinearLayout(a);
+        extraRow.setOrientation(LinearLayout.VERTICAL);
+        extraRow.setVisibility(View.GONE);
+
+        LinearLayout seekRow = new LinearLayout(a);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        seekPosView = host.text("0:00", 12,
+                Color.argb(200, 255, 255, 255), false);
+        seekDurView = host.text("0:00", 12,
+                Color.argb(200, 255, 255, 255), false);
+        seekBar = new SeekBar(a);
+        seekBar.setMax(1000);
+        seekBar.setContentDescription("Geser posisi lagu");
+        try {
+            seekBar.getProgressDrawable().setTint(
+                    host.accentColor());
+            seekBar.getThumb().setTint(host.accentColor());
+        } catch (Exception ignored) { }
+        seekBar.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(
+                    SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser && durationMs > 0) {
+                    seekPosView.setText(formatTime(
+                            seekPositionMs(progress, durationMs)));
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                seekDragging = true;
+            }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                seekDragging = false;
+                if (controller != null && durationMs > 0) {
+                    try {
+                        controller.getTransportControls().seekTo(
+                                seekPositionMs(bar.getProgress(),
+                                        durationMs));
+                    } catch (Exception ignored) { }
+                }
+            }
+        });
+        seekRow.addView(seekPosView);
+        LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        seekLp.leftMargin = host.dp(8);
+        seekLp.rightMargin = host.dp(8);
+        seekRow.addView(seekBar, seekLp);
+        seekRow.addView(seekDurView);
+        extraRow.addView(seekRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout extraBtns = new LinearLayout(a);
+        extraBtns.setOrientation(LinearLayout.HORIZONTAL);
+        extraBtns.setGravity(Gravity.CENTER);
+        shuffleBtn = extraButton(3, "Shuffle (acak)",
+                v -> toggleShuffle());
+        repeatBtn = extraButton(4, "Ulangi",
+                v -> cycleRepeat());
+        favoriteBtn = extraButton(5, "Favorit",
+                v -> toggleFavorite());
+        muteBtn = extraButton(6, "Bisukan suara",
+                v -> toggleMute());
+        openBtn = extraButton(7, "Buka pemutar",
+                v -> openPlayer());
+        extraBtns.addView(shuffleBtn);
+        extraBtns.addView(repeatBtn);
+        extraBtns.addView(favoriteBtn);
+        extraBtns.addView(muteBtn);
+        extraBtns.addView(openBtn);
+        LinearLayout.LayoutParams btnsLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnsLp.topMargin = host.dp(6);
+        extraRow.addView(extraBtns, btnsLp);
+        root.addView(extraRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -293,19 +406,34 @@ final class GlanceMediaCard {
         parent.addView(root, index, lp);
     }
 
-    // v1.85: tombol lingkaran aksen + ikon vektor digambar
-    // sendiri (tanpa glyph font), target sentuh besar:
-    // putar/jeda 56dp lingkaran aksen penuh, sebelum/berikut
-    // 48dp lingkaran translusen. Tekan = mengecil halus.
+    // Tombol media simple (v1.86): ikon vektor bersih tanpa
+    // lingkaran besar mencolok; putar/jeda aksen kecil 44dp,
+    // sebelum/berikut 40dp ikon saja. Tekan = mengecil halus.
     private ControlButton controlButton(int kind, String desc,
             View.OnClickListener click) {
         ControlButton b = new ControlButton(host.activity(), kind);
         b.setContentDescription(desc);
         b.setOnClickListener(click);
-        int size = host.dp(kind == 1 ? 56 : 48);
+        int size = host.dp(kind == 1 ? 44 : 40);
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(size, size);
         lp.leftMargin = host.dp(kind == 0 ? 2 : 6);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    // Tombol ekspansi 44dp ikon saja; aktif = ikon aksen +
+    // titik kecil di bawah (setActive di ControlButton).
+    private ControlButton extraButton(int kind, String desc,
+            View.OnClickListener click) {
+        ControlButton b = new ControlButton(host.activity(), kind);
+        b.setContentDescription(desc);
+        b.setOnClickListener(click);
+        int size = host.dp(44);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(size, size);
+        lp.leftMargin = host.dp(4);
+        lp.rightMargin = host.dp(4);
         b.setLayoutParams(lp);
         return b;
     }
@@ -315,6 +443,9 @@ final class GlanceMediaCard {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
         private boolean playingIcon = false;
+        private boolean activeIcon = false;
+        private boolean badgeOne = false;
+        private boolean mutedIcon = false;
 
         ControlButton(Context ctx, int kind) {
             super(ctx);
@@ -325,6 +456,15 @@ final class GlanceMediaCard {
 
         void setPlaying(boolean p) {
             if (playingIcon != p) { playingIcon = p; invalidate(); }
+        }
+        void setActive(boolean a) {
+            if (activeIcon != a) { activeIcon = a; invalidate(); }
+        }
+        void setBadgeOne(boolean b) {
+            if (badgeOne != b) { badgeOne = b; invalidate(); }
+        }
+        void setMuted(boolean m) {
+            if (mutedIcon != m) { mutedIcon = m; invalidate(); }
         }
 
         @Override public boolean onTouchEvent(
@@ -348,53 +488,199 @@ final class GlanceMediaCard {
         @Override protected void onDraw(Canvas c) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
             float r = Math.min(cx, cy);
-            // Lingkaran: aksen penuh untuk putar/jeda,
-            // translusen untuk sebelum/berikut.
+            float u = r / 22f; // satuan ikon relatif
+            int iconColor = activeIcon ? host.accentColor()
+                    : Color.WHITE;
+            if (kind == 1) {
+                // Putar/jeda: lingkaran aksen kecil saja.
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(host.accentColor());
+                c.drawCircle(cx, cy, r - host.dp(2), paint);
+                paint.setColor(Color.WHITE);
+                if (playingIcon) {
+                    float bw = 4.5f * u, bh = 14f * u, gap = 3.5f * u;
+                    c.drawRoundRect(cx - gap - bw, cy - bh / 2,
+                            cx - gap, cy + bh / 2, 2f * u, 2f * u,
+                            paint);
+                    c.drawRoundRect(cx + gap, cy - bh / 2,
+                            cx + gap + bw, cy + bh / 2, 2f * u,
+                            2f * u, paint);
+                } else {
+                    path.reset();
+                    path.moveTo(cx - 5.5f * u, cy - 8.5f * u);
+                    path.lineTo(cx - 5.5f * u, cy + 8.5f * u);
+                    path.lineTo(cx + 9f * u, cy);
+                    path.close();
+                    c.drawPath(path, paint);
+                }
+                return;
+            }
+            paint.setColor(iconColor);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(kind == 1 ? host.accentColor()
-                    : Color.argb(46, 255, 255, 255));
-            c.drawCircle(cx, cy, r, paint);
-            if (kind != 1) {
+            if (kind == 0 || kind == 2) {
+                // Sebelum/berikut: balok + segitiga, tanpa lingkaran.
+                float dir = kind == 0 ? -1f : 1f;
+                float barX = cx + dir * 8f * u;
+                c.drawRoundRect(Math.min(barX, barX + dir * 3.5f * u),
+                        cy - 8f * u,
+                        Math.max(barX, barX + dir * 3.5f * u),
+                        cy + 8f * u, 1.8f * u, 1.8f * u, paint);
+                path.reset();
+                path.moveTo(cx + dir * 5f * u, cy - 8.5f * u);
+                path.lineTo(cx + dir * 5f * u, cy + 8.5f * u);
+                path.lineTo(cx - dir * 8f * u, cy);
+                path.close();
+                c.drawPath(path, paint);
+            } else if (kind == 3) {
+                // Shuffle: dua panah bersilang.
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(host.dp(1));
-                paint.setColor(Color.argb(70, 255, 255, 255));
-                c.drawCircle(cx, cy, r - host.dp(0.5f), paint);
+                paint.setStrokeWidth(2.4f * u);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                path.reset();
+                path.moveTo(cx - 10f * u, cy - 6f * u);
+                path.cubicTo(cx - 2f * u, cy - 6f * u,
+                        cx + 2f * u, cy + 6f * u,
+                        cx + 8f * u, cy + 6f * u);
+                c.drawPath(path, paint);
+                path.reset();
+                path.moveTo(cx - 10f * u, cy + 6f * u);
+                path.cubicTo(cx - 2f * u, cy + 6f * u,
+                        cx + 2f * u, cy - 6f * u,
+                        cx + 8f * u, cy - 6f * u);
+                c.drawPath(path, paint);
+                paint.setStyle(Paint.Style.FILL);
+                arrowHead(c, cx + 11f * u, cy + 6f * u, u);
+                arrowHead(c, cx + 11f * u, cy - 6f * u, u);
+            } else if (kind == 4) {
+                // Repeat: dua panah membentuk lingkaran.
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2.4f * u);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                path.reset();
+                path.moveTo(cx - 9f * u, cy + 2f * u);
+                path.cubicTo(cx - 9f * u, cy - 7f * u,
+                        cx - 3f * u, cy - 9f * u,
+                        cx + 6f * u, cy - 9f * u);
+                c.drawPath(path, paint);
+                path.reset();
+                path.moveTo(cx + 9f * u, cy - 2f * u);
+                path.cubicTo(cx + 9f * u, cy + 7f * u,
+                        cx + 3f * u, cy + 9f * u,
+                        cx - 6f * u, cy + 9f * u);
+                c.drawPath(path, paint);
+                paint.setStyle(Paint.Style.FILL);
+                arrowHead(c, cx + 10f * u, cy - 9f * u, u);
+                // Panah bawah menghadap kiri.
+                path.reset();
+                path.moveTo(cx - 11f * u, cy + 9f * u);
+                path.lineTo(cx - 5f * u, cy + 5.5f * u);
+                path.lineTo(cx - 5f * u, cy + 12.5f * u);
+                path.close();
+                c.drawPath(path, paint);
+                if (badgeOne) {
+                    paint.setTextSize(11f * u);
+                    paint.setFakeBoldText(true);
+                    paint.setTextAlign(Paint.Align.CENTER);
+                    c.drawText("1", cx, cy + 4f * u, paint);
+                    paint.setFakeBoldText(false);
+                }
+            } else if (kind == 5) {
+                // Favorit: hati, terisi bila aktif.
+                path.reset();
+                path.moveTo(cx, cy + 10f * u);
+                path.cubicTo(cx - 13f * u, cy + 1f * u,
+                        cx - 10f * u, cy - 10f * u,
+                        cx - 4.5f * u, cy - 10f * u);
+                path.cubicTo(cx - 1.5f * u, cy - 10f * u,
+                        cx, cy - 7f * u, cx, cy - 5f * u);
+                path.cubicTo(cx, cy - 7f * u,
+                        cx + 1.5f * u, cy - 10f * u,
+                        cx + 4.5f * u, cy - 10f * u);
+                path.cubicTo(cx + 10f * u, cy - 10f * u,
+                        cx + 13f * u, cy + 1f * u,
+                        cx, cy + 10f * u);
+                path.close();
+                if (activeIcon) {
+                    c.drawPath(path, paint);
+                } else {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(2.2f * u);
+                    paint.setStrokeJoin(Paint.Join.ROUND);
+                    c.drawPath(path, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                }
+            } else if (kind == 6) {
+                // Mute/unmute: speaker + gelombang atau silang.
+                path.reset();
+                path.moveTo(cx - 10f * u, cy - 3.5f * u);
+                path.lineTo(cx - 5f * u, cy - 3.5f * u);
+                path.lineTo(cx + 1f * u, cy - 9f * u);
+                path.lineTo(cx + 1f * u, cy + 9f * u);
+                path.lineTo(cx - 5f * u, cy + 3.5f * u);
+                path.lineTo(cx - 10f * u, cy + 3.5f * u);
+                path.close();
+                c.drawPath(path, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2.2f * u);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                if (mutedIcon) {
+                    c.drawLine(cx + 5f * u, cy - 5f * u,
+                            cx + 11f * u, cy + 5f * u, paint);
+                    c.drawLine(cx + 11f * u, cy - 5f * u,
+                            cx + 5f * u, cy + 5f * u, paint);
+                } else {
+                    path.reset();
+                    path.moveTo(cx + 5f * u, cy - 5f * u);
+                    path.cubicTo(cx + 8f * u, cy - 2f * u,
+                            cx + 8f * u, cy + 2f * u,
+                            cx + 5f * u, cy + 5f * u);
+                    c.drawPath(path, paint);
+                    path.reset();
+                    path.moveTo(cx + 8.5f * u, cy - 8f * u);
+                    path.cubicTo(cx + 12.5f * u, cy - 3f * u,
+                            cx + 12.5f * u, cy + 3f * u,
+                            cx + 8.5f * u, cy + 8f * u);
+                    c.drawPath(path, paint);
+                }
+                paint.setStyle(Paint.Style.FILL);
+            } else if (kind == 7) {
+                // Buka pemutar: panah keluar kotak.
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2.4f * u);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                path.reset();
+                path.moveTo(cx + 3f * u, cy - 10f * u);
+                path.lineTo(cx + 10f * u, cy - 10f * u);
+                path.lineTo(cx + 10f * u, cy - 3f * u);
+                c.drawPath(path, paint);
+                c.drawLine(cx + 10f * u, cy - 10f * u,
+                        cx - 1f * u, cy + 1f * u, paint);
+                path.reset();
+                path.moveTo(cx + 6f * u, cy + 4f * u);
+                path.lineTo(cx + 6f * u, cy + 10f * u);
+                path.lineTo(cx - 10f * u, cy + 10f * u);
+                path.lineTo(cx - 10f * u, cy - 6f * u);
+                path.lineTo(cx - 4f * u, cy - 6f * u);
+                c.drawPath(path, paint);
                 paint.setStyle(Paint.Style.FILL);
             }
-            paint.setColor(Color.WHITE);
-            float u = r / 28f; // satuan ikon relatif jari-jari
-            if (kind == 1 && playingIcon) {
-                // Jeda: dua balok membulat.
-                float bw = 5.5f * u, bh = 17f * u, gap = 4.5f * u;
-                c.drawRoundRect(cx - gap - bw, cy - bh / 2,
-                        cx - gap, cy + bh / 2, 2.5f * u, 2.5f * u,
-                        paint);
-                c.drawRoundRect(cx + gap, cy - bh / 2,
-                        cx + gap + bw, cy + bh / 2, 2.5f * u,
-                        2.5f * u, paint);
-            } else if (kind == 1) {
-                // Putar: segitiga sedikit digeser kanan (optik).
-                path.reset();
-                path.moveTo(cx - 6.5f * u, cy - 10f * u);
-                path.lineTo(cx - 6.5f * u, cy + 10f * u);
-                path.lineTo(cx + 10.5f * u, cy);
-                path.close();
-                c.drawPath(path, paint);
-            } else {
-                // Sebelum/berikut: balok + segitiga menghadap arah.
-                float dir = kind == 0 ? -1f : 1f;
-                float barX = cx + dir * 9f * u;
-                c.drawRoundRect(Math.min(barX, barX + dir * 4f * u),
-                        cy - 9f * u,
-                        Math.max(barX, barX + dir * 4f * u),
-                        cy + 9f * u, 2f * u, 2f * u, paint);
-                path.reset();
-                path.moveTo(cx + dir * 6f * u, cy - 9.5f * u);
-                path.lineTo(cx + dir * 6f * u, cy + 9.5f * u);
-                path.lineTo(cx - dir * 8.5f * u, cy);
-                path.close();
-                c.drawPath(path, paint);
+            if (activeIcon && kind >= 3 && kind <= 5) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(host.accentColor());
+                c.drawCircle(cx, getHeight() - host.dp(5),
+                        host.dp(2), paint);
             }
+        }
+
+        private void arrowHead(Canvas c, float tipX, float tipY,
+                float u) {
+            path.reset();
+            path.moveTo(tipX, tipY);
+            path.lineTo(tipX - 6f * u, tipY - 3.5f * u);
+            path.lineTo(tipX - 6f * u, tipY + 3.5f * u);
+            path.close();
+            c.drawPath(path, paint);
         }
     }
 
@@ -553,6 +839,11 @@ final class GlanceMediaCard {
         if (controller == next) return;
         unregisterCallback();
         controller = next;
+        expanded = false;
+        shuffleMode = 0;
+        repeatMode = 0;
+        favoriteOn = false;
+        if (extraRow != null) extraRow.setVisibility(View.GONE);
         // Ganti pemutar: sampul lama tidak berlaku lagi.
         coverKey = null;
         releaseCover();
@@ -630,6 +921,7 @@ final class GlanceMediaCard {
         }
         playBtn.setPlaying(playing);
         playBtn.setContentDescription(playing ? "Jeda" : "Putar");
+        refreshExtraSupport(state, meta);
         loadCover(meta, title, artist);
         showMedia();
         updateProgress();
@@ -651,9 +943,11 @@ final class GlanceMediaCard {
 
     private void showAccessRow() {
         stopProgress();
+        expanded = false;
         accessRow.setVisibility(View.VISIBLE);
         mediaRow.setVisibility(View.GONE);
         progressBar.setVisibility(View.GONE);
+        if (extraRow != null) extraRow.setVisibility(View.GONE);
         root.setVisibility(View.VISIBLE);
     }
 
@@ -668,6 +962,8 @@ final class GlanceMediaCard {
     private void hideCard() {
         stopProgress();
         playing = false;
+        expanded = false;
+        if (extraRow != null) extraRow.setVisibility(View.GONE);
         releaseCover();
         coverKey = null;
         if (coverView != null) coverView.setImageBitmap(null);
@@ -682,6 +978,216 @@ final class GlanceMediaCard {
             if (playing) controller.getTransportControls().pause();
             else controller.getTransportControls().play();
         } catch (Exception ignored) { }
+    }
+
+
+    // ---------- Ekspansi v1.86 ----------
+
+    private void toggleExpanded() {
+        if (controller == null || extraRow == null) return;
+        expanded = !expanded;
+        if (expanded) {
+            refreshMuteIcon();
+            extraRow.setVisibility(View.VISIBLE);
+            extraRow.setAlpha(0f);
+            extraRow.setTranslationY(-host.dp(8));
+            extraRow.animate().alpha(1f).translationY(0f)
+                    .setDuration(180).start();
+            updateProgress();
+        } else {
+            extraRow.animate().alpha(0f)
+                    .translationY(-host.dp(8)).setDuration(140)
+                    .withEndAction(() -> {
+                        if (!expanded) {
+                            extraRow.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    }
+
+    /** Deteksi dukungan shuffle/repeat/favorit dari action bit
+     *  compat + custom action sesi; tidak didukung = tombol
+     *  redup nonaktif, jujur. */
+    private void refreshExtraSupport(PlaybackState state,
+            MediaMetadata meta) {
+        long actions = state == null ? 0L : state.getActions();
+        shuffleAction = repeatAction = favoriteAction = null;
+        if (state != null) {
+            try {
+                for (PlaybackState.CustomAction ca
+                        : state.getCustomActions()) {
+                    if (ca == null) continue;
+                    String id = ca.getAction() == null ? ""
+                            : ca.getAction();
+                    String name = ca.getName() == null ? ""
+                            : ca.getName().toString();
+                    if (shuffleAction == null
+                            && isShuffleAction(id, name)) {
+                        shuffleAction = ca;
+                    } else if (repeatAction == null
+                            && isRepeatAction(id, name)) {
+                        repeatAction = ca;
+                    } else if (favoriteAction == null
+                            && isFavoriteAction(id, name)) {
+                        favoriteAction = ca;
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        // Bit compat PlaybackStateCompat: shuffle 2097152,
+        // repeat 262144 (framework tidak punya konstanta ini).
+        shuffleSupported = shuffleAction != null
+                || (actions & 2097152L) != 0
+                || (actions & 524288L) != 0;
+        repeatSupported = repeatAction != null
+                || (actions & 262144L) != 0;
+        boolean ratingSupported = (actions
+                & PlaybackState.ACTION_SET_RATING) != 0;
+        favoriteSupported = favoriteAction != null
+                || ratingSupported;
+        if (meta != null) {
+            try {
+                Rating r = meta.getRating(
+                        MediaMetadata.METADATA_KEY_USER_RATING);
+                if (r == null) {
+                    r = meta.getRating(
+                            MediaMetadata.METADATA_KEY_RATING);
+                }
+                if (r != null && r.isRated()) {
+                    favoriteOn = r.hasHeart() || r.isThumbUp();
+                }
+            } catch (Exception ignored) { }
+        }
+        if (shuffleBtn != null) {
+            setButtonEnabled(shuffleBtn, shuffleSupported);
+            shuffleBtn.setActive(shuffleMode != 0);
+            setButtonEnabled(repeatBtn, repeatSupported);
+            repeatBtn.setActive(repeatMode != 0);
+            repeatBtn.setBadgeOne(repeatMode == 1);
+            setButtonEnabled(favoriteBtn, favoriteSupported);
+            favoriteBtn.setActive(favoriteOn);
+            boolean seekOk = durationMs > 0 && (actions
+                    & PlaybackState.ACTION_SEEK_TO) != 0;
+            seekBar.setEnabled(seekOk);
+            seekBar.setAlpha(seekOk ? 1f : 0.35f);
+            seekDurView.setText(formatTime(durationMs));
+            refreshMuteIcon();
+        }
+    }
+
+    private void toggleShuffle() {
+        if (controller == null || !shuffleSupported) return;
+        shuffleMode = nextShuffleMode(shuffleMode);
+        try {
+            if (shuffleAction != null) {
+                controller.getTransportControls()
+                        .sendCustomAction(shuffleAction, null);
+            } else {
+                Bundle b = new Bundle();
+                b.putInt("android.support.v4.media.session.action"
+                        + ".ARGUMENT_SHUFFLE_MODE", shuffleMode);
+                controller.getTransportControls().sendCustomAction(
+                        "android.support.v4.media.session.action"
+                                + ".SET_SHUFFLE_MODE", b);
+            }
+        } catch (Exception ignored) { }
+        shuffleBtn.setActive(shuffleMode != 0);
+        shuffleBtn.setContentDescription(shuffleMode != 0
+                ? "Shuffle aktif" : "Shuffle mati");
+    }
+
+    private void cycleRepeat() {
+        if (controller == null || !repeatSupported) return;
+        repeatMode = nextRepeatMode(repeatMode);
+        try {
+            if (repeatAction != null) {
+                controller.getTransportControls()
+                        .sendCustomAction(repeatAction, null);
+            } else {
+                Bundle b = new Bundle();
+                b.putInt("android.support.v4.media.session.action"
+                        + ".ARGUMENT_REPEAT_MODE", repeatMode);
+                controller.getTransportControls().sendCustomAction(
+                        "android.support.v4.media.session.action"
+                                + ".SET_REPEAT_MODE", b);
+            }
+        } catch (Exception ignored) { }
+        repeatBtn.setActive(repeatMode != 0);
+        repeatBtn.setBadgeOne(repeatMode == 1);
+        repeatBtn.setContentDescription(repeatMode == 2
+                ? "Ulangi semua" : repeatMode == 1
+                ? "Ulangi satu lagu" : "Ulangi mati");
+    }
+
+    private void toggleFavorite() {
+        if (controller == null || !favoriteSupported) return;
+        favoriteOn = !favoriteOn;
+        try {
+            if (favoriteAction != null) {
+                controller.getTransportControls()
+                        .sendCustomAction(favoriteAction, null);
+            } else {
+                int type = controller.getRatingType();
+                Rating r = type == Rating.RATING_THUMB_UP_DOWN
+                        ? Rating.newThumbRating(favoriteOn)
+                        : Rating.newHeartRating(favoriteOn);
+                controller.getTransportControls().setRating(r);
+            }
+        } catch (Exception ignored) { }
+        favoriteBtn.setActive(favoriteOn);
+        favoriteBtn.setContentDescription(favoriteOn
+                ? "Favorit aktif" : "Favorit");
+    }
+
+    private AudioManager audioManager() {
+        try {
+            return (AudioManager) host.activity()
+                    .getSystemService(Context.AUDIO_SERVICE);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private boolean isMutedNow() {
+        AudioManager am = audioManager();
+        if (am == null) return false;
+        try {
+            return am.isStreamMute(AudioManager.STREAM_MUSIC)
+                    || am.getStreamVolume(
+                            AudioManager.STREAM_MUSIC) == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void refreshMuteIcon() {
+        if (muteBtn == null) return;
+        boolean muted = isMutedNow();
+        muteBtn.setMuted(muted);
+        muteBtn.setActive(muted);
+        muteBtn.setContentDescription(muted
+                ? "Nyalakan suara" : "Bisukan suara");
+    }
+
+    private void toggleMute() {
+        AudioManager am = audioManager();
+        if (am == null) return;
+        try {
+            if (am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_UNMUTE, 0);
+            } else if (am.getStreamVolume(
+                    AudioManager.STREAM_MUSIC) == 0) {
+                int max = am.getStreamMaxVolume(
+                        AudioManager.STREAM_MUSIC);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                        Math.max(1, max / 4), 0);
+            } else {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_MUTE, 0);
+            }
+        } catch (Exception ignored) { }
+        refreshMuteIcon();
     }
 
     private void openPlayer() {
@@ -736,6 +1242,11 @@ final class GlanceMediaCard {
         spacerLp.weight = 1f - frac;
         progressFill.setLayoutParams(fillLp);
         progressSpacer.setLayoutParams(spacerLp);
+        if (expanded && seekBar != null && !seekDragging) {
+            seekBar.setProgress(Math.round(frac * 1000f));
+            seekPosView.setText(formatTime(Math.max(0L, pos)));
+            seekDurView.setText(formatTime(durationMs));
+        }
     }
 
     // ---------- Sampul ----------
@@ -836,5 +1347,58 @@ final class GlanceMediaCard {
         if (positionMs < 0 || durationMs <= 0) return 0f;
         float f = (float) positionMs / (float) durationMs;
         return Math.max(0f, Math.min(1f, f));
+    }
+
+    static int nextShuffleMode(int mode) {
+        return mode == 0 ? 1 : 0;
+    }
+
+    /** Siklus repeat: mati -> semua -> satu lagu -> mati. */
+    static int nextRepeatMode(int mode) {
+        if (mode == 0) return 2;
+        if (mode == 2) return 1;
+        return 0;
+    }
+
+    static long seekPositionMs(int progress1000, long durationMs) {
+        if (durationMs <= 0) return 0L;
+        int p = Math.max(0, Math.min(1000, progress1000));
+        return durationMs * p / 1000L;
+    }
+
+    static String formatTime(long ms) {
+        if (ms <= 0) return "0:00";
+        long totalSec = ms / 1000L;
+        long h = totalSec / 3600L;
+        long m = (totalSec % 3600L) / 60L;
+        long sec = totalSec % 60L;
+        if (h > 0) {
+            return h + ":" + (m < 10 ? "0" : "") + m + ":"
+                    + (sec < 10 ? "0" : "") + sec;
+        }
+        return m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+
+    private static boolean containsAny(String hay, String... needles) {
+        String h = hay == null ? "" : hay.toLowerCase();
+        for (String n : needles) if (h.contains(n)) return true;
+        return false;
+    }
+
+    static boolean isShuffleAction(String id, String name) {
+        return containsAny(id, "shuffle")
+                || containsAny(name, "shuffle", "acak");
+    }
+
+    static boolean isRepeatAction(String id, String name) {
+        return containsAny(id, "repeat")
+                || containsAny(name, "repeat", "ulangi");
+    }
+
+    static boolean isFavoriteAction(String id, String name) {
+        return containsAny(id, "favorite", "favourite", "like",
+                "heart", "rating")
+                || containsAny(name, "favorite", "favourite",
+                        "like", "suka", "favorit");
     }
 }

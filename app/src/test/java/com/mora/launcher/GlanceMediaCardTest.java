@@ -74,4 +74,36 @@ public class GlanceMediaCardTest {
         assertNull(CoreLogic.parseBackup(
                 "# Mora Launcher backup\ncols=i:5\n").error);
     }
+
+    @Test public void ekspansiShuffleRepeat() {
+        assertEquals(1, GlanceMediaCard.nextShuffleMode(0));
+        assertEquals(0, GlanceMediaCard.nextShuffleMode(1));
+        assertEquals(2, GlanceMediaCard.nextRepeatMode(0));
+        assertEquals(1, GlanceMediaCard.nextRepeatMode(2));
+        assertEquals(0, GlanceMediaCard.nextRepeatMode(1));
+    }
+
+    @Test public void seekDanWaktu() {
+        assertEquals(30000L,
+                GlanceMediaCard.seekPositionMs(500, 60000L));
+        assertEquals(60000L,
+                GlanceMediaCard.seekPositionMs(2000, 60000L));
+        assertEquals(0L, GlanceMediaCard.seekPositionMs(500, -1L));
+        assertEquals("0:00", GlanceMediaCard.formatTime(0L));
+        assertEquals("3:05", GlanceMediaCard.formatTime(185000L));
+        assertEquals("1:02:03",
+                GlanceMediaCard.formatTime(3723000L));
+    }
+
+    @Test public void deteksiCustomAction() {
+        assertTrue(GlanceMediaCard.isShuffleAction(
+                "com.example.SHUFFLE", ""));
+        assertTrue(GlanceMediaCard.isRepeatAction("", "Repeat"));
+        assertTrue(GlanceMediaCard.isFavoriteAction(
+                "toggle_favorite", ""));
+        assertTrue(GlanceMediaCard.isFavoriteAction("", "Suka"));
+        assertFalse(GlanceMediaCard.isShuffleAction(
+                "skip_next", "Berikutnya"));
+        assertFalse(GlanceMediaCard.isFavoriteAction(null, null));
+    }
 }

@@ -1,3 +1,17 @@
+## v1.86
+
+- Kartu media bisa diketuk untuk membuka kontrol tambahan
+  simple: shuffle, repeat (mati/semua/satu lagu), seek
+  dengan waktu posisi/durasi, favorit/like, mute/unmute,
+  dan buka pemutar; ketuk lagi menciutkan, tekan lama
+  membuka pemutar. Tombol yang tidak didukung sesi pemutar
+  tampil redup nonaktif (shuffle/repeat/favorit dari action
+  bit compat + custom action/rating sesi; mode awal
+  shuffle/repeat tidak terbaca dari framework, ikon
+  mengikuti ketukan terakhir). Tombol media diperkecil dan
+  disederhanakan: putar/jeda aksen kecil 44dp,
+  sebelum/berikut 40dp ikon saja tanpa lingkaran besar.
+
 ## v1.85
 
 - N3 kartu status Ekosistem Mora (toggle Settings > Ekosistem
