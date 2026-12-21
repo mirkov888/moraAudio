@@ -103,6 +103,9 @@ public class BubbleService extends Service {
         // launch/restore yang telat tidak boleh memunculkan
         // handle yatim lagi.
         boolean removed;
+        // v1.81 guard race tap: naik tiap toggle, callback
+        // root generasi lama diabaikan.
+        int toggleGen;
         View menu;
         int[] pendingBounds;
         long lastResizeMs;
@@ -136,8 +139,6 @@ public class BubbleService extends Service {
     private WindowManager.LayoutParams outlineLp;
     private boolean bubbleFramePending;
     private boolean handleFramePending;
-    private final java.util.Set<String> launchingKeys =
-            new java.util.HashSet<>();
     // v1.76 anti-lag buka/tutup: shell root persisten (su
     // tidak di-spawn ulang tiap ketuk), ikon di-cache (bar
     // tidak query PackageManager tiap tampil), settings
@@ -1035,12 +1036,14 @@ public class BubbleService extends Service {
      *  bounds menyusul di background. Itu yang membuang
      *  lag buka yang terasa. */
     private void launchBubble(Bubble b) {
-        if (!launchingKeys.add(b.pkg + "/" + b.cls)) return;
+        // v1.81: tanpa launchingKeys, ketuk buka-tutup-buka
+        // cepat tidak kehilangan ketukan terakhir; script
+        // root antre serial, callback basi dijaga toggleGen.
+        final int gen = ++b.toggleGen;
         boolean enable = !freeformSettingsDone;
         String script = CoreLogic.bubbleLaunchScript(
                 b.pkg, b.cls, enable);
         if (script == null) {
-            launchingKeys.remove(b.pkg + "/" + b.cls);
             toast("Bubble tidak valid untuk " + b.label);
             return;
         }
@@ -1061,8 +1064,8 @@ public class BubbleService extends Service {
         showHandle(b);
         handler.postDelayed(() -> bringBubbleToFront(b), 650);
         runRoot(script, out -> {
-            launchingKeys.remove(b.pkg + "/" + b.cls);
-            if (b.removed || !bubbles.contains(b)) return;
+            if (b.removed || !bubbles.contains(b)
+                    || gen != b.toggleGen) return;
             String marker = CoreLogic.profileMarker(out, "BUBBLE");
             if ("fail".equals(marker)) {
                 b.expanded = false;
@@ -1076,7 +1079,8 @@ public class BubbleService extends Service {
             // Verifikasi menyusul: bounds/taskId asli untuk
             // handle + deteksi ROM menolak freeform.
             handler.postDelayed(() -> {
-                if (!b.removed && b.expanded) {
+                if (!b.removed && b.expanded
+                        && gen == b.toggleGen) {
                     restoreBounds(b);
                 }
             }, 420);
@@ -1099,6 +1103,7 @@ public class BubbleService extends Service {
      *  gagal, UI dikembalikan dan dilaporkan jujur,
      *  tidak pernah jatuh ke HOME. */
     private void minimizeBubble(Bubble b) {
+        final int gen = ++b.toggleGen;
         if (b.bounds != null
                 && b.bounds[2] - b.bounds[0] > dp(80)) {
             saveBounds(b);
@@ -1120,32 +1125,34 @@ public class BubbleService extends Service {
             String q = CoreLogic.bubbleTaskScript(b.pkg);
             if (q == null) return;
             runRoot(q, out -> {
+                if (b.removed || gen != b.toggleGen) return;
                 int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
                 if (task != null && task[0] > 0) {
                     b.taskId = task[0];
-                    minimizeTaskOffscreen(b, restore, 0);
+                    minimizeTaskOffscreen(b, restore, 0, gen);
                 }
             });
             return;
         }
-        minimizeTaskOffscreen(b, restore, 0);
+        minimizeTaskOffscreen(b, restore, 0, gen);
     }
 
     private void minimizeTaskOffscreen(Bubble b, int[] restore,
-                                       int attempt) {
+                                       int attempt, int gen) {
         String script = CoreLogic.bubbleMinimizeAttemptScript(
                 b.pkg, b.taskId, attempt, screenW, screenH,
                 restore[0], restore[1], restore[2], restore[3]);
         if (script == null) return;
         runRoot(script, out -> {
-            if (b.removed || b.expanded) return;
+            if (b.removed || b.expanded
+                    || gen != b.toggleGen) return;
             int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
             if (CoreLogic.bubbleBoundsHidden(task, screenW,
                     screenH)) {
                 return; // tersembunyi total, terverifikasi
             }
             if (attempt < 7) {
-                minimizeTaskOffscreen(b, restore, attempt + 1);
+                minimizeTaskOffscreen(b, restore, attempt + 1, gen);
                 return;
             }
             // ROM menolak semua: pulihkan bounds asli dulu
@@ -1231,7 +1238,12 @@ public class BubbleService extends Service {
                         if (b.removed || !b.expanded) return;
                         int[] task = CoreLogic
                                 .parseBubbleTask(out, b.pkg);
-                        if (task == null || task[5] == 0) {
+                        // Ketat v1.81: hanya visible=false
+                        // eksplisit level Task, bukan tebakan
+                        // bukan-topResumed (panel bisa tetap
+                        // tampil di atas aplikasi lain).
+                        if (task == null || (task.length > 6
+                                && task[6] == 0)) {
                             b.expanded = false;
                             if (activeBubble == b) {
                                 activeBubble = null;

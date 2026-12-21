@@ -321,6 +321,26 @@ final class CoreLogic {
         return cmd + " >/dev/null 2>&1; sleep 0.2; " + q;
     }
 
+    /** Offset header drawer kontinu (v1.81): header bergeser
+     *  naik persis sejauh scroll grid, dihitung dari baris
+     *  pertama yang terlihat + posisi anak pertamanya, bukan
+     *  hanya baris pertama. v1.80 header cuma ikut baris
+     *  pertama (~100dp) lalu langsung INVISIBLE padahal
+     *  tingginya ~186dp, jadi hilang mendadak separuh.
+     *  Hasil 0..-headerH, tanpa lompatan antar baris. */
+    static float drawerHeaderTranslation(int firstVisible,
+            int columns, int firstChildTop, int paddingTop,
+            int rowPitch, int headerH) {
+        if (headerH <= 0 || columns <= 0 || rowPitch <= 0) {
+            return 0f;
+        }
+        int row = Math.max(0, firstVisible) / columns;
+        int scroll = row * rowPitch
+                + (paddingTop - firstChildTop);
+        if (scroll <= 0) return 0f;
+        return -Math.min(headerH, scroll);
+    }
+
     /** Tersembunyi total: bounds sepenuhnya di luar layar. */
     static boolean bubbleBoundsHidden(int[] task, int screenW,
                                       int screenH) {
@@ -352,6 +372,7 @@ final class CoreLogic {
         int visible = -1;
         int explicitVisible = -1;
         boolean inTask = false;
+        int taskIndent = -1;
         for (String line : out.split("\n")) {
             if (line.contains("topResumedActivity")) {
                 topKnown = true;
@@ -363,6 +384,11 @@ final class CoreLogic {
                 if (line.contains(pkg)
                         && line.contains("mode=freeform")) {
                     inTask = true;
+                    taskIndent = 0;
+                    while (taskIndent < line.length()
+                            && line.charAt(taskIndent) == ' ') {
+                        taskIndent++;
+                    }
                     java.util.regex.Matcher m =
                             java.util.regex.Pattern
                                     .compile("#(\\d+)")
@@ -376,6 +402,17 @@ final class CoreLogic {
                 continue;
             }
             if (!inTask) continue;
+            // v1.81 ketat: hanya field level Task (indentasi
+            // task+2, bukan baris ActivityRecord/Hist anak).
+            // visible=false milik activity anak dulu dibaca
+            // sebagai panel tersembunyi, minimize sukses
+            // palsu: panel tetap tampil, bar/handle hilang.
+            int indent = 0;
+            while (indent < line.length()
+                    && line.charAt(indent) == ' ') indent++;
+            if (indent > taskIndent + 2
+                    || line.contains("ActivityRecord")
+                    || line.contains("Hist #")) continue;
             if (bounds == null) {
                 int[] bb = parseBoundsLine(line);
                 if (bb != null) bounds = bb;
@@ -395,6 +432,13 @@ final class CoreLogic {
         if (!inTask) {
             return topResumed
                     ? new int[]{-1, 0, 0, 0, 0, 1} : null;
+        }
+        // Panel yang sedang topResumed tidak mungkin
+        // tersembunyi: visible=false yang terbaca pasti
+        // milik anak/basi, abaikan (v1.81).
+        if (topResumed && explicitVisible == 0) {
+            explicitVisible = -1;
+            visible = 1;
         }
         if (visible < 0 && topKnown) visible = topResumed ? 1 : 0;
         int[] r = new int[7];

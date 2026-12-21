@@ -131,6 +131,7 @@ final class DrawerController {
     private BaseAdapter drawerAdapter;
     private boolean drawerOpen = false;
     private boolean filterDirty = true;
+    private boolean searchWasEmpty = true;
     private boolean drawerDragging = false;
     private boolean drawerDragWasOpen = false;
     private boolean drawerSettling = false;
@@ -699,6 +700,12 @@ final class DrawerController {
             }
         }
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        // v1.81: search mulai terisi = balik ke atas, header
+        // utuh lagi (sebelumnya grid tertinggal di posisi
+        // scroll lama, hasil pencarian terpotong header).
+        boolean searchingNow = !q.isEmpty();
+        if (searchingNow && searchWasEmpty) scrollDrawerTop();
+        searchWasEmpty = !searchingNow;
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
             boolean tabAll = !host.pref("drawerTabs", true) || drawerTab == 0;
@@ -807,23 +814,25 @@ final class DrawerController {
         drawerGrid.setSelection(target);
     }
 
-    /** Header drawer mengikuti scroll grid (v1.80): bergeser
-     *  naik sejauh baris pertama, hilang sesudah lewat, supaya
-     *  ikon terpotong di bawah search bar seperti semula.
-     *  Hanya transform, tanpa layout/alokasi per frame. */
+    /** Header drawer mengikuti scroll grid kontinu (v1.81):
+     *  bergeser naik persis sejauh scroll (baris x pitch +
+     *  sisa posisi anak pertama), hilang hanya sesudah
+     *  seluruh tingginya lewat. v1.80 cuma ikut baris
+     *  pertama lalu INVISIBLE, header hilang mendadak
+     *  separuh. Hanya transform, tanpa layout/alokasi. */
     private void syncDrawerHeader(int firstVisible) {
         if (drawerHeader == null || drawerGrid == null) return;
         int headerH = drawerHeader.getHeight();
         if (headerH <= 0) return;
-        float ty;
-        if (firstVisible >= Math.max(1, drawerGrid.getNumColumns())) {
-            ty = -headerH;
-        } else {
-            View first = drawerGrid.getChildAt(0);
-            ty = first == null ? 0f
-                    : Math.max(-headerH, Math.min(0f,
-                            first.getTop() - drawerGrid.getPaddingTop()));
-        }
+        View first = drawerGrid.getChildAt(0);
+        if (first == null) return;
+        int rowPitch = first.getHeight()
+                + drawerGrid.getVerticalSpacing();
+        float ty = CoreLogic.drawerHeaderTranslation(
+                firstVisible, Math.max(1,
+                        drawerGrid.getNumColumns()),
+                first.getTop(), drawerGrid.getPaddingTop(),
+                rowPitch, headerH);
         drawerHeader.setTranslationY(ty);
         drawerHeader.setVisibility(ty <= -headerH
                 ? View.INVISIBLE : View.VISIBLE);

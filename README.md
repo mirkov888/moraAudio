@@ -1,3 +1,14 @@
+## v1.81
+- Patch audit v1.80: offset header drawer kontinu mengikuti
+  scroll grid (tidak hilang mendadak separuh saat melewati
+  baris pertama), search mulai terisi balik ke atas.
+- Minimize bubble ketat: visible=false activity anak tidak
+  lagi dibaca panel tersembunyi (sukses palsu), hanya field
+  level Task; panel topResumed tidak dianggap tersembunyi.
+- Guard race tap bubble: generasi toggle, ketuk
+  buka-tutup-buka cepat tidak kehilangan ketukan terakhir,
+  callback root basi diabaikan.
+
 ## v1.80
 - Fix drawer: header (tab/saran/All apps) overlay ikut
   bergeser mengikuti scroll grid, ikon terpotong di bawah

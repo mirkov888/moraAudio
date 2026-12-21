@@ -167,4 +167,48 @@ public class NewAppBubbleTest {
                 q.lastIndexOf("dumpsys"));
         assertNull(CoreLogic.bubbleTaskScript(null));
     }
+
+    @Test public void drawerHeaderContinuous() {
+        // header 500, padding 500, pitch 280, 4 kolom.
+        assertEquals(0f, CoreLogic.drawerHeaderTranslation(
+                0, 4, 500, 500, 280, 500), 0.01f);
+        assertEquals(-100f, CoreLogic.drawerHeaderTranslation(
+                0, 4, 400, 500, 280, 500), 0.01f);
+        // Baris kedua mulai: kontinu, bukan lompat -500.
+        assertEquals(-280f, CoreLogic.drawerHeaderTranslation(
+                4, 4, 500, 500, 280, 500), 0.01f);
+        assertEquals(-380f, CoreLogic.drawerHeaderTranslation(
+                4, 4, 400, 500, 280, 500), 0.01f);
+        // Lewat seluruh header: mentok -500.
+        assertEquals(-500f, CoreLogic.drawerHeaderTranslation(
+                8, 4, 500, 500, 280, 500), 0.01f);
+        assertEquals(0f, CoreLogic.drawerHeaderTranslation(
+                0, 4, 600, 500, 280, 500), 0.01f);
+    }
+
+    @Test public void bubbleChildVisibleNotHidden() {
+        // visible=false milik activity anak, panel tampil.
+        String dump = "  topResumedActivity=ActivityRecord{x "
+                + "u0 com.whatsapp/.Main t42}\n"
+                + "  * Task{def #42 A=1000:com.whatsapp "
+                + "mode=freeform}\n"
+                + "    mBounds=Rect(100, 200 - 900, 1600)\n"
+                + "    * Hist #0: ActivityRecord{y "
+                + "com.whatsapp/.Main}\n"
+                + "      visible=false\n";
+        int[] t = CoreLogic.parseBubbleTask(dump, "com.whatsapp");
+        assertNotNull(t);
+        assertEquals(1, t[5]);
+        assertEquals(-1, t[6]);
+        assertFalse(CoreLogic.bubbleBoundsHidden(t, 1080, 2400));
+        // visible=false level Task + bukan topResumed: sah.
+        String min = dump.replace("com.whatsapp/.Main t42",
+                "com.mora.launcher/.MainActivity t7")
+                .replace("      visible=false",
+                        "    visible=false");
+        int[] m = CoreLogic.parseBubbleTask(min, "com.whatsapp");
+        assertNotNull(m);
+        assertEquals(0, m[6]);
+        assertTrue(CoreLogic.bubbleBoundsHidden(m, 1080, 2400));
+    }
 }
