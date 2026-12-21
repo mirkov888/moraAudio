@@ -51,6 +51,7 @@
             android:clearTaskOnLaunch="true"
             android:stateNotNeeded="true"
             android:excludeFromRecents="true"
+            android:enableOnBackInvokedCallback="true"
             android:configChanges="keyboardHidden|orientation|screenSize|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter android:priority="1">

@@ -483,3 +483,23 @@ opt-in dan onBackPressed masih dipanggil; migrasi callback baru
 wajib di tahap target 36. Tidak ada fitur/preferensi baru, jadi
 BACKUP_KEYS dan Rust tidak berubah, backup lama tetap bisa
 direstore. Belum diuji di HP.
+
+v1.48: Fase 0.4 tahap kedua, targetSdk/compileSdk 35 -> 36
+(branch mora-launcher-fitur). Predictive back dimigrasi:
+target 36 di Android 16 tidak lagi memanggil onBackPressed()
+dan tidak mengirim KEYCODE_BACK, jadi Back kini ditangani
+OnBackInvokedCallback platform (API 33+, tanpa AndroidX,
+enableOnBackInvokedCallback=true di manifest) dengan urutan
+yang sama persis (intro, folder, menu aplikasi, menu beranda,
+Settings, Statistik, batalkan pencarian, tutup drawer,
+halaman 2 ke 1; di beranda Back tetap tidak melakukan
+apa-apa). API < 33 tetap lewat onBackPressed(). Audit target
+36: edge-to-edge tidak bisa opt-out lagi (sudah edge-to-edge
+sejak target 35, inset systemBars+displayCutout+ime tetap),
+tidak ada kunci orientasi/aspect-ratio/resizeable yang
+diabaikan layar besar, elegantTextHeight tidak dipakai, izin
+media sebagian/lokasi kasar, notification listener,
+AppWidgetHost, blur wallpaper, dan 120Hz tidak berubah.
+Tidak ada fitur/preferensi baru, jadi BACKUP_KEYS dan Rust
+tidak berubah, backup lama tetap bisa direstore. Belum diuji
+di HP.

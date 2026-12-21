@@ -65,6 +65,8 @@ import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
@@ -201,6 +203,9 @@ public class MainActivity extends Activity
                 }
             };
     private final Handler handler = new Handler(Looper.getMainLooper());
+    // Callback predictive back (API 33+); tipe Object supaya class
+    // ini tetap bisa dimuat di API < 33 yang belum punya tipenya.
+    private Object backCallback;
 
     private FrameLayout rootView;
     private FrameLayout homeMenuOverlay;
@@ -373,6 +378,7 @@ public class MainActivity extends Activity
         widgetController = new WidgetController(this);
         drawerController = new DrawerController(this);
         gestureController = new GestureController(this);
+        registerBackCallback();
         backupManager.sanitizePrefs();
         cleanupRemovedRecentData();
         migrateV123();
@@ -6577,7 +6583,35 @@ public class MainActivity extends Activity
         tickClockInternal();
     }
 
-    @Override public void onBackPressed() {
+    /**
+     * v1.48 (Fase 0.4 tahap kedua): targetSdk 36 di Android 16
+     * tidak lagi memanggil onBackPressed() dan tidak mengirim
+     * KEYCODE_BACK; predictive back aktif secara default. Back
+     * ditangani lewat OnBackInvokedCallback platform (API 33+,
+     * tanpa AndroidX) yang didaftarkan sekali di onCreate.
+     * Callback selalu terdaftar karena launcher tidak pernah
+     * keluar lewat Back: di beranda Back memang tidak melakukan
+     * apa-apa, sama seperti perilaku lama. Di API < 33 jalur
+     * onBackPressed() lama tetap dipakai.
+     */
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33 || backCallback != null) return;
+        OnBackInvokedCallback callback = this::handleBack;
+        backCallback = callback;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT < 33 || backCallback == null) return;
+        try {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (OnBackInvokedCallback) backCallback);
+        } catch (Exception ignored) { }
+        backCallback = null;
+    }
+
+    private void handleBack() {
         if (introOpen) finishOpeningIntro(true);
         else if (folderOpen) closeFolder(true);
         else if (appMenuOpen) closeAppMenu();
@@ -6589,6 +6623,12 @@ public class MainActivity extends Activity
         else if (drawerController.isOpen() && drawerController.searchActive()) drawerController.cancelSearch();
         else if (drawerController.isOpen()) drawerController.closeDrawer();
         else if (homePage == 1) setHomePageInternal(0, true);
+    }
+
+    // Hanya untuk API < 33; di API 33+ callback di atas yang jalan
+    // (enableOnBackInvokedCallback=true di manifest).
+    @Override public void onBackPressed() {
+        handleBack();
     }
 
     // v1.38: lepas cache ikon saat sistem menekan memori supaya
@@ -6609,6 +6649,7 @@ public class MainActivity extends Activity
     }
 
     @Override protected void onDestroy() {
+        unregisterBackCallback();
         widgetController.stopListening();
         handler.removeCallbacksAndMessages(null);
         if (pkgReceiver != null) {
