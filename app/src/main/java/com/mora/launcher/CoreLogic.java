@@ -209,28 +209,35 @@ final class CoreLogic {
      *  itu apa adanya. Paket/kelas whitelist token identitas,
      *  tidak ada input bebas masuk shell. */
     static String bubbleLaunchScript(String pkg, String cls) {
+        return bubbleLaunchScript(pkg, cls, true);
+    }
+
+    /** v1.76 jalur cepat: TANPA polling dumpsys/sleep di
+     *  jalur animasi buka (itu sumber lag 0,3-2,4 dtk).
+     *  am start saja, marker started; verifikasi freeform/
+     *  fullscreen + bounds dilakukan belakangan di
+     *  background (queryTask) sesudah animasi jalan.
+     *  settings global hanya ditulis sekali (enableSettings)
+     *  lalu di-cache pemanggil. */
+    static String bubbleLaunchScript(String pkg, String cls,
+                                     boolean enableSettings) {
         if (pkg == null || cls == null
                 || !validAppKeyToken(pkg + "/" + cls + "#0")) {
             return null;
         }
-        return "settings put global enable_freeform_support 1 "
+        String pre = enableSettings
+                ? "settings put global enable_freeform_support 1 "
                 + ">/dev/null 2>&1; "
                 + "settings put global force_resizable_activities 1 "
-                + ">/dev/null 2>&1; "
+                + ">/dev/null 2>&1; " : "";
+        return pre
                 + "out=$(am start -a android.intent.action.MAIN "
                 + "-c android.intent.category.LAUNCHER "
                 + "-f 0x10200000 -n '" + pkg + "/" + cls + "' "
                 + "--windowingMode 5 2>&1); "
                 + "case \"$out\" in *Error*|*error*) "
-                + "echo __BUBBLE__=fail; echo \"$out\"; exit 0;; esac; "
-                + "i=0; while [ $i -lt 8 ]; do "
-                + "if dumpsys activity activities 2>/dev/null "
-                + "| awk -v p='" + pkg + "' "
-                + "'/Task\\{/ && index($0, p) && /mode=freeform/ "
-                + "{found=1} END{exit !found}'; then "
-                + "echo __BUBBLE__=freeform; exit 0; fi; "
-                + "i=$((i+1)); sleep 0.3; done; "
-                + "echo __BUBBLE__=fullscreen";
+                + "echo __BUBBLE__=fail; echo \"$out\";; "
+                + "*) echo __BUBBLE__=started;; esac";
     }
 
 
@@ -242,11 +249,12 @@ final class CoreLogic {
         if (pkg == null || !validAppKeyToken(pkg + "/.Main#0")) {
             return null;
         }
+        // v1.76 satu dumpsys saja (sebelumnya dua kali,
+        // dumpsys activity itu mahal dan terasa di toggle).
         return "dumpsys activity activities 2>/dev/null "
-                + "| grep -E 'topResumedActivity' | head -n 1; "
-                + "dumpsys activity activities 2>/dev/null "
-                + "| grep -A 40 -E 'Task\\{[^}]*" + pkg
-                + "[^}]*mode=freeform' | head -n 80";
+                + "| grep -A 40 -E 'topResumedActivity"
+                + "|Task\\{[^}]*" + pkg
+                + "[^}]*mode=freeform' | head -n 90";
     }
 
     /** Geser panel = resize task freeform ke bounds baru
@@ -259,16 +267,48 @@ final class CoreLogic {
                 + " " + r + " " + b + " 2>&1";
     }
 
-    /** Minimize ala bubble: HOME menyembunyikan jendela
-     *  freeform ke belakang (perilaku sistem), lalu dumpsys
-     *  dibaca ulang untuk verifikasi task tidak visible lagi.
-     *  Batas jujur: HOME juga meminimize bubble lain yang
-     *  sedang terbuka, karena Android 16 tidak punya API
-     *  minimize per-task untuk launcher. */
-    static String bubbleMinimizeScript(String pkg) {
+    /** Minimize per-task v1.76 TANPA HOME: HOME ikut
+     *  menutup aplikasi foreground lain (keluhan user).
+     *  Panel freeform task ini saja digeser keluar layar
+     *  kanan (am task resize), aplikasi lain tidak
+     *  disentuh sama sekali. Bila ROM menjepit bounds
+     *  tetap di layar, dicoba menyusut jadi sliver 1px di
+     *  tepi kanan. Hasil diverifikasi dumpsys: bounds
+     *  harus di luar layar / sangat kecil, kalau tidak
+     *  pemanggil melaporkan ROM menolak dan TIDAK jatuh
+     *  ke HOME. Bounds asli disimpan pemanggil untuk
+     *  dipulihkan saat dibuka lagi. */
+    static String bubbleMinimizeScript(String pkg, int taskId,
+                                       int screenW, int y,
+                                       int w, int h) {
         String q = bubbleTaskScript(pkg);
-        if (q == null) return null;
-        return "input keyevent 3; sleep 0.6; " + q;
+        if (q == null || taskId <= 0 || screenW <= 0
+                || w <= 0 || h <= 0) return null;
+        int top = Math.max(0, y);
+        return "am task resize " + taskId + " " + screenW
+                + " " + top + " " + (screenW + w) + " "
+                + (top + h) + " >/dev/null 2>&1; " + q;
+    }
+
+    static String bubbleMinimizeSliverScript(String pkg,
+            int taskId, int screenW, int y) {
+        String q = bubbleTaskScript(pkg);
+        if (q == null || taskId <= 0 || screenW <= 0) {
+            return null;
+        }
+        int top = Math.max(0, y);
+        return "am task resize " + taskId + " "
+                + (screenW - 1) + " " + top + " " + screenW
+                + " " + (top + 1) + " >/dev/null 2>&1; " + q;
+    }
+
+    /** Bounds hasil minimize per-task dianggap tersembunyi
+     *  bila mulai di/lewat tepi kanan atau lebarnya sliver. */
+    static boolean bubbleBoundsHidden(int[] task, int screenW,
+                                      int sliverPx) {
+        if (task == null || task[3] <= task[1]) return false;
+        return task[1] >= screenW - 2
+                || task[3] - task[1] <= sliverPx;
     }
 
     /** Parse output bubbleTaskScript. Hasil:

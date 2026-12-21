@@ -29,7 +29,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -136,6 +138,20 @@ public class BubbleService extends Service {
     private boolean handleFramePending;
     private final java.util.Set<String> launchingKeys =
             new java.util.HashSet<>();
+    // v1.76 anti-lag buka/tutup: shell root persisten (su
+    // tidak di-spawn ulang tiap ketuk), ikon di-cache (bar
+    // tidak query PackageManager tiap tampil), settings
+    // freeform hanya ditulis sekali per proses.
+    private final java.util.Map<String, Drawable> iconCache =
+            new java.util.HashMap<>();
+    private boolean freeformSettingsDone;
+    private Process rootProc;
+    private BufferedWriter rootIn;
+    private final java.util.ArrayDeque<RootCallback> rootQueue =
+            new java.util.ArrayDeque<>();
+    private RootCallback rootCurrent;
+    private int rootSeq;
+    private final StringBuilder rootBuf = new StringBuilder();
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -276,6 +292,23 @@ public class BubbleService extends Service {
         launchBubble(b);
     }
 
+    private Drawable bubbleIcon(Bubble b) {
+        String key = b.pkg + "/" + b.cls;
+        Drawable d = iconCache.get(key);
+        if (d != null) return d;
+        try {
+            d = getPackageManager().getActivityIcon(
+                    new ComponentName(b.pkg, b.cls));
+        } catch (Exception ignored) {
+            try {
+                d = getPackageManager()
+                        .getApplicationIcon(b.pkg);
+            } catch (Exception ignored2) { }
+        }
+        if (d != null) iconCache.put(key, d);
+        return d;
+    }
+
     private View makeBubbleView(Bubble b) {
         FrameLayout wrap = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
@@ -289,17 +322,7 @@ public class BubbleService extends Service {
                 + ", ketuk untuk membuka atau menyembunyikan "
                 + "panel, seret ke X untuk membuang");
         ImageView icon = new ImageView(this);
-        try {
-            PackageManager pm = getPackageManager();
-            Drawable d = pm.getActivityIcon(
-                    new ComponentName(b.pkg, b.cls));
-            icon.setImageDrawable(d);
-        } catch (Exception ignored) {
-            try {
-                icon.setImageDrawable(
-                        getPackageManager().getApplicationIcon(b.pkg));
-            } catch (Exception ignored2) { }
-        }
+        icon.setImageDrawable(bubbleIcon(b));
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
                 dp(40), dp(40));
         ilp.gravity = Gravity.CENTER;
@@ -320,6 +343,11 @@ public class BubbleService extends Service {
         final float[] down = new float[2];
         final int[] start = new int[2];
         final boolean[] dragged = new boolean[1];
+        // v1.76 animasi seret ala video: kecepatan jari
+        // menggerakkan stretch, miring, dan ekor tumpukan.
+        final float[] lastPos = new float[2];
+        final float[] vel = new float[2];
+        final long[] lastT = new long[1];
         view.setOnTouchListener((v, ev) -> {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -344,6 +372,9 @@ public class BubbleService extends Service {
                     }
                     down[0] = ev.getRawX();
                     down[1] = ev.getRawY();
+                    lastPos[0] = down[0]; lastPos[1] = down[1];
+                    vel[0] = 0f; vel[1] = 0f;
+                    lastT[0] = ev.getEventTime();
                     // Jangkar tumpukan, bukan posisi bubble ini:
                     // semua ikon bergerak bersama (v1.75).
                     start[0] = stackX;
@@ -373,6 +404,16 @@ public class BubbleService extends Service {
                         showDismissZone();
                     }
                     if (dragged[0]) {
+                        // Kecepatan terhaluskan (px/ms).
+                        long now = ev.getEventTime();
+                        long dt = Math.max(1L, now - lastT[0]);
+                        float ivx = (ev.getRawX() - lastPos[0]) / dt;
+                        float ivy = (ev.getRawY() - lastPos[1]) / dt;
+                        vel[0] += (ivx - vel[0]) * 0.45f;
+                        vel[1] += (ivy - vel[1]) * 0.45f;
+                        lastPos[0] = ev.getRawX();
+                        lastPos[1] = ev.getRawY();
+                        lastT[0] = now;
                         int sw = screenW;
                         int sh = screenH;
                         int size = bubbleSizePx;
@@ -389,7 +430,8 @@ public class BubbleService extends Service {
                         // Tarikan magnetik ke X: makin dekat,
                         // tumpukan makin tertarik + menyusut
                         // ke arah X seperti Android 17.
-                        if (overDismiss(b)) {
+                        boolean overX = overDismiss(b);
+                        if (overX) {
                             int zx = sw / 2 - size / 2;
                             int zy = sh - dp(36) - dp(36)
                                     - size / 2;
@@ -398,14 +440,8 @@ public class BubbleService extends Service {
                             stackY += Math.round(
                                     (zy - b.lp.y) * 0.22f);
                             syncStackLogical();
-                            if (stackView != null) {
-                                stackView.setScaleX(0.9f);
-                                stackView.setScaleY(0.9f);
-                            }
-                        } else if (stackView != null) {
-                            stackView.setScaleX(1.1f);
-                            stackView.setScaleY(1.1f);
                         }
+                        applyDragStretch(vel[0], vel[1], overX);
                         scheduleStackFrame();
                         highlightDismiss(b);
                     }
@@ -413,13 +449,15 @@ public class BubbleService extends Service {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    settleDragStretch();
                     if (stackView != null) {
                         stackView.animate().cancel();
                         stackView.animate().scaleX(1f).scaleY(1f)
-                                .setDuration(200)
+                                .rotation(0f)
+                                .setDuration(260)
                                 .setInterpolator(new android.view
                                         .animation
-                                        .OvershootInterpolator(2f))
+                                        .OvershootInterpolator(2.2f))
                                 .start();
                     }
                     hideDismissZone();
@@ -440,6 +478,68 @@ public class BubbleService extends Service {
         });
     }
 
+
+    /** v1.76 stretch seret ala video Android 17: tumpukan
+     *  memanjang searah gerak, miring mengikuti kecepatan
+     *  horizontal, ikon belakang tertinggal (ekor) dan
+     *  menyebar seperti kipas. Transform saja, tanpa
+     *  alokasi, dipanggil per MOVE yang sudah di-coalesce
+     *  ke frame container. */
+    private void applyDragStretch(float vx, float vy,
+                                  boolean overX) {
+        if (stackView == null) return;
+        float speed = (float) Math.sqrt(vx * vx + vy * vy);
+        float stretch = Math.min(0.34f, speed * 0.16f);
+        float base = overX ? 0.88f : 1.1f;
+        // Memanjang di sumbu gerak dominan, menyempit tegak
+        // lurusnya (squash-and-stretch).
+        float ax = Math.abs(vx), ay = Math.abs(vy);
+        float sx = base * (1f + stretch * (ax / (ax + ay + 0.001f))
+                - stretch * 0.45f * (ay / (ax + ay + 0.001f)));
+        float sy = base * (1f + stretch * (ay / (ax + ay + 0.001f))
+                - stretch * 0.45f * (ax / (ax + ay + 0.001f)));
+        stackView.setScaleX(sx);
+        stackView.setScaleY(sy);
+        stackView.setRotation(Math.max(-14f,
+                Math.min(14f, vx * 7f)));
+        int n = bubbles.size();
+        for (int i = 0; i < n; i++) {
+            Bubble o = bubbles.get(i);
+            if (o.view == null) continue;
+            int depth = n - 1 - i;
+            if (depth == 0) {
+                o.view.setTranslationX(0f);
+                o.view.setTranslationY(0f);
+                continue;
+            }
+            // Ekor: makin belakang makin tertinggal dan
+            // menyebar menjauhi arah gerak.
+            float lag = depth * dp(7);
+            o.view.setTranslationX(Math.max(-dp(34),
+                    Math.min(dp(34), -vx * lag)));
+            o.view.setTranslationY(Math.max(-dp(34),
+                    Math.min(dp(34), -vy * lag))
+                    + depth * dp(2));
+            float sc = 1f - depth * 0.05f
+                    + Math.min(0.1f, speed * 0.04f);
+            o.view.setScaleX(sc);
+            o.view.setScaleY(sc);
+        }
+    }
+
+    /** Lepas seret: ekor/kipas berkumpul lagi elastis. */
+    private void settleDragStretch() {
+        for (Bubble o : bubbles) {
+            if (o.view == null) continue;
+            o.view.animate().cancel();
+            o.view.animate().translationX(0f).translationY(0f)
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(300)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(1.9f))
+                    .start();
+        }
+    }
 
     // ---- Animasi v1.72 (transform/alpha, vsync) ----
 
@@ -928,129 +1028,140 @@ public class BubbleService extends Service {
         }
     }
 
-    /** Buka jendela freeform lewat root, verifikasi dumpsys. */
+    /** Buka jendela freeform lewat root. v1.76: UI
+     *  optimistis SEKETIKA (morph + bar + handle dari
+     *  bounds cache) tanpa menunggu root/dumpsys; am start
+     *  jalan di shell root persisten, verifikasi freeform/
+     *  bounds menyusul di background. Itu yang membuang
+     *  lag buka yang terasa. */
     private void launchBubble(Bubble b) {
         if (!launchingKeys.add(b.pkg + "/" + b.cls)) return;
-        String script = CoreLogic.bubbleLaunchScript(b.pkg, b.cls);
+        boolean enable = !freeformSettingsDone;
+        String script = CoreLogic.bubbleLaunchScript(
+                b.pkg, b.cls, enable);
         if (script == null) {
             launchingKeys.remove(b.pkg + "/" + b.cls);
             toast("Bubble tidak valid untuk " + b.label);
             return;
         }
-        // Jendela freeform muncul sesudah am start: angkat bubble
-        // lagi supaya tetap bisa digeser di atas jendela itu.
-        handler.postDelayed(() -> bringBubbleToFront(b), 700);
-        handler.postDelayed(() -> bringBubbleToFront(b), 1600);
-        new Thread(() -> {
-            String out = "";
-            boolean ok = false;
-            try {
-                Process proc = new ProcessBuilder("su", "-c", script)
-                        .redirectErrorStream(true).start();
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader r = new BufferedReader(
-                        new InputStreamReader(proc.getInputStream()))) {
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        sb.append(line).append('\n');
-                    }
-                }
-                ok = proc.waitFor() == 0;
-                out = sb.toString();
-            } catch (Exception ignored) { }
-            String marker = CoreLogic.profileMarker(out, "BUBBLE");
-            final boolean rootOk = ok;
-            handler.post(() -> {
-                launchingKeys.remove(b.pkg + "/" + b.cls);
-                // Dibuang ke X sebelum panel terbuka: jangan
-                // hidupkan handle/state lagi.
-                if (b.removed || !bubbles.contains(b)) return;
-                bringBubbleToFront(b);
-                if ("freeform".equals(marker)) {
-                    b.expanded = true;
-                    activeBubble = b;
-                    for (Bubble o : bubbles) {
-                        if (o != b) {
-                            o.expanded = false;
-                            hideHandle(o);
-                        }
-                    }
-                    updateBubbleState(b);
-                    morphExpand(b);
-                    showBubbleBar(b);
-                    toast(b.label + " terbuka melayang · "
-                            + "ketuk ikon di bar atas untuk "
-                            + "ganti/sembunyikan");
-                    restoreBounds(b);
-                } else if ("fullscreen".equals(marker)) {
-                    b.expanded = true;
-                    updateBubbleState(b);
-                    morphExpand(b);
-                    toast("ROM menolak freeform: " + b.label
-                            + " terbuka fullscreen, bubble tetap "
-                            + "di tepi");
-                } else {
-                    toast("Bubble gagal dibuka"
-                            + (rootOk ? "" : " · root ditolak/gagal"));
-                }
-            });
-        }, "mora-bubble").start();
-    }
-
-
-    /** v1.71 toggle ala Android 17: ketuk ikon saat panel
-     *  tampil = minimize, ketuk lagi = buka lagi. Keadaan
-     *  nyata dicek dulu lewat dumpsys (root) supaya ketuk
-     *  di luar panel yang sudah meminimize lewat sistem
-     *  tidak salah arah. */
-    private void toggleBubble(Bubble b) {
-        String script = CoreLogic.bubbleTaskScript(b.pkg);
-        if (script == null) { launchBubble(b); return; }
+        freeformSettingsDone = true;
+        // Optimistis: animasi jalan sekarang juga.
+        b.expanded = true;
+        activeBubble = b;
+        for (Bubble o : bubbles) {
+            if (o != b) { o.expanded = false; hideHandle(o); }
+        }
+        if (b.bounds == null) {
+            int[] saved = savedBounds(b);
+            b.bounds = saved != null ? saved : defaultBounds();
+        }
+        updateBubbleState(b);
+        morphExpand(b);
+        showBubbleBar(b);
+        showHandle(b);
+        handler.postDelayed(() -> bringBubbleToFront(b), 650);
         runRoot(script, out -> {
-            if (b.removed) return;
-            int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
-            if (task != null && task[5] == 1) {
-                if (task[0] > 0) {
-                    b.taskId = task[0];
-                    if (task[3] > task[1]) {
-                        b.bounds = new int[]{task[1], task[2],
-                                task[3], task[4]};
-                    }
-                }
-                minimizeBubble(b);
-            } else {
-                launchBubble(b);
+            launchingKeys.remove(b.pkg + "/" + b.cls);
+            if (b.removed || !bubbles.contains(b)) return;
+            String marker = CoreLogic.profileMarker(out, "BUBBLE");
+            if ("fail".equals(marker)) {
+                b.expanded = false;
+                if (activeBubble == b) activeBubble = null;
+                hideHandle(b);
+                hideBubbleBar(true);
+                updateBubbleState(b);
+                toast("Bubble gagal dibuka · root ditolak/gagal");
+                return;
             }
+            // Verifikasi menyusul: bounds/taskId asli untuk
+            // handle + deteksi ROM menolak freeform.
+            handler.postDelayed(() -> {
+                if (!b.removed && b.expanded) {
+                    restoreBounds(b);
+                }
+            }, 420);
         });
     }
 
+
+    /** Toggle ala Android 17 v1.76: keputusan dari state
+     *  cache, TANPA dumpsys dulu (itu lag tutup/buka).
+     *  UI berubah seketika, root menyusul. */
+    private void toggleBubble(Bubble b) {
+        if (b.expanded) minimizeBubble(b);
+        else launchBubble(b);
+    }
+
+    /** Minimize per-task TANPA HOME: panel task ini saja
+     *  digeser keluar layar, aplikasi foreground lain
+     *  tidak tertutup. UI optimistis seketika; bila ROM
+     *  menjepit bounds, coba sliver 1px; bila tetap
+     *  gagal, UI dikembalikan dan dilaporkan jujur,
+     *  tidak pernah jatuh ke HOME. */
     private void minimizeBubble(Bubble b) {
-        String script = CoreLogic.bubbleMinimizeScript(b.pkg);
+        if (b.bounds != null
+                && b.bounds[2] - b.bounds[0] > dp(80)) {
+            saveBounds(b);
+        }
+        int[] saved = savedBounds(b);
+        final int[] restore = saved != null ? saved : defaultBounds();
+        b.bounds = restore;
+        // Optimistis: bar/handle hilang, tumpukan kembali,
+        // morph menyusut, semua sekarang juga.
+        b.expanded = false;
+        hideHandle(b);
+        if (activeBubble == b) activeBubble = null;
+        hideBubbleBar(true);
+        updateBubbleState(b);
+        morphShrink(b);
+        if (b.taskId <= 0) {
+            // TaskId belum tercache: baca sekali di
+            // background lalu minimize, UI sudah berubah.
+            String q = CoreLogic.bubbleTaskScript(b.pkg);
+            if (q == null) return;
+            runRoot(q, out -> {
+                int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+                if (task != null && task[0] > 0) {
+                    b.taskId = task[0];
+                    minimizeTaskOffscreen(b, restore, false);
+                }
+            });
+            return;
+        }
+        minimizeTaskOffscreen(b, restore, false);
+    }
+
+    private void minimizeTaskOffscreen(Bubble b, int[] restore,
+                                       boolean sliverTried) {
+        int w = restore[2] - restore[0];
+        int h = restore[3] - restore[1];
+        String script = sliverTried
+                ? CoreLogic.bubbleMinimizeSliverScript(
+                        b.pkg, b.taskId, screenW, stackY)
+                : CoreLogic.bubbleMinimizeScript(b.pkg, b.taskId,
+                        screenW, restore[1], w, h);
         if (script == null) return;
         runRoot(script, out -> {
-            if (b.removed) return;
+            if (b.removed || b.expanded) return;
             int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
-            // Terverifikasi: task hilang dari daftar tampil
-            // atau visible=0 sesudah HOME.
-            if (task == null || task[5] == 0) {
-                b.expanded = false;
-                // HOME ikut meminimize bubble lain: samakan
-                // state + handle mereka, jangan bohongi UI.
-                for (Bubble o : bubbles) {
-                    o.expanded = false;
-                    hideHandle(o);
-                    updateBubbleState(o);
-                    morphShrink(o);
-                }
-                activeBubble = null;
-                hideBubbleBar(true);
-                toast(b.label + " disembunyikan · ketuk "
-                        + "bubble untuk membuka lagi");
-            } else {
-                toast("ROM menolak minimize " + b.label
-                        + ", panel tetap tampil");
-                bringBubbleToFront(b);
+            if (CoreLogic.bubbleBoundsHidden(task, screenW,
+                    dp(8))) {
+                return; // tersembunyi terverifikasi
             }
+            if (!sliverTried) {
+                minimizeTaskOffscreen(b, restore, true);
+                return;
+            }
+            // ROM menolak dua-duanya: kembalikan UI apa
+            // adanya, aplikasi lain tetap tidak disentuh.
+            b.expanded = true;
+            activeBubble = b;
+            b.bounds = restore;
+            showBubbleBar(b);
+            showHandle(b);
+            updateBubbleState(b);
+            toast("ROM menolak minimize per-task " + b.label
+                    + ", panel tetap tampil");
         });
     }
 
@@ -1132,13 +1243,13 @@ public class BubbleService extends Service {
                     });
                 }
             }
-            handler.postDelayed(this, 1500);
+            handler.postDelayed(this, 2500);
         }
     };
 
     private void startHandleWatch() {
         handler.removeCallbacks(handleWatch);
-        handler.postDelayed(handleWatch, 1500);
+        handler.postDelayed(handleWatch, 2500);
     }
 
     /** Handle overlay di atas panel: seret = pindah jendela
@@ -1360,6 +1471,10 @@ public class BubbleService extends Service {
      *  dipulihkan sesudah jendela freeform terbuka lagi. */
     private void saveBounds(Bubble b) {
         if (b.bounds == null) return;
+        // Bounds minimize per-task (luar layar/sliver)
+        // tidak boleh menimpa bounds asli tersimpan.
+        if (b.bounds[0] >= screenW - 2
+                || b.bounds[2] - b.bounds[0] <= dp(80)) return;
         getSharedPreferences("mora_bubbles", MODE_PRIVATE)
                 .edit().putString(b.pkg,
                         b.bounds[0] + "," + b.bounds[1] + ","
@@ -1389,6 +1504,17 @@ public class BubbleService extends Service {
         runRoot(script, out -> {
             if (b.removed) return;
             int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+            if (task != null && task[0] < 0 && task[5] == 1) {
+                // ROM menolak freeform: fullscreen nyata,
+                // bar/handle optimistis ditarik, jujur.
+                hideHandle(b);
+                hideBubbleBar(true);
+                toast("ROM menolak freeform: " + b.label
+                        + " terbuka fullscreen, bubble tetap "
+                        + "di tepi");
+                bringBubbleToFront(b);
+                return;
+            }
             if (task == null || task[0] <= 0 || task[3] <= task[1]) {
                 toast("Handle geser tidak tersedia: bounds "
                         + "jendela " + b.label
@@ -1530,16 +1656,7 @@ public class BubbleService extends Service {
                     : Color.argb(70, 255, 255, 255));
             cell.setBackground(ring);
             ImageView icon = new ImageView(this);
-            try {
-                icon.setImageDrawable(getPackageManager()
-                        .getActivityIcon(new ComponentName(
-                                o.pkg, o.cls)));
-            } catch (Exception ignored) {
-                try {
-                    icon.setImageDrawable(getPackageManager()
-                            .getApplicationIcon(o.pkg));
-                } catch (Exception ignored2) { }
-            }
+            icon.setImageDrawable(bubbleIcon(o));
             icon.setClickable(false);
             FrameLayout.LayoutParams ilp =
                     new FrameLayout.LayoutParams(iconPx, iconPx);
@@ -1612,10 +1729,22 @@ public class BubbleService extends Service {
         }
         bar.setAlpha(0f);
         bar.setTranslationY(-dp(24));
+        bar.setScaleX(0.82f); bar.setScaleY(0.82f);
         bar.animate().alpha(1f).translationY(0f)
-                .setDuration(300)
+                .scaleX(1f).scaleY(1f)
+                .setDuration(320)
                 .setInterpolator(new android.view.animation
-                        .OvershootInterpolator(1.4f)).start();
+                        .OvershootInterpolator(1.5f)).start();
+        // Ikon bar pop berurutan seperti video.
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View c = bar.getChildAt(i);
+            c.setScaleX(0.4f); c.setScaleY(0.4f); c.setAlpha(0f);
+            c.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                    .setStartDelay(i * 28L)
+                    .setDuration(260)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(2.2f)).start();
+        }
     }
 
     private TextView barButton(String text, int cellPx,
@@ -1740,27 +1869,83 @@ public class BubbleService extends Service {
 
     private interface RootCallback { void onDone(String out); }
 
-    private void runRoot(String script, RootCallback cb) {
-        new Thread(() -> {
-            String out = "";
-            try {
-                Process proc = new ProcessBuilder("su", "-c", script)
+    /** Shell root persisten v1.76: satu proses su hidup
+     *  selama service, perintah antre berurutan dengan
+     *  penanda selesai. Spawn su + prompt KazeSU tiap
+     *  ketuk adalah lag buka/tutup yang terasa; sekarang
+     *  hanya ketuk pertama yang membayarnya. */
+    private synchronized void runRoot(String script,
+                                      RootCallback cb) {
+        rootQueue.add(cb);
+        if (rootCurrent != null) {
+            rootScripts.add(script);
+            return;
+        }
+        rootScripts.add(script);
+        pumpRoot();
+    }
+
+    private final java.util.ArrayDeque<String> rootScripts =
+            new java.util.ArrayDeque<>();
+
+    private synchronized void pumpRoot() {
+        if (rootCurrent != null || rootScripts.isEmpty()) return;
+        String script = rootScripts.poll();
+        rootCurrent = rootQueue.poll();
+        try {
+            if (rootProc == null || !rootProc.isAlive()) {
+                rootProc = new ProcessBuilder("su")
                         .redirectErrorStream(true).start();
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader r = new BufferedReader(
-                        new InputStreamReader(
-                                proc.getInputStream()))) {
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        sb.append(line).append('\n');
+                rootIn = new BufferedWriter(new OutputStreamWriter(
+                        rootProc.getOutputStream()));
+                final Process proc = rootProc;
+                new Thread(() -> readRoot(proc),
+                        "mora-bubble-root-read").start();
+            }
+            int id = ++rootSeq;
+            rootIn.write(script);
+            rootIn.write("\necho __MORA_DONE_" + id + "__\n");
+            rootIn.flush();
+        } catch (Exception e) {
+            RootCallback cb = rootCurrent;
+            rootCurrent = null;
+            rootProc = null;
+            if (cb != null) handler.post(() -> cb.onDone(""));
+            pumpRoot();
+        }
+    }
+
+    private void readRoot(Process proc) {
+        try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(proc.getInputStream()))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                synchronized (this) {
+                    if (line.startsWith("__MORA_DONE_")) {
+                        String out = rootBuf.toString();
+                        rootBuf.setLength(0);
+                        RootCallback cb = rootCurrent;
+                        rootCurrent = null;
+                        if (cb != null) {
+                            handler.post(() -> cb.onDone(out));
+                        }
+                        pumpRoot();
+                    } else {
+                        rootBuf.append(line).append('\n');
                     }
                 }
-                proc.waitFor();
-                out = sb.toString();
-            } catch (Exception ignored) { }
-            final String result = out;
-            handler.post(() -> cb.onDone(result));
-        }, "mora-bubble-root").start();
+            }
+        } catch (Exception ignored) { }
+        synchronized (this) {
+            if (rootProc == proc) {
+                rootProc = null;
+                RootCallback cb = rootCurrent;
+                rootCurrent = null;
+                rootBuf.setLength(0);
+                if (cb != null) handler.post(() -> cb.onDone(""));
+                pumpRoot();
+            }
+        }
     }
 
     private void toast(String s) {
@@ -1770,6 +1955,10 @@ public class BubbleService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(handleWatch);
+        if (rootProc != null) {
+            try { rootProc.destroy(); } catch (Exception ignored) { }
+            rootProc = null;
+        }
         hideDismissZone();
         hideOutline();
         hidePlus();

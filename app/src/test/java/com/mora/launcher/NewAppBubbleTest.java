@@ -42,8 +42,13 @@ public class NewAppBubbleTest {
         assertTrue(s.contains("force_resizable_activities 1"));
         assertTrue(s.contains("--windowingMode 5"));
         assertTrue(s.contains("'com.whatsapp/com.whatsapp.Main'"));
-        assertTrue(s.contains("mode=freeform"));
-        assertTrue(s.contains("__BUBBLE__=fullscreen"));
+        // v1.76 jalur cepat: tanpa polling dumpsys/sleep.
+        assertTrue(s.contains("__BUBBLE__=started"));
+        assertFalse(s.contains("dumpsys"));
+        assertFalse(s.contains("sleep"));
+        String fast = CoreLogic.bubbleLaunchScript(
+                "com.whatsapp", "com.whatsapp.Main", false);
+        assertFalse(fast.contains("settings put"));
     }
 
     @Test public void bubbleScriptRejectsInjection() {
@@ -113,11 +118,32 @@ public class NewAppBubbleTest {
                 CoreLogic.bubbleResizeScript(42, 10, 20, 810, 1420));
         assertNull(CoreLogic.bubbleResizeScript(0, 0, 0, 10, 10));
         assertNull(CoreLogic.bubbleResizeScript(42, 10, 10, 10, 20));
-        String minS = CoreLogic.bubbleMinimizeScript("com.whatsapp");
+        // v1.76 minimize per-task TANPA HOME: panel digeser
+        // keluar layar, aplikasi lain tidak tertutup.
+        String minS = CoreLogic.bubbleMinimizeScript(
+                "com.whatsapp", 42, 1080, 200, 800, 1400);
         assertNotNull(minS);
-        assertTrue(minS.contains("input keyevent 3"));
-        assertTrue(minS.contains("mode=freeform"));
-        assertNull(CoreLogic.bubbleMinimizeScript("com.x;reboot"));
+        assertTrue(minS.contains(
+                "am task resize 42 1080 200 1880 1600"));
+        assertFalse(minS.contains("keyevent"));
+        String sliver = CoreLogic.bubbleMinimizeSliverScript(
+                "com.whatsapp", 42, 1080, 200);
+        assertTrue(sliver.contains(
+                "am task resize 42 1079 200 1080 201"));
+        assertNull(CoreLogic.bubbleMinimizeScript(
+                "com.x;reboot", 42, 1080, 0, 800, 1400));
+        assertNull(CoreLogic.bubbleMinimizeScript(
+                "com.whatsapp", 0, 1080, 0, 800, 1400));
+        assertTrue(CoreLogic.bubbleBoundsHidden(
+                new int[]{42, 1080, 200, 1880, 1600}, 1080, 24));
+        assertTrue(CoreLogic.bubbleBoundsHidden(
+                new int[]{42, 1079, 200, 1080, 201}, 1080, 24));
+        assertFalse(CoreLogic.bubbleBoundsHidden(
+                new int[]{42, 100, 200, 900, 1600}, 1080, 24));
+        // Query task satu dumpsys saja.
+        String q = CoreLogic.bubbleTaskScript("com.whatsapp");
+        assertEquals(q.indexOf("dumpsys"),
+                q.lastIndexOf("dumpsys"));
         assertNull(CoreLogic.bubbleTaskScript(null));
     }
 }

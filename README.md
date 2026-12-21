@@ -1,3 +1,8 @@
+## v1.76
+- Animasi seret bubble ala video Android 17: stretch searah gerak, miring, ekor/kipas tumpukan, ikon bar pop berurutan.
+- Buka/tutup tanpa lag: UI optimistis seketika, shell root persisten, ikon di-cache, tanpa polling dumpsys/sleep di jalur animasi.
+- Minimize per-task tanpa HOME: panel digeser keluar layar, aplikasi foreground lain tidak ikut tertutup.
+
 # Mora Launcher
 
 Launcher ringan ala Lawnchair, dioptimasi untuk Redmi Note 12 Pro 4G
