@@ -482,6 +482,7 @@ final class SettingsScreens {
                             host.prefs().edit().remove("appWidgets")
                             .remove("dock").remove("folders")
                             .remove("pinnedShortcuts")
+                            .remove("iconGestures")
                             .remove("homePages");
                     for (int pg = 0; pg < 8; pg++) {
                         ed.remove(CoreLogic.pinnedKeyForPage(pg));
@@ -763,6 +764,11 @@ final class SettingsScreens {
                                 "gestureTwoUpAction", "search"));
                 toggleRow(card, "Tekan lama beranda", "Menu Mora Launcher",
                         "gestureLongPress", true, null);
+                toggleRow(card, "Titik gestur ikon",
+                        "Penanda ikon beranda/dock yang punya gestur "
+                                + "geser atas/bawah (tekan lama ikon > "
+                                + "Gestur ikon)",
+                        "iconGestureDot", true, host::refreshHome);
                 valueRow(card, "Durasi tekan lama",
                         host.prefs().getInt("longPressMs", 450) + "ms",
                         () -> chooseInt("Durasi tekan lama (ms)",
@@ -791,7 +797,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.58 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.59 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

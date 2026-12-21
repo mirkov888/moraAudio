@@ -66,6 +66,14 @@ final class GestureController {
         /** Id folder gaya cover di titik sentuh, null bila bukan. */
         String folderSwipeTarget(MotionEvent ev);
         void openFolderById(String folderId);
+        /**
+         * Target gestur per ikon (Fase 2.4) di titik sentuh:
+         * "U<kunci>", "D<kunci>", atau "B<kunci>" (atas/bawah/
+         * keduanya punya aksi), null bila bukan ikon beranda/dock
+         * yang punya gestur.
+         */
+        String iconGestureTarget(MotionEvent ev);
+        void performIconGesture(String key, boolean up);
         boolean superDispatchTouch(MotionEvent ev);
     }
 
@@ -98,6 +106,13 @@ final class GestureController {
     // di sel folder milik folder sampai ambang/UP, drawer tidak
     // ikut terbuka.
     private String folderSwipeId = null;
+    // Gestur per ikon (Fase 2.4): sentuhan yang mulai di ikon
+    // beranda/dock beraksi milik ikon itu sampai ambang 36dp,
+    // lepas kepemilikan (menyamping / arah tanpa aksi), jari
+    // kedua, atau tekan lama drag/menu mengambil alih.
+    private String iconGestureKey = null;
+    private boolean iconGestureHasUp = false;
+    private boolean iconGestureHasDown = false;
     private boolean resizeStreamSwallow = false;
     private boolean multiActive = false;
     private boolean multiFired = false;
@@ -244,6 +259,20 @@ final class GestureController {
                 swipeHandled = false;
                 longPressFired = false;
                 folderSwipeId = host.folderSwipeTarget(ev);
+                String igTarget = host.drawerController().isOpen()
+                        || host.isStatsOpen() ? null
+                        : host.iconGestureTarget(ev);
+                if (igTarget != null && igTarget.length() > 1) {
+                    iconGestureHasUp = igTarget.charAt(0) == 'U'
+                            || igTarget.charAt(0) == 'B';
+                    iconGestureHasDown = igTarget.charAt(0) == 'D'
+                            || igTarget.charAt(0) == 'B';
+                    iconGestureKey = igTarget.substring(1);
+                } else {
+                    iconGestureKey = null;
+                    iconGestureHasUp = false;
+                    iconGestureHasDown = false;
+                }
                 host.handler().removeCallbacks(longPressRunnable);
                 // Input tanpa buffering: drag terasa 1:1 di 120Hz.
                 if (host.drawerController().isOpen() && host.drawerController().drawerView() != null) host.drawerController().drawerView().requestUnbufferedDispatch(ev);
@@ -262,6 +291,38 @@ final class GestureController {
                 // Jari di scrubber huruf drawer (v1.49): scrubber yang
                 // punya gestur, jangan drag tutup drawer/scroll.
                 if (host.drawerController().isScrubberActive()) break;
+                if (iconGestureKey != null
+                        && ev.getPointerCount() == 1) {
+                    float igdx = ev.getX() - downX;
+                    float igdy = ev.getY() - downY;
+                    int igDir = CoreLogic.iconGestureDirection(
+                            igdx, igdy, host.dp(36));
+                    if ((igDir < 0 && iconGestureHasUp)
+                            || (igDir > 0 && iconGestureHasDown)) {
+                        String key = iconGestureKey;
+                        boolean up = igDir < 0;
+                        iconGestureKey = null;
+                        folderSwipeId = null;
+                        swipeHandled = true;
+                        host.handler()
+                                .removeCallbacks(longPressRunnable);
+                        sendCancel(ev);
+                        host.performIconGesture(key, up);
+                        return true;
+                    }
+                    if (CoreLogic.iconGestureRelease(igdx, igdy,
+                            host.dp(24), iconGestureHasUp,
+                            iconGestureHasDown)) {
+                        // Lepas ke gestur halaman/drawer/notifikasi
+                        // pada MOVE yang sama di bawah.
+                        iconGestureKey = null;
+                    } else {
+                        // Masih mungkin gestur ikon: drawer/halaman
+                        // jangan mulai, sel tetap terima MOVE
+                        // (tekan lama drag/menu tetap bisa jalan).
+                        break;
+                    }
+                }
                 if (folderSwipeId != null && ev.getPointerCount() == 1) {
                     float fdx = ev.getX() - downX;
                     float fdy = ev.getY() - downY;
@@ -473,6 +534,7 @@ final class GestureController {
             }
             case MotionEvent.ACTION_POINTER_DOWN:
                 folderSwipeId = null;
+                iconGestureKey = null;
                 if (host.widgetController().isTouchActive()) break;
                 if (host.drawerController().isScrubberActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
@@ -514,6 +576,7 @@ final class GestureController {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
                 folderSwipeId = null;
+                iconGestureKey = null;
                 if (host.widgetController().isTouchActive()) {
                     host.widgetController().setTouchActive(false);
                     host.handler().removeCallbacks(longPressRunnable);

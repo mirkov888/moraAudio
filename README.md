@@ -693,3 +693,23 @@ baru, update icon pack global tidak lagi dianggap dicopot, dan
 halaman bisa dikecilkan walau ada pin basi aplikasi yang sudah
 dicopot. Tidak ada preferensi baru, BACKUP_KEYS dan Rust tidak
 berubah, backup lama tetap bisa direstore. Belum diuji di HP.
+
+v1.59: Fase 2.4, gestur per ikon (branch mora-launcher-fitur).
+Tekan lama ikon aplikasi/folder > "Gestur ikon": pilih aksi
+geser atas dan geser bawah per ikon beranda/dock. Pilihan:
+shortcut tertentu aplikasi itu, buka aplikasi lain, buka
+folder, aksi launcher (Pencarian aplikasi, Panel notifikasi,
+Statistik), atau Tidak ada. Titik aksen halus di bawah ikon
+menandai ikon yang punya gestur, bisa dimatikan di Settings >
+Gestures > "Titik gestur ikon" (default nyala). Arbitrase:
+ambang 36dp dominan vertikal; gerak menyamping melepas ke
+gestur halaman, arah tanpa aksi melepas ke drawer/notifikasi,
+folder gaya cover tanpa aksi atas tetap swipe-up membuka
+panel, jari kedua membatalkan, tekan lama tetap drag/menu.
+Data pref iconGestures + iconGestureDot ikut backup lewat
+BACKUP_KEYS + whitelist Java + validate_backup Rust, lengkap
+test di kedua sisi; backup lama tetap bisa direstore dan
+token lama/bentuk pendek dimigrasi. Kunci desktop mengunci
+pengaturan gestur; folder terhapus membuang record gesturnya
+dan target yang hilang gagal jujur via toast. Belum diuji
+di HP.

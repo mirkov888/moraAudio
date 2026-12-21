@@ -119,6 +119,8 @@ final class CoreLogic {
             {"pinnedShortcuts", "s", ""},
             {"monoSystem", "b", "true"},
             {"folderStyle", "i", "0"},
+            {"iconGestures", "s", ""},
+            {"iconGestureDot", "b", "true"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -387,6 +389,8 @@ final class CoreLogic {
                 return validateAppCustom(value);
             case "pinnedShortcuts":
                 return validatePinnedShortcuts(value);
+            case "iconGestures":
+                return validateIconGestures(value);
             case "iconPackPkg":
                 return value.isEmpty() || validPkgToken(value)
                         ? value : null;
@@ -711,6 +715,147 @@ final class CoreLogic {
             }
         }
         return sb.toString();
+    }
+
+    // ---------- Gestur per ikon (Fase 2.4, v1.59) ----------
+
+    /**
+     * Gestur geser atas/bawah satu ikon beranda/dock. Kunci ikon
+     * adalah kunci komponen aplikasi atau token folder_<id>.
+     * Aksi: none, launcher:search|notifications|stats,
+     * app:<kunci komponen>, folder:<id folder>, atau
+     * shortcut:<pkg>:<idB64>:<labelB64> (shortcut aplikasi ikon
+     * itu sendiri; label hanya untuk tampilan dialog).
+     */
+    static final class IconGesture {
+        final String key;
+        String up;
+        String down;
+        IconGesture(String key, String up, String down) {
+            this.key = key;
+            this.up = up == null ? "none" : up;
+            this.down = down == null ? "none" : down;
+        }
+        boolean isEmpty() {
+            return "none".equals(up) && "none".equals(down);
+        }
+    }
+
+    static boolean validIconGestureKey(String t) {
+        return validFolderToken(t) || validAppKeyToken(t);
+    }
+
+    static boolean validIconGestureAction(String action) {
+        if (action == null) return false;
+        switch (action) {
+            case "none":
+            case "launcher:search":
+            case "launcher:notifications":
+            case "launcher:stats":
+                return true;
+            default:
+                break;
+        }
+        if (action.startsWith("app:")) {
+            return validAppKeyToken(action.substring(4));
+        }
+        if (action.startsWith("folder:")) {
+            return validFolderToken("folder_" + action.substring(7));
+        }
+        if (action.startsWith("shortcut:")) {
+            String[] f = action.substring(9).split(":", -1);
+            return f.length == 3 && validPkgToken(f[0])
+                    && decodeText(f[1], 256, 1024, false) != null
+                    && decodeText(f[2], 80, 320, false) != null;
+        }
+        return false;
+    }
+
+    /**
+     * Format iconGestures: record dipisah ';', tiap record
+     * kunciIkon|aksiAtas|aksiBawah. Record dua-duanya none
+     * ditolak (tidak pernah ditulis encode).
+     */
+    static String validateIconGestures(String value) {
+        if (value == null) return null;
+        if (value.isEmpty()) return value;
+        String[] records = value.split(";", -1);
+        if (records.length > 512) return null;
+        Set<String> keys = new HashSet<>();
+        for (String rec : records) {
+            String[] f = rec.split("\\|", -1);
+            if (f.length != 3 || !validIconGestureKey(f[0])
+                    || !keys.add(f[0])
+                    || !validIconGestureAction(f[1])
+                    || !validIconGestureAction(f[2])
+                    || ("none".equals(f[1]) && "none".equals(f[2]))) {
+                return null;
+            }
+        }
+        return value;
+    }
+
+    /** Parse iconGestures; record rusak/dobel dilewati. */
+    static Map<String, IconGesture> parseIconGestures(String raw) {
+        Map<String, IconGesture> out = new LinkedHashMap<>();
+        if (raw == null || raw.isEmpty()) return out;
+        for (String rec : raw.split(";", -1)) {
+            if (out.size() >= 512) break;
+            String[] f = rec.split("\\|", -1);
+            if (f.length != 3 || !validIconGestureKey(f[0])
+                    || out.containsKey(f[0])
+                    || !validIconGestureAction(f[1])
+                    || !validIconGestureAction(f[2])) continue;
+            IconGesture g = new IconGesture(f[0], f[1], f[2]);
+            if (!g.isEmpty()) out.put(f[0], g);
+        }
+        return out;
+    }
+
+    static String encodeIconGestures(Map<String, IconGesture> map) {
+        StringBuilder sb = new StringBuilder();
+        Set<String> keys = new HashSet<>();
+        if (map != null) {
+            for (IconGesture g : map.values()) {
+                if (g == null || !validIconGestureKey(g.key)
+                        || !keys.add(g.key)
+                        || !validIconGestureAction(g.up)
+                        || !validIconGestureAction(g.down)
+                        || g.isEmpty()) continue;
+                if (sb.length() > 0) sb.append(';');
+                sb.append(g.key).append('|').append(g.up)
+                        .append('|').append(g.down);
+                if (keys.size() >= 512) break;
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Arah gestur ikon: -1 atas, 1 bawah, 0 belum. Ambang jarak
+     * (36dp di pemanggil) + dominan vertikal 1.15x, sama seperti
+     * swipe-up folder, supaya swipe halaman menyamping dan drag
+     * tekan lama tidak ikut terpicu.
+     */
+    static int iconGestureDirection(float dx, float dy,
+            float thresholdPx) {
+        if (Math.abs(dy) <= thresholdPx
+                || Math.abs(dy) <= Math.abs(dx) * 1.15f) return 0;
+        return dy < 0 ? -1 : 1;
+    }
+
+    /**
+     * Lepas kepemilikan sentuh ikon ke gestur lain: gerak
+     * menyamping jelas (halaman), atau vertikal ke arah yang
+     * tidak punya aksi (drawer/notifikasi seperti biasa).
+     */
+    static boolean iconGestureRelease(float dx, float dy,
+            float releasePx, boolean hasUp, boolean hasDown) {
+        if (Math.abs(dx) > releasePx && Math.abs(dx) > Math.abs(dy)) {
+            return true;
+        }
+        if (dy < -releasePx && !hasUp) return true;
+        return dy > releasePx && !hasDown;
     }
 
     /** Hasil parse backup Java: nilai valid atau pesan error. */

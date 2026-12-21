@@ -420,6 +420,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("appCustom", 's'),
     ("pinnedShortcuts", 's'), ("monoSystem", 'b'),
     ("folderStyle", 'i'),
+    ("iconGestures", 's'), ("iconGestureDot", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -639,6 +640,57 @@ fn validate_pinned_shortcuts(value: &str) -> Option<String> {
     Some(value.to_string())
 }
 
+/// Format sama dengan CoreLogic.validateIconGestures di Java
+/// (Fase 2.4, v1.59): record ';', field kunciIkon|atas|bawah.
+/// Kunci ikon = kunci komponen aplikasi atau token folder_<id>.
+/// Aksi: none, launcher:search|notifications|stats,
+/// app:<kunci komponen>, folder:<id>, shortcut:<pkg>:<idB64>:
+/// <labelB64>. Record dua-duanya none ditolak.
+fn valid_icon_gesture_action(action: &str) -> bool {
+    match action {
+        "none" | "launcher:search" | "launcher:notifications"
+        | "launcher:stats" => return true,
+        _ => {}
+    }
+    if let Some(rest) = action.strip_prefix("app:") {
+        return valid_app_key_token(rest);
+    }
+    if let Some(rest) = action.strip_prefix("folder:") {
+        return valid_folder_token(&format!("folder_{}", rest));
+    }
+    if let Some(rest) = action.strip_prefix("shortcut:") {
+        let f: Vec<&str> = rest.split(':').collect();
+        return f.len() == 3 && valid_pkg_token(f[0])
+            && decode_b64_text(f[1], 256, 1024, false).is_some()
+            && decode_b64_text(f[2], 80, 320, false).is_some();
+    }
+    false
+}
+
+fn validate_icon_gestures(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return Some(value.to_string());
+    }
+    let records: Vec<&str> = value.split(';').collect();
+    if records.len() > 512 {
+        return None;
+    }
+    let mut keys = std::collections::HashSet::new();
+    for rec in records {
+        let f: Vec<&str> = rec.split('|').collect();
+        if f.len() != 3
+                || !(valid_folder_token(f[0])
+                    || valid_app_key_token(f[0]))
+                || !keys.insert(f[0])
+                || !valid_icon_gesture_action(f[1])
+                || !valid_icon_gesture_action(f[2])
+                || (f[1] == "none" && f[2] == "none") {
+            return None;
+        }
+    }
+    Some(value.to_string())
+}
+
 fn is_page_key(key: &str, prefix: &str) -> bool {
     key.len() == prefix.len() + 1
         && key.starts_with(prefix)
@@ -778,6 +830,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
         }
         "appCustom" => validate_app_custom(value),
         "pinnedShortcuts" => validate_pinned_shortcuts(value),
+        "iconGestures" => validate_icon_gestures(value),
         "iconPackPkg" => {
             if value.is_empty() || valid_pkg_token(value) {
                 Some(value.to_string())
@@ -1182,6 +1235,29 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\ndock=s:folder_bad-id!\n")
             .starts_with("ERR:nilai tidak valid"));
+    }
+
+    #[test]
+    fn icon_gestures_backup() {
+        // v1.59 (Fase 2.4): gestur per ikon + toggle titik
+        // indikator ikut backup; backup lama tanpa kunci ini OK.
+        let out = validate_backup(
+            "# Mora Launcher backup\niconGestures=s:com.whatsapp/com.whatsapp.Main#0|shortcut:com.whatsapp:Y2hhdF8xMjM:Q2hhdCBJYnU|launcher:stats;folder_f1|app:org.telegram.messenger/org.telegram.messenger.DefaultIcon#0|folder:f2\niconGestureDot=b:false\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("iconGestureDot=b:false"), "{}", out);
+        // Dua-duanya none, aksi asing, kunci dobel, shortcut
+        // base64 rusak, dan tipe salah ditolak seluruhnya.
+        for bad in [
+            "# Mora Launcher backup\niconGestures=s:com.whatsapp|none|none\n",
+            "# Mora Launcher backup\niconGestures=s:com.whatsapp|evil|none\n",
+            "# Mora Launcher backup\niconGestures=s:com.whatsapp|launcher:search|none;com.whatsapp|none|launcher:stats\n",
+            "# Mora Launcher backup\niconGestures=s:com.whatsapp|shortcut:com.whatsapp:!!!:Q2hhdA|none\n",
+            "# Mora Launcher backup\niconGestures=s:folder_bad-id|launcher:search|none\n",
+            "# Mora Launcher backup\niconGestureDot=i:1\n",
+        ] {
+            assert!(validate_backup(bad).starts_with("ERR:"),
+                    "{}", bad);
+        }
     }
 
     #[test]

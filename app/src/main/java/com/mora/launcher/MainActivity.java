@@ -364,6 +364,11 @@ public class MainActivity extends Activity
     private final Object appCustomLock = new Object();
     private String appCustomRaw = null;
     private java.util.Map<String, CoreLogic.AppCustom> appCustomCache = null;
+    // Cache parse pref iconGestures (Fase 2.4, v1.59): dibaca
+    // tiap sentuh turun + bind sel, parse sekali per nilai pref.
+    private String iconGesturesRaw = null;
+    private java.util.Map<String, CoreLogic.IconGesture>
+            iconGesturesCache = null;
     private static final int REQ_CUSTOM_GALLERY = 43;
     // Cache resolve shortcut terpin (v1.52): rebuild canvas saat
     // badge berubah tidak query LauncherApps per sel terus;
@@ -3401,7 +3406,60 @@ public class MainActivity extends Activity
                 }
             }
         }
+        // iconGestures (v1.59): kunci ikon + target app: token
+        // lama/bentuk pendek dinormalisasi sama seperti appCustom;
+        // record kanonis menang atas token paket lama.
+        java.util.Map<String, CoreLogic.IconGesture> gestures =
+                iconGestureMap();
+        if (!gestures.isEmpty()) {
+            java.util.Map<String, CoreLogic.IconGesture> afterGestures =
+                    new java.util.LinkedHashMap<>();
+            boolean gesturesChanged = false;
+            for (int pass = 0; pass < 3; pass++) {
+                for (CoreLogic.IconGesture g : gestures.values()) {
+                    int slash = g.key.indexOf('/');
+                    int rank = CoreLogic.isFolderToken(g.key) ? 0
+                            : slash < 0 ? 2
+                            : (g.key.substring(slash + 1).startsWith(".")
+                                    || g.key.indexOf('#') < 0) ? 1 : 0;
+                    if (rank != pass) continue;
+                    String nextKey = CoreLogic.isFolderToken(g.key)
+                            ? g.key
+                            : normalizeAppKeyToken(g.key, primary);
+                    String nextUp = normalizeIconGestureAction(
+                            g.up, primary);
+                    String nextDown = normalizeIconGestureAction(
+                            g.down, primary);
+                    if (!nextKey.equals(g.key)
+                            || !nextUp.equals(g.up)
+                            || !nextDown.equals(g.down)) {
+                        gesturesChanged = true;
+                    }
+                    afterGestures.putIfAbsent(nextKey,
+                            new CoreLogic.IconGesture(
+                                    nextKey, nextUp, nextDown));
+                }
+            }
+            if (gesturesChanged) {
+                String encoded =
+                        CoreLogic.encodeIconGestures(afterGestures);
+                if (editor == null) editor = prefs.edit();
+                editor.putString("iconGestures", encoded);
+                iconGesturesRaw = encoded;
+                iconGesturesCache =
+                        CoreLogic.parseIconGestures(encoded);
+            }
+        }
         if (editor != null) editor.apply();
+    }
+
+    private String normalizeIconGestureAction(String action,
+            java.util.Map<String, String> primary) {
+        if (action != null && action.startsWith("app:")) {
+            return "app:" + normalizeAppKeyToken(
+                    action.substring(4), primary);
+        }
+        return action;
     }
 
     @Override public List<AppEntry> entriesFor(Set<String> keys) {
@@ -4071,6 +4129,10 @@ public class MainActivity extends Activity
                     if (dock.remove("folder_" + folderId)) {
                         putCsv("dock", dock);
                     }
+                    // Gestur ikon folder ini ikut dibuang; aksi
+                    // ikon lain yang menarget folder ini tetap ada
+                    // dan gagal jujur saat dipakai.
+                    removeIconGestureRecord("folder_" + folderId);
                     if (folderOpen && folderId.equals(openFolderId)) {
                         closeFolder(true);
                     }
@@ -4091,6 +4153,7 @@ public class MainActivity extends Activity
         String[] items = {"Buka folder", "Tambah / atur aplikasi",
                 "Ganti nama", "Pindah halaman…",
                 inDock ? "Lepas dari dock" : "Pin ke dock",
+                "Gestur ikon",
                 "Hapus folder"};
         new AlertDialog.Builder(this)
                 .setTitle(folder.name + " · " + folder.pkgs.size()
@@ -4140,10 +4203,409 @@ public class MainActivity extends Activity
                             });
                             break;
                         case 4: toggleFolderDock(folderId); break;
+                        case 5: showIconGestureDialog(
+                                "folder_" + folderId, folder.name, null);
+                            break;
                         default: deleteFolderDialog(folderId); break;
                     }
                 })
                 .show();
+    }
+
+    // ---------- Gestur per ikon (Fase 2.4, v1.59) ----------
+    // Geser atas/bawah pada ikon beranda/dock menjalankan satu
+    // aksi tambahan per arah: shortcut aplikasi itu, aplikasi
+    // lain, folder, aksi launcher, atau tidak ada. Data di pref
+    // iconGestures (format CoreLogic, ikut backup Java + Rust);
+    // titik indikator bisa dimatikan di Settings > Gestures.
+    // Arbitrase sentuh di GestureController: ambang 36dp
+    // dominan vertikal, menyamping/arah tanpa aksi melepas ke
+    // gestur halaman/drawer/notifikasi, tekan lama tetap
+    // drag/menu.
+
+    private void ensureIconGestureCache() {
+        String raw = prefs == null ? ""
+                : prefs.getString("iconGestures", "");
+        if (raw == null) raw = "";
+        if (!raw.equals(iconGesturesRaw) || iconGesturesCache == null) {
+            iconGesturesRaw = raw;
+            iconGesturesCache = CoreLogic.parseIconGestures(raw);
+        }
+    }
+
+    /** Salinan untuk diubah (simpan/migrasi). */
+    private java.util.Map<String, CoreLogic.IconGesture>
+            iconGestureMap() {
+        ensureIconGestureCache();
+        return new java.util.LinkedHashMap<>(iconGesturesCache);
+    }
+
+    private CoreLogic.IconGesture iconGestureFor(String key) {
+        if (key == null) return null;
+        ensureIconGestureCache();
+        return iconGesturesCache.get(key);
+    }
+
+    private boolean hasIconGesture(String key) {
+        CoreLogic.IconGesture g = iconGestureFor(key);
+        return g != null && !g.isEmpty();
+    }
+
+    private void saveIconGesture(String key, String up, String down) {
+        java.util.Map<String, CoreLogic.IconGesture> map =
+                iconGestureMap();
+        CoreLogic.IconGesture g =
+                new CoreLogic.IconGesture(key, up, down);
+        if (g.isEmpty()) map.remove(key);
+        else map.put(key, g);
+        String encoded = CoreLogic.encodeIconGestures(map);
+        prefs.edit().putString("iconGestures", encoded).apply();
+        iconGesturesRaw = encoded;
+        iconGesturesCache = CoreLogic.parseIconGestures(encoded);
+        refreshHomeViews();
+    }
+
+    private void removeIconGestureRecord(String key) {
+        java.util.Map<String, CoreLogic.IconGesture> map =
+                iconGestureMap();
+        if (map.remove(key) == null) return;
+        String encoded = CoreLogic.encodeIconGestures(map);
+        prefs.edit().putString("iconGestures", encoded).apply();
+        iconGesturesRaw = encoded;
+        iconGesturesCache = CoreLogic.parseIconGestures(encoded);
+    }
+
+    /** Label aksi gestur ikon untuk dialog. */
+    private String iconGestureActionLabel(String action) {
+        if (action == null || "none".equals(action)) {
+            return "Tidak ada";
+        }
+        switch (action) {
+            case "launcher:search": return "Pencarian aplikasi";
+            case "launcher:notifications":
+                return "Panel notifikasi";
+            case "launcher:stats": return "Statistik";
+            default: break;
+        }
+        if (action.startsWith("app:")) {
+            List<AppEntry> found = entriesFor(
+                    new LinkedHashSet<>(Arrays.asList(
+                            action.substring(4))));
+            return "Buka " + (found.isEmpty()
+                    ? pkgOfAppKey(action.substring(4))
+                            + " (tidak terpasang)"
+                    : found.get(0).label);
+        }
+        if (action.startsWith("folder:")) {
+            Folder folder = folderById(action.substring(7));
+            return "Folder " + (folder == null
+                    ? "(sudah dihapus)" : folder.name);
+        }
+        if (action.startsWith("shortcut:")) {
+            String[] f = action.substring(9).split(":", -1);
+            String label = f.length == 3
+                    ? CoreLogic.decodeText(f[2], 80, 320, false)
+                    : null;
+            return "Shortcut " + (label == null ? "?" : label);
+        }
+        return "Tidak ada";
+    }
+
+    /**
+     * Dialog Gestur ikon dari menu tekan lama aplikasi/folder.
+     * owner = aplikasi pemilik ikon (untuk pilihan shortcut),
+     * null untuk folder.
+     */
+    private void showIconGestureDialog(String key, String title,
+            AppEntry owner) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        CoreLogic.IconGesture g = iconGestureFor(key);
+        String up = g == null ? "none" : g.up;
+        String down = g == null ? "none" : g.down;
+        String[] items = {
+                "Geser atas · " + iconGestureActionLabel(up),
+                "Geser bawah · " + iconGestureActionLabel(down),
+                "Hapus gestur ikon",
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Gestur ikon " + title)
+                .setMessage("Geser ikon di beranda/dock ke atas "
+                        + "atau bawah untuk menjalankan aksinya. "
+                        + "Tekan lama tetap drag/menu.")
+                .setItems(items, (d, which) -> {
+                    if (which == 2) {
+                        saveIconGesture(key, "none", "none");
+                        toast("Gestur ikon " + title + " dihapus");
+                    } else {
+                        chooseIconGestureAction(key, title, owner,
+                                which == 0);
+                    }
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    private void chooseIconGestureAction(String key, String title,
+            AppEntry owner, boolean up) {
+        CoreLogic.IconGesture g = iconGestureFor(key);
+        String current = g == null ? "none" : up ? g.up : g.down;
+        List<String> labels = new ArrayList<>();
+        List<String> actions = new ArrayList<>();
+        labels.add("Tidak ada"); actions.add("none");
+        if (owner != null) {
+            labels.add("Shortcut aplikasi ini…");
+            actions.add("pick:shortcut");
+        }
+        labels.add("Buka aplikasi lain…"); actions.add("pick:app");
+        labels.add("Buka folder…"); actions.add("pick:folder");
+        labels.add("Pencarian aplikasi");
+        actions.add("launcher:search");
+        labels.add("Panel notifikasi");
+        actions.add("launcher:notifications");
+        labels.add("Statistik"); actions.add("launcher:stats");
+        String[] shown = new String[labels.size()];
+        for (int i = 0; i < labels.size(); i++) {
+            shown[i] = labels.get(i)
+                    + (actions.get(i).equals(current) ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle((up ? "Geser atas" : "Geser bawah")
+                        + " · " + title)
+                .setItems(shown, (d, which) -> {
+                    String action = actions.get(which);
+                    if ("pick:shortcut".equals(action)) {
+                        chooseIconGestureShortcut(key, title, owner, up);
+                    } else if ("pick:app".equals(action)) {
+                        chooseIconGestureApp(key, title, owner, up);
+                    } else if ("pick:folder".equals(action)) {
+                        chooseIconGestureFolder(key, title, owner, up);
+                    } else {
+                        applyIconGestureChoice(key, title, owner, up,
+                                action);
+                    }
+                })
+                .setNegativeButton("Batal", (d, w) ->
+                        showIconGestureDialog(key, title, owner))
+                .show();
+    }
+
+    private void applyIconGestureChoice(String key, String title,
+            AppEntry owner, boolean up, String action) {
+        if (!CoreLogic.validIconGestureAction(action)) {
+            toast("Aksi gestur tidak valid");
+            showIconGestureDialog(key, title, owner);
+            return;
+        }
+        CoreLogic.IconGesture g = iconGestureFor(key);
+        String nextUp = up ? action : g == null ? "none" : g.up;
+        String nextDown = up ? g == null ? "none" : g.down : action;
+        saveIconGesture(key, nextUp, nextDown);
+        toast("Gestur " + (up ? "atas" : "bawah") + " " + title
+                + ": " + iconGestureActionLabel(action));
+        showIconGestureDialog(key, title, owner);
+    }
+
+    private void chooseIconGestureShortcut(String key, String title,
+            AppEntry owner, boolean up) {
+        if (!hasShortcutHostPermission()) {
+            toast("Shortcut tidak tersedia · Mora bukan "
+                    + "launcher bawaan");
+            showIconGestureDialog(key, title, owner);
+            return;
+        }
+        List<ShortcutInfo> shortcuts = appShortcuts(owner.pkg);
+        if (shortcuts.isEmpty()) {
+            toast(owner.label + " tidak punya shortcut");
+            showIconGestureDialog(key, title, owner);
+            return;
+        }
+        String[] labels = new String[shortcuts.size()];
+        for (int i = 0; i < shortcuts.size(); i++) {
+            labels[i] = shortcutLabel(shortcuts.get(i));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Shortcut " + owner.label)
+                .setItems(labels, (d, which) -> {
+                    ShortcutInfo sc = shortcuts.get(which);
+                    String action = "shortcut:" + sc.getPackage()
+                            + ":" + CoreLogic.encodeText(sc.getId())
+                            + ":" + CoreLogic.encodeText(
+                                    shortcutLabel(sc));
+                    applyIconGestureChoice(key, title, owner, up,
+                            action);
+                })
+                .setNegativeButton("Batal", (d, w) ->
+                        showIconGestureDialog(key, title, owner))
+                .show();
+    }
+
+    private void chooseIconGestureApp(String key, String title,
+            AppEntry owner, boolean up) {
+        List<AppEntry> candidates = new ArrayList<>();
+        for (AppEntry e : allApps) {
+            if (!e.key.equals(key)) candidates.add(e);
+        }
+        if (candidates.isEmpty()) {
+            toast("Tidak ada aplikasi lain");
+            showIconGestureDialog(key, title, owner);
+            return;
+        }
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            labels[i] = candidates.get(i).label;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Buka aplikasi lain")
+                .setItems(labels, (d, which) ->
+                        applyIconGestureChoice(key, title, owner, up,
+                                "app:" + candidates.get(which).key))
+                .setNegativeButton("Batal", (d, w) ->
+                        showIconGestureDialog(key, title, owner))
+                .show();
+    }
+
+    private void chooseIconGestureFolder(String key, String title,
+            AppEntry owner, boolean up) {
+        List<Folder> candidates = new ArrayList<>();
+        for (Folder f : loadFolders()) {
+            if (!key.equals("folder_" + f.id)) candidates.add(f);
+        }
+        if (candidates.isEmpty()) {
+            toast("Belum ada folder lain");
+            showIconGestureDialog(key, title, owner);
+            return;
+        }
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            labels[i] = candidates.get(i).name;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Buka folder")
+                .setItems(labels, (d, which) ->
+                        applyIconGestureChoice(key, title, owner, up,
+                                "folder:" + candidates.get(which).id))
+                .setNegativeButton("Batal", (d, w) ->
+                        showIconGestureDialog(key, title, owner))
+                .show();
+    }
+
+    /** Jalankan aksi gestur ikon; gagal selalu jujur via toast. */
+    @Override public void performIconGesture(String key, boolean up) {
+        CoreLogic.IconGesture g = iconGestureFor(key);
+        if (g == null) return;
+        String action = up ? g.up : g.down;
+        if (action == null || "none".equals(action)) return;
+        switch (action) {
+            case "launcher:search":
+                drawerController.openDrawer(true);
+                return;
+            case "launcher:notifications":
+                try {
+                    Object sb = getSystemService("statusbar");
+                    sb.getClass()
+                            .getMethod("expandNotificationsPanel")
+                            .invoke(sb);
+                } catch (Exception e) {
+                    toast("Panel notifikasi tidak bisa dibuka "
+                            + "dari sini");
+                }
+                return;
+            case "launcher:stats":
+                openStatsInternal();
+                return;
+            default:
+                break;
+        }
+        if (action.startsWith("app:")) {
+            List<AppEntry> found = entriesFor(
+                    new LinkedHashSet<>(Arrays.asList(
+                            action.substring(4))));
+            if (found.isEmpty()) {
+                toast("Aplikasi tujuan gestur tidak terpasang");
+            } else {
+                launch(found.get(0), null);
+            }
+        } else if (action.startsWith("folder:")) {
+            Folder folder = folderById(action.substring(7));
+            if (folder == null) {
+                toast("Folder tujuan gestur sudah dihapus");
+            } else {
+                openFolder(folder.id);
+            }
+        } else if (action.startsWith("shortcut:")) {
+            if (!hasShortcutHostPermission()) {
+                toast("Shortcut tidak tersedia · Mora bukan "
+                        + "launcher bawaan");
+                return;
+            }
+            String[] f = action.substring(9).split(":", -1);
+            String shortcutId = f.length == 3
+                    ? CoreLogic.decodeText(f[1], 256, 1024, false)
+                    : null;
+            ShortcutInfo found = null;
+            if (shortcutId != null) {
+                for (ShortcutInfo sc : appShortcuts(f[0])) {
+                    if (shortcutId.equals(sc.getId())) {
+                        found = sc;
+                        break;
+                    }
+                }
+            }
+            if (found == null) {
+                toast("Shortcut gestur tidak lagi tersedia");
+            } else {
+                startShortcut(found);
+            }
+        }
+    }
+
+    /**
+     * Ikon beranda/dock beraksi di titik sentuh untuk arbitrase
+     * GestureController. Sel teratas (terakhir ditambah) menang
+     * bila ikon bebas bertumpuk.
+     */
+    @Override public String iconGestureTarget(MotionEvent ev) {
+        if (drawerController.isOpen() || statsOpen || folderOpen
+                || homeMenuOpen || appMenuOpen || draggingIcon) {
+            return null;
+        }
+        int[] loc = new int[2];
+        ViewGroup[] groups = {dockRow, homeCanvas};
+        for (ViewGroup group : groups) {
+            if (group == null
+                    || group.getVisibility() != View.VISIBLE) continue;
+            for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE
+                        || child.getWidth() == 0) continue;
+                String key = null;
+                Object tag = child.getTag();
+                if (tag instanceof Holder
+                        && ((Holder) tag).entry != null
+                        && ((Holder) tag).gestureSurface) {
+                    key = ((Holder) tag).entry.key;
+                } else if (tag instanceof String
+                        && ((String) tag).startsWith("folder:")) {
+                    key = "folder_" + ((String) tag).substring(7);
+                }
+                if (key == null) continue;
+                child.getLocationOnScreen(loc);
+                float x = ev.getRawX(), y = ev.getRawY();
+                if (x < loc[0] || x >= loc[0] + child.getWidth()
+                        || y < loc[1]
+                        || y >= loc[1] + child.getHeight()) continue;
+                CoreLogic.IconGesture g = iconGestureFor(key);
+                if (g == null || g.isEmpty()) return null;
+                boolean hasUp = !"none".equals(g.up);
+                boolean hasDown = !"none".equals(g.down);
+                // Folder gaya cover tanpa aksi atas: swipe-up
+                // tetap milik panel folder (Fase 2.3), gestur
+                // ikon hanya mengklaim arah bawah.
+                return (hasUp && hasDown ? "B"
+                        : hasUp ? "U" : "D") + key;
+            }
+        }
+        return null;
     }
 
     /** 0 ketuk = panel (default), 1 ketuk = aplikasi pertama. */
@@ -4281,6 +4743,21 @@ public class MainActivity extends Activity
                     ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(19));
             dlp.gravity = Gravity.TOP | Gravity.END;
             wrap.addView(dot, dlp);
+        }
+        if (prefInternal("iconGestureDot", true)
+                && hasIconGesture("folder_" + folder.id)) {
+            View gdot = new View(this);
+            GradientDrawable gbg = new GradientDrawable();
+            gbg.setShape(GradientDrawable.OVAL);
+            gbg.setColor(currentAccentColor());
+            gbg.setStroke(dpInternal(1), Color.rgb(19, 47, 53));
+            gdot.setBackground(gbg);
+            gdot.setContentDescription("Punya gestur ikon");
+            FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(
+                    dpInternal(7), dpInternal(7));
+            glp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            glp.bottomMargin = dpInternal(2);
+            wrap.addView(gdot, glp);
         }
         cell.addView(wrap, new LinearLayout.LayoutParams(box, box));
         if (!inDock && showLabelsInternal()) {
@@ -4583,7 +5060,7 @@ public class MainActivity extends Activity
         int slotW = canvasW / cols;
         for (int i = 0; i < pinned.size(); i++) {
             AppEntry e = pinned.get(i);
-            View cell = makeCell(e, true);
+            View cell = makeCell(e, true, 0, false, true);
             float[] saved = pos.get(e.key);
             int x, y;
             if (saved != null) {
@@ -5206,7 +5683,7 @@ public class MainActivity extends Activity
                 if (folder != null) cell = makeFolderCell(folder, true);
             } else {
                 AppEntry e = byKey.get(token);
-                if (e != null) cell = makeCell(e, false, 0, true);
+                if (e != null) cell = makeCell(e, false, 0, true, true);
             }
             if (cell != null) {
                 dockRow.addView(cell, new LinearLayout.LayoutParams(0,
@@ -5759,6 +6236,8 @@ public class MainActivity extends Activity
         TextView dot;
         View ring;
         boolean showRing;
+        View gestureDot;
+        boolean gestureSurface;
     }
 
     private View createCell() {
@@ -5802,6 +6281,21 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(19));
         dlp.gravity = Gravity.TOP | Gravity.END;
         iconWrap.addView(h.dot, dlp);
+        // Titik halus penanda gestur per ikon (Fase 2.4), hanya
+        // sel beranda/dock; bisa dimatikan di Settings > Gestures.
+        h.gestureDot = new View(this);
+        GradientDrawable gbg = new GradientDrawable();
+        gbg.setShape(GradientDrawable.OVAL);
+        gbg.setColor(currentAccentColor());
+        gbg.setStroke(dpInternal(1), Color.rgb(19, 47, 53));
+        h.gestureDot.setBackground(gbg);
+        h.gestureDot.setContentDescription("Punya gestur ikon");
+        h.gestureDot.setVisibility(View.GONE);
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(
+                dpInternal(7), dpInternal(7));
+        glp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        glp.bottomMargin = dpInternal(1);
+        iconWrap.addView(h.gestureDot, glp);
         cell.addView(iconWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -5845,6 +6339,10 @@ public class MainActivity extends Activity
         }
         h.ring.setVisibility(h.showRing && isFrequent(e.key)
                 ? View.VISIBLE : View.GONE);
+        h.gestureDot.setVisibility(h.gestureSurface
+                && prefInternal("iconGestureDot", true)
+                && hasIconGesture(e.key)
+                ? View.VISIBLE : View.GONE);
         int count = badgeCountFor(e.pkg);
         if (count > 0) {
             h.dot.setText(currentBadgeStyle() == 1 ? ""
@@ -5872,8 +6370,15 @@ public class MainActivity extends Activity
 
     private View makeCell(AppEntry e, boolean withLabel, int iconSizeDp,
                           boolean dockRing) {
+        return makeCell(e, withLabel, iconSizeDp, dockRing, false);
+    }
+
+    private View makeCell(AppEntry e, boolean withLabel, int iconSizeDp,
+                          boolean dockRing, boolean gestureSurface) {
         View cell = createCell();
-        ((Holder) cell.getTag()).showRing = dockRing;
+        Holder h = (Holder) cell.getTag();
+        h.showRing = dockRing;
+        h.gestureSurface = gestureSurface;
         bindCell(cell, e, withLabel, iconSizeDp);
         return cell;
     }
@@ -6036,9 +6541,10 @@ public class MainActivity extends Activity
                 hidden ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
                 "Uninstall",
                 "Ubah nama & ikon",
+                "Gestur ikon",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
-        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "◑"};
+        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "↕", "◑"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
         List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
@@ -6070,7 +6576,7 @@ public class MainActivity extends Activity
             note.setPadding(dpInternal(16), 0, dpInternal(16), 0);
             note.setMaxLines(2);
             menu.addView(note, new LinearLayout.LayoutParams(
-                    menuW, dpInternal(48)));
+                    menuW, dpInternal(44)));
             shortcutRows++;
         }
         for (ShortcutInfo sc : shortcuts) {
@@ -6141,7 +6647,7 @@ public class MainActivity extends Activity
                 menu.addView(div, divLp);
             }
             menu.addView(srow, new LinearLayout.LayoutParams(
-                    menuW, dpInternal(48)));
+                    menuW, dpInternal(44)));
             srow.setAlpha(0f);
             srow.animate().alpha(1f)
                     .setStartDelay(9L * shortcutRows).setDuration(130)
@@ -6168,9 +6674,13 @@ public class MainActivity extends Activity
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
-                if (which == 7) {
+                if (which == 8) {
                     closeAppMenu();
                     handler.postDelayed(settingsScreens::chooseIconPack, 90);
+                } else if (which == 7) {
+                    closeAppMenu();
+                    handler.postDelayed(() -> showIconGestureDialog(
+                            e.key, e.label, e), 90);
                 } else if (which == 6) {
                     closeAppMenu();
                     handler.postDelayed(() -> showAppCustomDialog(e), 90);
@@ -6187,7 +6697,7 @@ public class MainActivity extends Activity
                 divLp.leftMargin = dpInternal(16);
                 menu.addView(div, divLp);
             }
-            menu.addView(row, new LinearLayout.LayoutParams(menuW, dpInternal(48)));
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, dpInternal(44)));
             row.setAlpha(0f);
             row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
@@ -6195,7 +6705,7 @@ public class MainActivity extends Activity
                     .start();
         }
 
-        int menuH = shortcutRows * dpInternal(48) + items.length * dpInternal(48)
+        int menuH = shortcutRows * dpInternal(44) + items.length * dpInternal(44)
                 + shortcutRows + items.length - 1;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
