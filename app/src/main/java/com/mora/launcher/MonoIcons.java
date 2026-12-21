@@ -25,7 +25,7 @@ final class MonoIcons {
 
     private MonoIcons() { }
 
-    private static final int SIZE = 192;
+    private static final int SIZE = 168;
     private static final int INK = Color.rgb(18, 20, 20);
     private static final int PAPER = Color.rgb(244, 246, 246);
 

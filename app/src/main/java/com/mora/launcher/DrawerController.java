@@ -164,6 +164,7 @@ final class DrawerController {
 
     boolean isOpen() { return drawerOpen; }
     boolean isDragging() { return drawerDragging; }
+    boolean isSettling() { return drawerSettling; }
     /** Jari sedang di scrubber: gestur drawer jangan ikut campur. */
     boolean isScrubberActive() { return scrubberActive; }
     boolean dragWasOpen() { return drawerDragWasOpen; }
@@ -1833,9 +1834,18 @@ final class DrawerController {
                 host.homeView().setAlpha(1f);
             }
             if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
-            host.rebuildHomeCanvas();
-            host.rebindDock();
             host.tickClock();
+            // v1.79: rebuild canvas + rebind dock (pin baru dari
+            // drawer harus muncul) ditunda ke idle sesudah frame
+            // settle, bukan frame yang sama dengan akhir animasi
+            // tutup + blur mati = spike >33ms.
+            android.os.Looper.myQueue().addIdleHandler(() -> {
+                if (!drawerOpen && !drawerDragging) {
+                    host.rebuildHomeCanvas();
+                    host.rebindDock();
+                }
+                return false;
+            });
         }
     }
 

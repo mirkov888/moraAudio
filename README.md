@@ -1,3 +1,13 @@
+## v1.79
+- Optimasi dari data HP v1.78 (3710 frame, jank 2,08%,
+  p95 8ms, p99 32ms, slow UI 49, 149 view, buffer ikon
+  14MB): refresh ikon hanya sel yang berubah (bukan semua
+  sel tiap batch 120ms), blur drawer aktif sesudah settle
+  (bukan frame pertama animasi) + cache status blur sistem,
+  rebuild beranda sesudah drawer tutup ditunda ke idle,
+  ikon mono/bentuk 168px (dari 192), cache ikon 12MB,
+  warm-up 24 ikon.
+
 ## v1.78
 - Optimasi lanjutan dari data HP v1.77 (jank 3,56%, p95 14ms,
   p99 53ms, 283 view, 112 buffer ikon HARDWARE 14MB):

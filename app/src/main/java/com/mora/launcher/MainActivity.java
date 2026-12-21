@@ -228,7 +228,7 @@ public class MainActivity extends Activity
     // terlihat. 16MB cukup untuk pin/dock/folder + layar drawer
     // pertama; sisanya dimuat ulang async saat sel di-bind.
     private final LruCache<String, Bitmap> iconCache =
-            new LruCache<String, Bitmap>(16 * 1024) {
+            new LruCache<String, Bitmap>(12 * 1024) {
                 @Override protected int sizeOf(String key, Bitmap bmp) {
                     // Bitmap HARDWARE (v1.77): getByteCount bisa 0,
                     // hitung manual supaya batas 24MB tetap nyata.
@@ -306,6 +306,10 @@ public class MainActivity extends Activity
     private BroadcastReceiver pkgReceiver;
     private boolean refreshScheduled = false;
     private boolean iconRefreshScheduled = false;
+    // v1.79: kunci ikon yang baru selesai dimuat; refresh hanya
+    // menyentuh sel kunci itu, bukan invalidate/rebind semua sel
+    // tiap batch 120ms (spike slow UI thread saat scroll drawer).
+    private final Set<String> dirtyIconKeys = new HashSet<>();
     private List<String> frequentCache = null;
     // v1.77 formatter jam di-cache (tick Mono tiap detik tidak
     // lagi alokasi 6 SimpleDateFormat + Locale + Calendar).
@@ -3083,12 +3087,25 @@ public class MainActivity extends Activity
         }
     }
 
+    private int crossBlurCache = -1;
+    private long crossBlurCacheAt = 0L;
+
     private boolean isCrossBlurEnabled() {
         if (Build.VERSION.SDK_INT < 31) return false;
+        // v1.79: cache 5 detik; panggilan binder WindowManager
+        // ini dulu jalan tiap updateSurfaceTranslucency/blur.
+        // Hemat baterai bisa mengubahnya, jadi bukan permanen.
+        long now = System.currentTimeMillis();
+        if (crossBlurCache >= 0 && now - crossBlurCacheAt < 5000L) {
+            return crossBlurCache == 1;
+        }
         try {
             WindowManager wm = (WindowManager)
                     getSystemService(Context.WINDOW_SERVICE);
-            return wm != null && wm.isCrossWindowBlurEnabled();
+            boolean on = wm != null && wm.isCrossWindowBlurEnabled();
+            crossBlurCache = on ? 1 : 0;
+            crossBlurCacheAt = now;
+            return on;
         } catch (Exception e) {
             return false;
         }
@@ -3113,7 +3130,15 @@ public class MainActivity extends Activity
     private void updateWallpaperBlur() {
         if (Build.VERSION.SDK_INT < 31) return;
         int mode = wallpaperBlurMode();
-        boolean surfaceOpen = drawerController.isOpen() || drawerController.isDragging() || statsOpen
+        // v1.79: blur drawer diaktifkan sesudah settle selesai
+        // (finishSettle memanggil refresh ini), bukan di frame
+        // pertama animasi/drag: perubahan radius blur memaksa
+        // compositor kerja besar tepat saat drawer layout+animasi
+        // mulai = frame spike >33ms di Adreno 618.
+        boolean drawerSurface = drawerController.isOpen()
+                && !drawerController.isDragging()
+                && !drawerController.isSettling();
+        boolean surfaceOpen = drawerSurface || statsOpen
                 || statsDragging || settingsScreens.isOpen() || homeMenuOpen
                 || appMenuOpen || folderOpen;
         int radius = mode == 0 ? 0
@@ -3462,6 +3487,7 @@ public class MainActivity extends Activity
                     || loadGen != loadAppsGen) return;
             if (bmp != null) {
                 iconCache.put(key, bmp);
+                dirtyIconKeys.add(key);
             } else {
                 iconFailAt.put(key, System.currentTimeMillis());
             }
@@ -3565,7 +3591,7 @@ public class MainActivity extends Activity
                 iconExecutor.execute(() -> {
                     int warmed = 0;
                     for (AppEntry e : warmSnapshot) {
-                        if (warmed >= 40) break;
+                        if (warmed >= 24) break;
                         if (gen != iconGen || customGen != appCustomGen
                                 || loadGen != loadAppsGen) break;
                         if (iconCache.get(e.key) != null
@@ -6962,7 +6988,7 @@ public class MainActivity extends Activity
     private Bitmap shapedIcon(Bitmap src) {
         int shape = currentIconShape();
         if (src == null || shape == 0) return src;
-        int size = 192;
+        int size = 168;
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(out);
         canvas.clipPath(iconShapePath(shape, size));
@@ -7137,6 +7163,7 @@ public class MainActivity extends Activity
                         return;
                     }
                     iconCache.put(e.key, loaded);
+                    dirtyIconKeys.add(e.key);
                     scheduleIconRefresh();
                 });
             });
@@ -7149,30 +7176,88 @@ public class MainActivity extends Activity
         return placeholderIcon;
     }
 
+    private void invalidateDirtyCells(ViewGroup parent,
+            Set<String> dirty) {
+        if (parent == null || dirty.isEmpty()) return;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child instanceof IconCellView) {
+                IconCellView ic = (IconCellView) child;
+                if (ic.entry != null && dirty.contains(ic.entry.key)) {
+                    child.invalidate();
+                }
+            } else {
+                Object tag = child.getTag();
+                if (tag instanceof Holder
+                        && ((Holder) tag).entry != null
+                        && dirty.contains(((Holder) tag).entry.key)) {
+                    child.invalidate();
+                }
+            }
+        }
+    }
+
+    private void rebindDirtyHomeCells(Set<String> dirty) {
+        if (homeCanvas == null || draggingIcon
+                || widgetController.isDragging()
+                || widgetController.isResizeActive()) return;
+        if (gestureController != null
+                && gestureController.deferRebuild()) {
+            dirtyIconKeys.addAll(dirty);
+            handler.postDelayed(this::scheduleIconRefresh, 800);
+            return;
+        }
+        for (int i = 0; i < homeCanvas.getChildCount(); i++) {
+            View child = homeCanvas.getChildAt(i);
+            Object tag = child.getTag();
+            if (tag instanceof Holder
+                    && ((Holder) tag).entry != null
+                    && dirty.contains(((Holder) tag).entry.key)) {
+                bindCell(child, ((Holder) tag).entry, true, 0);
+            } else if (tag instanceof String
+                    && ((String) tag).startsWith("folder:")) {
+                Folder folder = folderById(
+                        ((String) tag).substring(7));
+                if (folder != null
+                        && !java.util.Collections.disjoint(
+                                folder.pkgs, dirty)) {
+                    child.invalidate();
+                }
+            }
+        }
+    }
+
+    private void rebindDirtyDockCells(Set<String> dirty) {
+        if (dockRow == null) return;
+        for (int i = 0; i < dockRow.getChildCount(); i++) {
+            View cell = dockRow.getChildAt(i);
+            Object tag = cell.getTag();
+            if (tag instanceof Holder
+                    && ((Holder) tag).entry != null
+                    && dirty.contains(((Holder) tag).entry.key)) {
+                bindCell(cell, ((Holder) tag).entry, false, 0);
+            }
+        }
+    }
+
     private void scheduleIconRefresh() {
         if (iconRefreshScheduled) return;
         iconRefreshScheduled = true;
         handler.postDelayed(() -> {
             iconRefreshScheduled = false;
-            // Hanya permukaan yang terlihat; yang lain bind ulang
-            // saat ditampilkan lagi (finishSettle/openDrawer).
+            // v1.79: hanya sel yang ikonnya baru siap yang
+            // di-invalidate/rebind. Batch warm-up/scroll dulu
+            // me-redraw ~28 sel grid + rebind semua sel beranda
+            // tiap 120ms walau yang berubah 1-2 ikon.
+            Set<String> dirty = new HashSet<>(dirtyIconKeys);
+            dirtyIconKeys.clear();
             if (drawerController.isOpen()) {
-                if (drawerController.grid() != null) {
-                    for (int i = 0; i < drawerController.grid().getChildCount(); i++) {
-                        drawerController.grid().getChildAt(i).invalidate();
-                    }
-                }
-                if (drawerController.suggestionsRow() != null) {
-                    for (int i = 0; i < drawerController.suggestionsRow().getChildCount(); i++) {
-                        drawerController.suggestionsRow().getChildAt(i).invalidate();
-                    }
-                }
-            } else {
-                // v1.77: ikon baru siap cukup rebind sel yang
-                // ada; rebuild seluruh canvas tiap batch
-                // warm-up adalah spike UI thread.
-                rebindHomeInPlace(false);
-                rebindDockInPlace();
+                invalidateDirtyCells(drawerController.grid(), dirty);
+                invalidateDirtyCells(
+                        drawerController.suggestionsRow(), dirty);
+            } else if (!dirty.isEmpty()) {
+                rebindDirtyHomeCells(dirty);
+                rebindDirtyDockCells(dirty);
             }
             updateFennecIcon();
         }, 120);
