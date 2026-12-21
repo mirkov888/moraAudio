@@ -677,3 +677,19 @@ Token folder_<id> di pref dock ikut backup (whitelist Java +
 Rust, folderStyle di-clamp 0..1), backup lama dock hanya
 aplikasi tetap bisa direstore, folder terhapus otomatis
 lepas dari dock. Belum diuji di HP.
+
+v1.58: patch audit v1.54-v1.56 (branch mora-launcher-fitur,
+diterapkan sesudah Fase 2.3). Tap handle resize widget tanpa
+geser tidak lagi menyimpan ukuran menyusut (termasuk di
+landscape), semantik minResize diperbaiki agar widget responsif
+bisa menyusut sampai minResizeWidth/Height, sisa stream sentuh
+sesudah resize berakhir di tengah (Back) ditelan gestur.
+Ikon galeri pada aplikasi berlabel asli >40 karakter tidak lagi
+memotong nama permanen. Widget yang ditambah di halaman 3-8
+tidak lagi jatuh ke halaman 2 bila proses mati saat dialog
+bind/configure. Backup ekspor sendiri dengan >64 folder kini
+bisa direstore. Sync shortcut lama tidak lagi meng-unpin pin
+baru, update icon pack global tidak lagi dianggap dicopot, dan
+halaman bisa dikecilkan walau ada pin basi aplikasi yang sudah
+dicopot. Tidak ada preferensi baru, BACKUP_KEYS dan Rust tidak
+berubah, backup lama tetap bisa direstore. Belum diuji di HP.

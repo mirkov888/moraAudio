@@ -82,6 +82,24 @@ public class AppCustomTest {
     }
 
     @Test
+    public void whitespaceLabelDanEmoji() {
+        // Label whitespace hasil restore tidak ditulis ulang jadi
+        // record kosong yang ditolak validator sendiri.
+        Map<String, CoreLogic.AppCustom> map = new LinkedHashMap<>();
+        map.put("com.example/com.example.Main#0",
+                new CoreLogic.AppCustom("com.example/com.example.Main#0",
+                        "", "   ", ""));
+        assertEquals("", CoreLogic.encodeAppCustom(map));
+        // Batas label dihitung code point, sama dengan Rust:
+        // 21 emoji (42 unit UTF-16) tetap sah.
+        StringBuilder emoji = new StringBuilder();
+        for (int i = 0; i < 21; i++) emoji.append("\uD83D\uDE00");
+        String encoded = CoreLogic.encodeText(emoji.toString());
+        assertEquals(emoji.toString(),
+                CoreLogic.decodeCustomLabel(encoded));
+    }
+
+    @Test
     public void backupKey() {
         CoreLogic.BackupParse r = CoreLogic.parseBackup(
                 "# Mora Launcher backup\n"

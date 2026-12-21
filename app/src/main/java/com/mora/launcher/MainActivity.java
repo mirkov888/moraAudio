@@ -345,6 +345,15 @@ public class MainActivity extends Activity
         return at != null
                 && System.currentTimeMillis() - at < 60_000L;
     }
+    /** Bangunkan retry ikon gagal sesudah negative cache lewat. */
+    private void scheduleIconRetry() {
+        if (iconRetryScheduled) return;
+        iconRetryScheduled = true;
+        handler.postDelayed(() -> {
+            iconRetryScheduled = false;
+            scheduleIconRefresh();
+        }, 60_500L);
+    }
     // Naik tiap kustomisasi per aplikasi berubah dan tiap reload
     // daftar aplikasi dimulai: hasil async lama (rename di tengah
     // reload, reload lama selesai belakangan) tidak menimpa baru.
@@ -359,9 +368,15 @@ public class MainActivity extends Activity
     // Cache resolve shortcut terpin (v1.52): rebuild canvas saat
     // badge berubah tidak query LauncherApps per sel terus;
     // segar lagi maks 60 detik / saat paket berubah.
+    // Diakses main thread (sel) + background sync shortcut.
     private final java.util.Map<String, ShortcutInfo>
-            shortcutResolveCache = new java.util.HashMap<>();
-    private long shortcutResolveAt = 0L;
+            shortcutResolveCache = Collections.synchronizedMap(
+                    new java.util.HashMap<>());
+    private volatile long shortcutResolveAt = 0L;
+    private volatile int pinnedShortcutGen = 0;
+    private final java.util.Map<String, Long> iconPackFailAt =
+            Collections.synchronizedMap(new java.util.HashMap<>());
+    private boolean iconRetryScheduled = false;
 
     private int homeColsInternal() { return prefs.getInt("cols", 5); }
     private int homeIconDp() { return prefs.getInt("iconDp", 56); }
@@ -2734,6 +2749,7 @@ public class MainActivity extends Activity
 
 
     private void applyIconThemeChoice(boolean mono, String packPkg) {
+        iconPackFailAt.remove(packPkg);
         prefs.edit().putBoolean("monoIcons", mono)
                 .putString("iconPackPkg", packPkg).apply();
         applyIconThemeInternal();
@@ -2783,11 +2799,20 @@ public class MainActivity extends Activity
         synchronized (iconPackLock) {
             IconPackData cached = iconPacks.get(pkg);
             if (cached != null) return cached;
+            Long failAt = iconPackFailAt.get(pkg);
+            if (failAt != null
+                    && System.currentTimeMillis() - failAt < 60_000L) {
+                return null;
+            }
             try {
                 Resources res = createPackageContext(pkg, 0)
                         .getResources();
                 int id = res.getIdentifier("appfilter", "xml", pkg);
-                if (id == 0) return null;
+                if (id == 0) {
+                    iconPackFailAt.put(pkg,
+                            System.currentTimeMillis());
+                    return null;
+                }
                 java.util.Map<String, String> map =
                         new java.util.HashMap<>();
                 String back = null, mask = null, upon = null;
@@ -2847,6 +2872,7 @@ public class MainActivity extends Activity
                 data.mask = mask;
                 data.upon = upon;
                 data.scale = Math.max(0.4f, Math.min(1f, scale));
+                iconPackFailAt.remove(pkg);
                 iconPacks.put(pkg, data);
                 while (iconPacks.size() > 4) {
                     java.util.Iterator<String> it =
@@ -2857,6 +2883,7 @@ public class MainActivity extends Activity
                 return data;
             } catch (Exception e) {
                 Log.w("MoraLauncher", "parse appfilter gagal " + pkg, e);
+                iconPackFailAt.put(pkg, System.currentTimeMillis());
                 return null;
             }
         }
@@ -2969,7 +2996,8 @@ public class MainActivity extends Activity
                     if (d != null && gen == iconGen
                             && customGen == appCustomGen) {
                         iconCache.put(e.key, d);
-                    } else if (d == null) {
+                    } else if (d == null && gen == iconGen
+                            && customGen == appCustomGen) {
                         iconFailAt.put(e.key,
                                 System.currentTimeMillis());
                     }
@@ -3026,7 +3054,8 @@ public class MainActivity extends Activity
                 if (d != null && gen == iconGen
                         && customGen == appCustomGen) {
                     iconCache.put(e.key, d);
-                } else if (d == null) {
+                } else if (d == null && gen == iconGen
+                        && customGen == appCustomGen) {
                     iconFailAt.put(e.key, System.currentTimeMillis());
                 }
                 if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
@@ -3109,6 +3138,14 @@ public class MainActivity extends Activity
         appCustomGen++;
         applyCustomToEntry(e, map);
         e.iconVersion++;
+        // Dialog bisa menangkap entri lama sebelum reload mengganti
+        // objek allApps: terapkan juga ke entri segar kunci sama.
+        for (AppEntry fresh : allApps) {
+            if (fresh != e && fresh.key.equals(e.key)) {
+                applyCustomToEntry(fresh, map);
+                fresh.iconVersion++;
+            }
+        }
         iconCache.remove(e.key);
         iconFailAt.remove(e.key);
         Collections.sort(allApps,
@@ -3315,10 +3352,15 @@ public class MainActivity extends Activity
             java.util.Map<String, CoreLogic.AppCustom> afterCustom =
                     new java.util.LinkedHashMap<>();
             boolean customChanged = false;
-            for (int pass = 0; pass < 2; pass++) {
+            // Pass 0 kanonis pkg/Class#user, 1 komponen bentuk
+            // pendek, 2 token paket polos: kanonis selalu menang.
+            for (int pass = 0; pass < 3; pass++) {
                 for (CoreLogic.AppCustom c : custom.values()) {
-                    boolean bare = c.key.indexOf('/') < 0;
-                    if ((pass == 0) == bare) continue;
+                    int slash = c.key.indexOf('/');
+                    int rank = slash < 0 ? 2
+                            : (c.key.substring(slash + 1).startsWith(".")
+                                    || c.key.indexOf('#') < 0) ? 1 : 0;
+                    if (rank != pass) continue;
                     String next = normalizeAppKeyToken(c.key, primary);
                     if (!next.equals(c.key)) customChanged = true;
                     afterCustom.putIfAbsent(next,
@@ -3621,11 +3663,11 @@ public class MainActivity extends Activity
             }
         }
         if (editor != null) editor.apply();
-        ensurePageCountCoversData();
+        ensurePageCountCoversDataInternal();
     }
 
     /** Naikkan homePages bila data memakai halaman lebih tinggi. */
-    private void ensurePageCountCoversData() {
+    private void ensurePageCountCoversDataInternal() {
         int needed = 2;
         for (int pg = 0; pg < 8; pg++) {
             if (!csvSetInternal(pinnedKey(pg)).isEmpty()) {
@@ -3655,7 +3697,12 @@ public class MainActivity extends Activity
 
     /** Item di halaman: pin + folder + shortcut + widget. */
     private int pageItemCount(int page) {
-        int n = csvSetInternal(pinnedKey(page)).size();
+        // Pin aplikasi yang sudah dicopot tidak tampil dan tidak
+        // bisa di-remove dari UI: jangan blokir pengecilan halaman
+        // selamanya (token basi dibersihkan saat shrink di bawah).
+        Set<String> pinTokens = csvSetInternal(pinnedKey(page));
+        int n = allApps.isEmpty() ? pinTokens.size()
+                : entriesFor(pinTokens).size();
         for (Folder f : loadFolders()) if (f.page == page) n++;
         for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
             if (pin.page == page) n++;
@@ -3687,6 +3734,17 @@ public class MainActivity extends Activity
                     return false;
                 }
             }
+            // Sisa token pin basi halaman yang dibuang dibersihkan
+            // supaya ensurePageCountCoversData tidak menghidupkan
+            // halamannya lagi saat restart.
+            SharedPreferences.Editor ed = null;
+            for (int pg = count; pg < current; pg++) {
+                if (!csvSetInternal(pinnedKey(pg)).isEmpty()) {
+                    if (ed == null) ed = prefs.edit();
+                    ed.remove(pinnedKey(pg)).remove(posKey(pg));
+                }
+            }
+            if (ed != null) ed.apply();
         }
         prefs.edit().putInt("homePages", count).apply();
         if (homePage >= count) homePage = count - 1;
@@ -3846,6 +3904,10 @@ public class MainActivity extends Activity
 
     private void showCreateFolderDialog(AppEntry include, int page) {
         if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        if (loadFolders().size() >= 64) {
+            toast("Folder sudah mencapai batas 64");
+            return;
+        }
         EditText input = new EditText(this);
         input.setHint("Nama folder");
         input.setText(include != null ? "Folder" : "");
@@ -3898,6 +3960,11 @@ public class MainActivity extends Activity
                         toast(e.label + " sudah di folder " + f.name);
                         return;
                     }
+                    if (f.pkgs.size() >= 256) {
+                        toast("Folder " + f.name
+                                + " sudah mencapai batas 256 aplikasi");
+                        return;
+                    }
                     f.pkgs.add(e.key);
                     saveFolders(list);
                     refreshHomeViews();
@@ -3927,6 +3994,12 @@ public class MainActivity extends Activity
                 .setMultiChoiceItems(labels, checked,
                         (d, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton("Simpan", (d, w) -> {
+                    int chosen = 0;
+                    for (boolean c : checked) if (c) chosen++;
+                    if (chosen > 256) {
+                        toast("Satu folder maksimal 256 aplikasi");
+                        return;
+                    }
                     List<Folder> list = loadFolders();
                     for (Folder f : list) {
                         if (!f.id.equals(folderId)) continue;
@@ -4031,6 +4104,7 @@ public class MainActivity extends Activity
                         case 3:
                             choosePageDialog("Pindah folder ke halaman",
                                     folder.page, target -> {
+                                int oldPage = folder.page;
                                 List<Folder> list = loadFolders();
                                 for (Folder f : list) {
                                     if (f.id.equals(folderId)) {
@@ -4038,6 +4112,20 @@ public class MainActivity extends Activity
                                     }
                                 }
                                 saveFolders(list);
+                                // Token posisi ikut pindah halaman,
+                                // sama seperti shortcut terpin.
+                                if (oldPage != target) {
+                                    String token = "folder_" + folderId;
+                                    float[] pos = homePositions(oldPage)
+                                            .get(token);
+                                    for (int p = 0; p < 8; p++) {
+                                        removeHomePosition(p, token);
+                                    }
+                                    if (pos != null) {
+                                        saveHomePosition(target, token,
+                                                pos[0], pos[1]);
+                                    }
+                                }
                                 if (homePage != target) {
                                     setHomePageInternal(target, true);
                                 } else {
@@ -4485,7 +4573,7 @@ public class MainActivity extends Activity
         java.util.Map<String, float[]> pos = free
                 ? homePositions(homePage) : new java.util.HashMap<>();
         int canvasW = homeCanvas.getWidth();
-        int canvasH = Math.max(homeCanvas.getHeight(), dpInternal(200));
+        int canvasH = Math.max(homeCanvas.getHeight(), 1);
         int cellW = dpInternal(78);
         int cellH = dpInternal(showLabelsInternal() ? 94 : 78);
         int cols = Math.max(1, homeColsInternal());
@@ -5499,7 +5587,8 @@ public class MainActivity extends Activity
                     if (loaded == null) {
                         iconFailAt.put(e.key,
                                 System.currentTimeMillis());
-                        return; // tanpa refresh: tidak ada loop retry
+                        scheduleIconRetry();
+                        return;
                     }
                     iconCache.put(e.key, loaded);
                     scheduleIconRefresh();
@@ -6328,10 +6417,14 @@ public class MainActivity extends Activity
     private void pickCustomGalleryIcon(AppEntry e, String typedLabel) {
         // Pending disimpan di prefs: proses bisa mati selagi
         // picker galeri terbuka (pola pending widget).
+        boolean labelOrig = typedLabel != null
+                && typedLabel.equals(e.origLabel);
         prefs.edit()
                 .putString("pendingCustomGalleryKey", e.key)
-                .putString("pendingCustomGalleryLabel",
-                        CoreLogic.sanitizeCustomLabel(typedLabel))
+                .putString("pendingCustomGalleryLabel", labelOrig
+                        ? typedLabel
+                        : CoreLogic.sanitizeCustomLabel(typedLabel))
+                .putBoolean("pendingCustomGalleryLabelOrig", labelOrig)
                 .apply();
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -6340,7 +6433,8 @@ public class MainActivity extends Activity
             startActivityForResult(intent, REQ_CUSTOM_GALLERY);
         } catch (Exception ex) {
             prefs.edit().remove("pendingCustomGalleryKey")
-                    .remove("pendingCustomGalleryLabel").apply();
+                    .remove("pendingCustomGalleryLabel")
+                    .remove("pendingCustomGalleryLabelOrig").apply();
             toast("Tidak bisa membuka galeri");
         }
     }
@@ -6352,8 +6446,11 @@ public class MainActivity extends Activity
         String key = prefs.getString("pendingCustomGalleryKey", "");
         String typedLabel =
                 prefs.getString("pendingCustomGalleryLabel", "");
+        boolean labelOrig = prefs.getBoolean(
+                "pendingCustomGalleryLabelOrig", false);
         prefs.edit().remove("pendingCustomGalleryKey")
-                .remove("pendingCustomGalleryLabel").apply();
+                .remove("pendingCustomGalleryLabel")
+                .remove("pendingCustomGalleryLabelOrig").apply();
         if (resultCode != RESULT_OK || data == null
                 || data.getData() == null || key == null || key.isEmpty()) {
             return true; // batal: kustomisasi tidak berubah
@@ -6387,7 +6484,10 @@ public class MainActivity extends Activity
                             : pkg;
                     entry = new AppEntry(pkg, pkg, cls);
                 }
-                saveAppCustom(entry, typedLabel, "gallery", "");
+                // Label asli tidak diubah: jangan simpan sebagai
+                // custom (termasuk entri dummy label paket).
+                saveAppCustom(entry, labelOrig ? "" : typedLabel,
+                        "gallery", "");
                 toast("Ikon galeri " + entry.label + " tersimpan");
             });
         });
@@ -6521,6 +6621,7 @@ public class MainActivity extends Activity
 
     private void savePinnedShortcuts(
             List<CoreLogic.PinnedShortcut> list) {
+        pinnedShortcutGen++;
         prefs.edit().putString("pinnedShortcuts",
                 CoreLogic.encodePinnedShortcuts(list)).apply();
     }
@@ -6596,6 +6697,7 @@ public class MainActivity extends Activity
     }
 
     private void syncAllPinnedShortcuts() {
+        int gen = pinnedShortcutGen;
         Set<String> pkgs = new HashSet<>();
         for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
             pkgs.add(pin.pkg);
@@ -6621,6 +6723,17 @@ public class MainActivity extends Activity
                         }
                     }
                     for (String pkg : stale) {
+                        // Pin baru sesudah snapshot: jangan unpin.
+                        if (gen != pinnedShortcutGen) break;
+                        boolean stillLocal = false;
+                        for (CoreLogic.PinnedShortcut pin
+                                : loadPinnedShortcuts()) {
+                            if (pin.pkg.equals(pkg)) {
+                                stillLocal = true;
+                                break;
+                            }
+                        }
+                        if (stillLocal) continue;
                         try {
                             la.pinShortcuts(pkg,
                                     java.util.Collections.emptyList(),
@@ -6630,7 +6743,12 @@ public class MainActivity extends Activity
                 }
             }
         } catch (Exception ignored) { }
-        for (String pkg : pkgs) syncSystemPinnedShortcuts(pkg);
+        // Daftar segar sesudah fase unpin (pin baru ikut sync).
+        Set<String> fresh = new HashSet<>();
+        for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+            fresh.add(pin.pkg);
+        }
+        for (String pkg : fresh) syncSystemPinnedShortcuts(pkg);
     }
 
     /** Dialog pin dari menu shortcut (tombol ＋ / tekan lama). */
@@ -6722,8 +6840,12 @@ public class MainActivity extends Activity
                 if (oldPage != pin.page) {
                     float[] pos = homePositions(oldPage)
                             .get(pin.posKey());
+                    // Token yatim di halaman lain ikut dibersihkan
+                    // supaya tidak hidup lagi di halaman tujuan.
+                    for (int p = 0; p < 8; p++) {
+                        removeHomePosition(p, pin.posKey());
+                    }
                     if (pos != null) {
-                        removeHomePosition(oldPage, pin.posKey());
                         saveHomePosition(pin.page, pin.posKey(),
                                 pos[0], pos[1]);
                     }
@@ -6882,6 +7004,7 @@ public class MainActivity extends Activity
                     if (result == null) {
                         iconFailAt.put(cacheKey,
                                 System.currentTimeMillis());
+                        scheduleIconRetry();
                         return;
                     }
                     iconCache.put(cacheKey, result);
@@ -8270,6 +8393,9 @@ public class MainActivity extends Activity
     @Override public void refreshAmbientColor() { refreshAmbientColorInternal(); }
     @Override public void buildCategoryBubbles() { drawerController.buildCategoryBubbles(); }
     @Override public void rebuildHomeCanvas() { rebuildHomeCanvasInternal(); }
+    @Override public void ensurePageCountCoversData() {
+        ensurePageCountCoversDataInternal();
+    }
     @Override public void setHomePage(int page, boolean animate) { setHomePageInternal(page, animate); }
     @Override public void createFolderDialog(AppEntry include, int page) { showCreateFolderDialog(include, page); }
     @Override public void updatePageDots() { updatePageDotsInternal(); }
@@ -8469,11 +8595,16 @@ public class MainActivity extends Activity
                     synchronized (iconPackLock) {
                         iconPacks.remove(removed);
                     }
-                    if (removed.equals(currentIconPackPkg())) {
+                    iconPackFailAt.remove(removed);
+                    boolean replacing = i.getBooleanExtra(
+                            Intent.EXTRA_REPLACING, false);
+                    if (!replacing
+                            && removed.equals(currentIconPackPkg())) {
                         prefs.edit().remove("iconPackPkg").apply();
                         toast("Icon pack dicopot, kembali ke tema ikon");
                     }
                 }
+                if (removed != null) iconPackFailAt.remove(removed);
                 iconFailAt.clear();
                 iconCache.evictAll();
                 shortcutResolveCache.clear();

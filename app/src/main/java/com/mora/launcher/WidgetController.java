@@ -71,6 +71,7 @@ final class WidgetController {
         int homePageCount();
         void setHomePage(int page, boolean animate);
         void rebuildHomeCanvas();
+        void ensurePageCountCoversData();
         int homeCols();
         boolean showLabels();
         /** Jumlah ikon pin + folder di halaman (posisi awal widget). */
@@ -354,8 +355,8 @@ final class WidgetController {
             return;
         }
         pendingWidgetId = id;
-        pendingWidgetPage = Math.max(0, Math.min(1,
-                host.prefs().getInt("pendingWidgetPage", 0)));
+        pendingWidgetPage = CoreLogic.clampPage(
+                host.prefs().getInt("pendingWidgetPage", 0));
         pendingWidgetExisting =
                 host.prefs().getBoolean("pendingWidgetExisting", false);
     }
@@ -670,6 +671,9 @@ final class WidgetController {
         List<WidgetItem> list = loadItems();
         list.add(new WidgetItem(id, page, x, y, wDp, hDp));
         saveItems(list);
+        // Halaman bisa dikecilkan selagi dialog bind tampil:
+        // widget jangan tersimpan di halaman tak terjangkau.
+        host.ensurePageCountCoversData();
         clearPendingWidget();
         if (host.settingsScreens().isOpen()) host.settingsScreens().closeSettings();
         if (host.currentHomePage() != page) host.setHomePage(page, true);
@@ -714,9 +718,12 @@ final class WidgetController {
         AppWidgetProviderInfo info =
                 widgetManager.getAppWidgetInfo(item.id);
         List<String> labels = new ArrayList<>();
-        labels.add("Ubah ukuran (tarik tepi)");
-        labels.add("Preset ukuran (" + item.wDp + "×"
-                + item.hDp + "dp)");
+        if (info != null && info.resizeMode
+                != AppWidgetProviderInfo.RESIZE_NONE) {
+            labels.add("Ubah ukuran (tarik tepi)");
+            labels.add("Preset ukuran (" + item.wDp + "×"
+                    + item.hDp + "dp)");
+        }
         labels.add("Pindah halaman…");
         if (info != null && info.configure != null) {
             labels.add("Konfigurasi widget");
@@ -814,23 +821,24 @@ final class WidgetController {
         for (int[] preset : presets) {
             // Dimensi yang tidak boleh di-resize tidak disentuh
             // sama sekali, termasuk oleh minWidth/minHeight.
-            int w = canW ? Math.max(preset[0], info.minWidth)
-                    : item.wDp;
-            int h = canH ? Math.max(preset[1], info.minHeight)
-                    : item.hDp;
+            // minResize boleh lebih kecil dari minWidth (lantai
+            // resize sebenarnya); lebih besar diabaikan Android.
+            int minW = info.minResizeWidth > 0
+                    ? Math.min(info.minWidth, info.minResizeWidth)
+                    : info.minWidth;
+            int minH = info.minResizeHeight > 0
+                    ? Math.min(info.minHeight, info.minResizeHeight)
+                    : info.minHeight;
+            int w = canW ? Math.max(preset[0], minW) : item.wDp;
+            int h = canH ? Math.max(preset[1], minH) : item.hDp;
             if (Build.VERSION.SDK_INT >= 31) {
-                if (canW && info.minResizeWidth > 0) {
-                    w = Math.max(w, info.minResizeWidth);
-                }
-                if (canH && info.minResizeHeight > 0) {
-                    h = Math.max(h, info.minResizeHeight);
-                }
-                // Batas maksimum provider diterapkan terakhir supaya
-                // hasil tidak pernah melanggarnya.
-                if (canW && info.maxResizeWidth > 0) {
+                // maxResize di bawah minWidth diabaikan Android.
+                if (canW && info.maxResizeWidth >= info.minWidth
+                        && info.maxResizeWidth > 0) {
                     w = Math.min(w, info.maxResizeWidth);
                 }
-                if (canH && info.maxResizeHeight > 0) {
+                if (canH && info.maxResizeHeight >= info.minHeight
+                        && info.maxResizeHeight > 0) {
                     h = Math.min(h, info.maxResizeHeight);
                 }
             }
@@ -941,23 +949,24 @@ final class WidgetController {
         resizeCanH = canH;
         // Batas sama seperti preset lama: lantai minWidth/minHeight
         // dan minResize provider, langit-langit maxResize provider.
-        resizeMinWDp = Math.max(40, info.minWidth);
-        resizeMinHDp = Math.max(40, info.minHeight);
+        // minResize (API lama) boleh di bawah minWidth; yang
+        // di atas minWidth diabaikan. maxResize API 31, di bawah
+        // minWidth juga diabaikan Android.
+        resizeMinWDp = Math.max(40, info.minResizeWidth > 0
+                ? Math.min(info.minWidth, info.minResizeWidth)
+                : info.minWidth);
+        resizeMinHDp = Math.max(40, info.minResizeHeight > 0
+                ? Math.min(info.minHeight, info.minResizeHeight)
+                : info.minHeight);
         resizeMaxWDp = 0;
         resizeMaxHDp = 0;
         if (Build.VERSION.SDK_INT >= 31) {
-            if (info.minResizeWidth > 0) {
-                resizeMinWDp = Math.max(resizeMinWDp,
-                        info.minResizeWidth);
-            }
-            if (info.minResizeHeight > 0) {
-                resizeMinHDp = Math.max(resizeMinHDp,
-                        info.minResizeHeight);
-            }
-            if (info.maxResizeWidth > 0) {
+            if (info.maxResizeWidth >= info.minWidth
+                    && info.maxResizeWidth > 0) {
                 resizeMaxWDp = info.maxResizeWidth;
             }
-            if (info.maxResizeHeight > 0) {
+            if (info.maxResizeHeight >= info.minHeight
+                    && info.maxResizeHeight > 0) {
                 resizeMaxHDp = info.maxResizeHeight;
             }
         }
@@ -1096,7 +1105,7 @@ final class WidgetController {
     }
 
     private int resizeSideAt(float x, float y) {
-        int thick = host.dp(28);
+        int thick = host.dp(22);
         int halfLong = host.dp(44);
         int midX = (resizeFrameL + resizeFrameR) / 2;
         int midY = (resizeFrameT + resizeFrameB) / 2;
@@ -1147,7 +1156,7 @@ final class WidgetController {
         updateResizeVisual(false);
     }
 
-    private void saveResizeDrag() {
+    private void saveResizeDrag(int side) {
         if (resizeWrapper == null || resizeItem == null) return;
         FrameLayout canvas = host.homeCanvas();
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
@@ -1156,21 +1165,37 @@ final class WidgetController {
                 || canvas.getWidth() == 0 || canvas.getHeight() == 0) {
             return;
         }
+        // Tap handle tanpa gerak: jangan timpa ukuran/posisi
+        // tersimpan dengan nilai tampilan ter-clamp canvas.
+        if (lp.leftMargin == resizeBaseL && lp.topMargin == resizeBaseT
+                && lp.width == resizeBaseW
+                && lp.height == resizeBaseH) {
+            return;
+        }
         float density = host.activity().getResources()
                 .getDisplayMetrics().density;
-        int wDp = Math.max(1, Math.round(lp.width / density));
-        int hDp = Math.max(1, Math.round(lp.height / density));
+        boolean horizontal = side == CoreLogic.RESIZE_LEFT
+                || side == CoreLogic.RESIZE_RIGHT;
         List<WidgetItem> list = loadItems();
         WidgetItem saved = null;
         for (WidgetItem w : list) {
             if (w.id == resizeItem.id) {
-                w.wDp = wDp;
-                w.hDp = hDp;
-                w.x = lp.leftMargin * 1000f / canvas.getWidth();
-                w.y = lp.topMargin * 1000f / canvas.getHeight();
+                // Hanya sumbu yang ditarik yang disimpan; sumbu
+                // lain (termasuk yang tak boleh di-resize) utuh.
+                if (horizontal) {
+                    w.wDp = Math.max(1,
+                            Math.round(lp.width / density));
+                    w.x = lp.leftMargin * 1000f / canvas.getWidth();
+                } else {
+                    w.hDp = Math.max(1,
+                            Math.round(lp.height / density));
+                    w.y = lp.topMargin * 1000f / canvas.getHeight();
+                }
                 saved = w;
             }
         }
+        int wDp = saved == null ? resizeItem.wDp : saved.wDp;
+        int hDp = saved == null ? resizeItem.hDp : saved.hDp;
         if (saved == null) {
             host.toast("Widget sudah dihapus");
             finishResizeInternal(true);
@@ -1272,6 +1297,9 @@ final class WidgetController {
                 int delta = Math.round(horizontal
                         ? ev.getRawX() - resizeDownRawX
                         : ev.getRawY() - resizeDownRawY);
+                // Gerakan mikro bukan niat resize: jangan snap
+                // (dan tersimpan) hanya karena sentuh handle.
+                if (Math.abs(delta) < host.dp(6)) return true;
                 int stepX = Math.max(1, canvas.getWidth()
                         / Math.max(1, host.homeCols()));
                 int stepY = host.dp(host.showLabels() ? 106 : 90);
@@ -1319,7 +1347,7 @@ final class WidgetController {
                 int side = resizeSide;
                 resizeSide = -1;
                 if (side >= 0) {
-                    saveResizeDrag();
+                    saveResizeDrag(side);
                     updateResizeVisual(false);
                 } else if (side == -3) {
                     finishResizeInternal(true);

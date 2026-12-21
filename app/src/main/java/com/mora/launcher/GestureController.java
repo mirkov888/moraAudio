@@ -98,6 +98,7 @@ final class GestureController {
     // di sel folder milik folder sampai ambang/UP, drawer tidak
     // ikut terbuka.
     private String folderSwipeId = null;
+    private boolean resizeStreamSwallow = false;
     private boolean multiActive = false;
     private boolean multiFired = false;
     private float multiSpan0 = 0f;
@@ -184,8 +185,21 @@ final class GestureController {
         // tekan lama beranda tidak boleh ikut jalan, termasuk saat
         // handle ditarik melewati ambang swipe.
         if (host.widgetController().isResizeActive()) {
+            resizeStreamSwallow = true;
             host.handler().removeCallbacks(longPressRunnable);
             return host.superDispatchTouch(ev);
+        }
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            resizeStreamSwallow = false;
+        } else if (resizeStreamSwallow) {
+            // Resize berakhir di tengah stream (Back): sisa
+            // sentuhan jangan jatuh ke swipe halaman/drawer.
+            if (ev.getActionMasked() == MotionEvent.ACTION_UP
+                    || ev.getActionMasked()
+                            == MotionEvent.ACTION_CANCEL) {
+                resizeStreamSwallow = false;
+            }
+            return true;
         }
         // Jari kedua saat drag ikon: batalkan drag dengan aman dan
         // telan sentuhannya, supaya tidak mengetuk ikon lain /

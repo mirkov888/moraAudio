@@ -487,7 +487,9 @@ final class CoreLogic {
             // Tolak UTF-8 rusak (replacement char hasil decode paksa
             // hanya bila memang tidak ter-encode ulang sama).
             if (!encodeText(label).equals(encoded)) return null;
-            if (label.isEmpty() || label.length() > maxChars) return null;
+            if (label.isEmpty()
+                    || label.codePointCount(0, label.length())
+                            > maxChars) return null;
             for (int i = 0; i < label.length(); i++) {
                 if (Character.isISOControl(label.charAt(i))) return null;
             }
@@ -559,12 +561,14 @@ final class CoreLogic {
         StringBuilder sb = new StringBuilder();
         if (map != null) {
             for (AppCustom c : map.values()) {
-                if (c == null || c.isEmpty()
-                        || !validAppKeyToken(c.key)) continue;
+                if (c == null || !validAppKeyToken(c.key)) continue;
+                String cleanLabel = sanitizeCustomLabel(c.label);
+                // Label whitespace dari restore: record kosong
+                // jangan ditulis (validator sendiri menolaknya).
+                if (c.source.isEmpty() && cleanLabel.isEmpty()) continue;
                 if (sb.length() > 0) sb.append(';');
                 sb.append(c.key).append('|').append(c.source).append('|')
-                        .append(encodeCustomLabel(
-                                sanitizeCustomLabel(c.label)))
+                        .append(encodeCustomLabel(cleanLabel))
                         .append('|')
                         .append("pack".equals(c.source) ? c.pack : "");
             }
