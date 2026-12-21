@@ -745,6 +745,47 @@ final class SettingsScreens {
                                 }));
                 toggleRow(card, "Baris saran", "4 ikon di atas All apps",
                         "suggestions", true, null);
+                toggleRow(card, "Saran sesuai jam",
+                        "Baris saran mengikuti blok waktu (pagi/"
+                                + "siang/malam, hari kerja vs akhir "
+                                + "pekan); data lokal, tidak ikut backup",
+                        "predictByHour", false, null);
+                toggleRow(card, "Insight pemakaian",
+                        "Waktu layar 7 hari + aplikasi teratas; "
+                                + "izin Usage Access diminta saat "
+                                + "dinyalakan",
+                        "usageInsight", false, () -> {
+                            if (host.pref("usageInsight", false)
+                                    && !UsagePredictor.hasUsageAccess(
+                                            host.activity())) {
+                                UsagePredictor.requestUsageAccess(
+                                        host.activity());
+                            }
+                        });
+                valueRow(card, "Lihat insight pemakaian",
+                        !host.pref("usageInsight", false)
+                                ? "Nyalakan Insight pemakaian dulu"
+                                : UsagePredictor.hasUsageAccess(
+                                        host.activity())
+                                        ? "Waktu layar 7 hari terakhir"
+                                        : "Izin belum diberikan",
+                        () -> {
+                            if (host.pref("usageInsight", false)) {
+                                UsagePredictor.showInsightDialog(
+                                        host.activity(),
+                                        hiddenPkgsForInsight(),
+                                        this::labelForPkg);
+                            } else {
+                                host.toast("Nyalakan Insight "
+                                        + "pemakaian dulu");
+                            }
+                        });
+                valueRow(card, "Hapus data prediksi",
+                        "Bersihkan hitungan buka per blok waktu",
+                        () -> {
+                            UsagePredictor.clearData(host.prefs());
+                            host.toast("Data prediksi dihapus");
+                        });
                 toggleRow(card, "Tab kategori drawer",
                         "Semua/Sering/Sosial/Media/Game/Sistem/Lainnya "
                                 + "ala Nova",
@@ -1069,7 +1110,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.89 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.90 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -1690,6 +1731,28 @@ final class SettingsScreens {
                     showSettingsCategory(category());
                 })
                 .show();
+    }
+
+    // N4: paket tersembunyi tidak ikut insight.
+    private java.util.Set<String> hiddenPkgsForInsight() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (String k : host.csvSet("hidden")) {
+            int slash = k.indexOf('/');
+            out.add(slash > 0 ? k.substring(0, slash) : k);
+        }
+        return out;
+    }
+
+    private String labelForPkg(String pkg) {
+        try {
+            android.content.pm.PackageManager pm =
+                    host.activity().getPackageManager();
+            CharSequence label = pm.getApplicationLabel(
+                    pm.getApplicationInfo(pkg, 0));
+            return label == null ? pkg : label.toString();
+        } catch (Exception e) {
+            return pkg;
+        }
     }
 
     void chooseScrubberSide() {

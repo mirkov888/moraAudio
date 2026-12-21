@@ -4198,6 +4198,12 @@ public class MainActivity extends Activity
             }
         }
         frequentCache = null;
+        // N4: hitungan per blok waktu hanya saat toggle menyala;
+        // mati = tanpa pencatatan/kerja tambahan.
+        if (prefInternal("predictByHour", false)) {
+            UsagePredictor.record(prefs, key,
+                    System.currentTimeMillis());
+        }
         drawerController.markDirty();
         java.util.Map<String, Integer> map = launchCounts();
         Integer cur = map.get(key);

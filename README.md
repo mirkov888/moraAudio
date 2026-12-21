@@ -1,3 +1,25 @@
+## v1.90
+
+- N4 prediksi aplikasi sesuai jam + insight pemakaian (toggle
+  Settings > App drawer > "Saran sesuai jam" dan "Insight
+  pemakaian", keduanya default mati; mati = saran identik
+  sebelumnya, tanpa pencatatan/izin/kerja tambahan). Saran
+  sesuai jam: skor frekuensi 6 blok waktu/hari (hari kerja vs
+  akhir pekan dibedakan) + peluruhan recency, dari hitungan
+  buka launcher sendiri per blok yang disimpan lokal
+  (predictData, TIDAK ikut backup; hanya toggle predictByHour
+  + usageInsight yang ikut backup Java + Rust, backup lama
+  tetap bisa direstore). Insight: dialog waktu layar 7 hari,
+  total per hari, 10 aplikasi teratas (waktu + jumlah buka)
+  dari UsageStatsManager, query background cache 10 menit;
+  izin Usage Access hanya diminta saat toggle Insight
+  dinyalakan, tanpa izin dialog jujur "izin belum diberikan"
+  dan prediksi lokal tetap jalan; bila izin ada, jumlah buka
+  UsageStats ikut memperkaya skor. Aplikasi tersembunyi tidak
+  ikut saran/insight. Tombol "Hapus data prediksi" membersihkan
+  hitungan blok. Class terpisah UsagePredictor.java, kunci
+  komponen dipakai.
+
 ## v1.89
 
 - N5 riwayat pencarian lokal (toggle Settings > Search bar >

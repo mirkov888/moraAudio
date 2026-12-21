@@ -604,6 +604,15 @@ final class DrawerController {
                 counts, pinned, dock);
     }
 
+    private static Set<String> hiddenPkgs(Set<String> hiddenKeys) {
+        Set<String> out = new HashSet<>();
+        for (String k : hiddenKeys) {
+            int slash = k.indexOf('/');
+            out.add(slash > 0 ? k.substring(0, slash) : k);
+        }
+        return out;
+    }
+
     /** Baris saran drawer: aplikasi tersering dulu, lalu pin/dock. */
     void refreshSuggestions() {
         if (suggestionsRow == null) return;
@@ -611,8 +620,21 @@ final class DrawerController {
         Set<String> hidden = host.csvSet("hidden");
         List<MainActivity.AppEntry> picks = new ArrayList<>();
         Set<String> used = new HashSet<>();
-        List<MainActivity.AppEntry> pool = new ArrayList<>(
-                host.entriesFor(new LinkedHashSet<>(host.frequentKeys(8))));
+        List<MainActivity.AppEntry> pool = new ArrayList<>();
+        // N4: mode sesuai jam (default mati) mendahulukan skor
+        // blok waktu; mati = urutan lama persis (tersering dulu).
+        if (host.pref("predictByHour", false)) {
+            if (host.pref("usageInsight", false)) {
+                UsagePredictor.ensureUsageCache(host.activity(),
+                        hiddenPkgs(hidden), null);
+            }
+            pool.addAll(host.entriesFor(new LinkedHashSet<>(
+                    UsagePredictor.rankedKeys(host.prefs(),
+                            host.launchCounts(), hidden,
+                            System.currentTimeMillis(), 8))));
+        }
+        pool.addAll(host.entriesFor(
+                new LinkedHashSet<>(host.frequentKeys(8))));
         for (int pg = 0; pg < 8; pg++) {
             pool.addAll(host.entriesFor(
                     host.csvSet(CoreLogic.pinnedKeyForPage(pg))));

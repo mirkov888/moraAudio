@@ -593,6 +593,10 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     // N5 (v1.89): riwayat pencarian, default mati. Hanya
     // toggle ikut backup; data riwayat tidak ikut backup.
     ("searchHistory", 'b'),
+    // N4 (v1.90): prediksi sesuai jam + insight, default mati.
+    // Hanya toggle ikut backup; data blok tidak ikut backup.
+    ("predictByHour", 'b'),
+    ("usageInsight", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1723,6 +1727,24 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\nsearchHistoryData=s:wa\n")
             .starts_with("ERR:"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
+    }
+
+    #[test]
+    fn usage_predictor_backup() {
+        let out = validate_backup(
+            "# Mora Launcher backup\npredictByHour=b:true\nusageInsight=b:true\n");
+        assert!(out.contains("predictByHour=b:true"), "{}", out);
+        assert!(out.contains("usageInsight=b:true"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\npredictByHour=i:1\n")
+            .starts_with("ERR:"));
+        // Data hitungan blok tidak ikut backup: kunci asing.
+        assert!(validate_backup(
+            "# Mora Launcher backup\npredictData=s:x\n")
+            .starts_with("ERR:"));
+        // Backup lama tanpa kunci ini tetap diterima.
         assert!(validate_backup(
             "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }

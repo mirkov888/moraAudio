@@ -572,6 +572,11 @@ final class CoreLogic {
             // Hanya toggle ikut backup; data riwayat
             // (searchHistoryData) lokal, tidak ikut backup.
             {"searchHistory", "b", "false"},
+            // N4 (v1.90): prediksi sesuai jam + insight, default
+            // mati. Hanya toggle ikut backup; data hitungan blok
+            // (predictData) lokal, tidak ikut backup.
+            {"predictByHour", "b", "false"},
+            {"usageInsight", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
