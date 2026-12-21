@@ -60,9 +60,20 @@ final class CoreLogic {
     static final String BACKUP_HEADER = "# Mora Launcher backup";
     static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}
-            {"pinned", "s", ""}, {"pinned2", "s", ""},
+            // Fase 2.1 (v1.54): halaman dinamis 2..8, kunci generik
+            // pinned_<n>/pos_<n> (n 1-based). Kunci lama pinned/
+            // pinned2/homePos/homePos2 hanya diterima saat restore
+            // backup lama lalu dipetakan (parseBackup), tidak ditulis.
+            {"homePages", "i", "2"},
+            {"pinned_1", "s", ""}, {"pinned_2", "s", ""},
+            {"pinned_3", "s", ""}, {"pinned_4", "s", ""},
+            {"pinned_5", "s", ""}, {"pinned_6", "s", ""},
+            {"pinned_7", "s", ""}, {"pinned_8", "s", ""},
             {"dock", "s", ""}, {"hidden", "s", ""},
-            {"homePos", "s", ""}, {"homePos2", "s", ""},
+            {"pos_1", "s", ""}, {"pos_2", "s", ""},
+            {"pos_3", "s", ""}, {"pos_4", "s", ""},
+            {"pos_5", "s", ""}, {"pos_6", "s", ""},
+            {"pos_7", "s", ""}, {"pos_8", "s", ""},
             {"folders", "s", ""}, {"launchCounts", "s", ""},
             {"searchUrl", "s", "https://duckduckgo.com/"},
             {"gestureDoubleTapAction", "s", "sleep"},
@@ -122,6 +133,7 @@ final class CoreLogic {
             case "wallpaperBlurMode": return new int[]{0, 2};
             case "wallpaperBlurRadius": return new int[]{0, 100};
             case "drawerScrubberSide": return new int[]{0, 1};
+            case "homePages": return new int[]{2, 8};
             default: return null;
         }
     }
@@ -140,17 +152,57 @@ final class CoreLogic {
      * boleh disimpan (homePos di-clamp 0..1000), atau null bila
      * tidak valid sehingga seluruh file ditolak.
      */
+    /** Halaman beranda valid 0..7 (maks 8 halaman, Fase 2.1). */
+    static int clampPage(int page) {
+        return Math.max(0, Math.min(7, page));
+    }
+
+    static String pinnedKeyForPage(int page) {
+        return "pinned_" + (clampPage(page) + 1);
+    }
+
+    static String posKeyForPage(int page) {
+        return "pos_" + (clampPage(page) + 1);
+    }
+
+    /** Kunci backup lama -> kunci generik baru, null bila bukan. */
+    static String legacyPageKey(String key) {
+        switch (key) {
+            case "pinned": return "pinned_1";
+            case "pinned2": return "pinned_2";
+            case "homePos": return "pos_1";
+            case "homePos2": return "pos_2";
+            default: return null;
+        }
+    }
+
+    private static boolean isPageKey(String key, String prefix) {
+        return key.length() == prefix.length() + 1
+                && key.startsWith(prefix)
+                && key.charAt(prefix.length()) >= '1'
+                && key.charAt(prefix.length()) <= '8';
+    }
+
     static String validateBackupString(String key, String value) {
         if (value.length() > 65536) return null;
+        // Kunci halaman generik + nama lama (restore backup lama).
+        if (isPageKey(key, "pinned_")) key = "pinned";
+        else if (isPageKey(key, "pos_")) key = "homePos";
+        else {
+            String legacy = legacyPageKey(key);
+            if (legacy != null) {
+                key = legacy.startsWith("pinned") ? "pinned" : "homePos";
+            }
+        }
         switch (key) {
-            case "pinned": case "pinned2": case "dock": case "hidden": {
+            case "pinned": case "dock": case "hidden": {
                 if (value.isEmpty()) return value;
                 for (String t : value.split(",", -1)) {
                     if (!validAppKeyToken(t)) return null;
                 }
                 return value;
             }
-            case "homePos": case "homePos2": {
+            case "homePos": {
                 if (value.isEmpty()) return value;
                 StringBuilder out = new StringBuilder();
                 for (String part : value.split(";", -1)) {
@@ -182,7 +234,10 @@ final class CoreLogic {
                     if (f.length != 4) return null;
                     if (!f[0].matches("[A-Za-z0-9_]{1,32}")
                             || !ids.add(f[0])) return null;
-                    if (!"0".equals(f[1]) && !"1".equals(f[1])) return null;
+                    try {
+                        int fp = Integer.parseInt(f[1]);
+                        if (fp < 0 || fp > 7) return null;
+                    } catch (NumberFormatException e) { return null; }
                     if (f[2].isEmpty() || f[2].length() > 40
                             || f[2].contains("=")) return null;
                     for (int i = 0; i < f[2].length(); i++) {
@@ -407,16 +462,16 @@ final class CoreLogic {
         final String pkg;
         final String shortcutId; // id dari aplikasi asal
         String label;            // label tampil tersimpan (fallback)
-        int page;                // 0 atau 1
+        int page;                // 0..7 (Fase 2.1)
         PinnedShortcut(String id, String pkg, String shortcutId,
                 String label, int page) {
             this.id = id;
             this.pkg = pkg;
             this.shortcutId = shortcutId;
             this.label = label == null ? "" : label;
-            this.page = page == 1 ? 1 : 0;
+            this.page = clampPage(page);
         }
-        /** Token posisi di homePos/homePos2. */
+        /** Token posisi di pos_<n>. */
         String posKey() { return "shortcut_" + id; }
     }
 
@@ -438,7 +493,7 @@ final class CoreLogic {
      * Format pinnedShortcuts: record dipisah ';', tiap record
      * idLokal|pkg|shortcutIdBase64Url|labelBase64Url|halaman.
      * Id shortcut + label di-encode karena bebas (spasi/simbol/
-     * Unicode). Posisi bebas memakai homePos/homePos2 dengan
+     * Unicode). Posisi bebas memakai pos_<n> dengan
      * token shortcut_<idLokal>, ikut backup yang sudah ada.
      * Satu shortcut (pkg+id) hanya boleh terpin sekali.
      */
@@ -459,7 +514,10 @@ final class CoreLogic {
             if (shortcutId == null
                     || !shortcuts.add(f[1] + "\0" + shortcutId)) return null;
             if (decodeText(f[3], 80, 320, false) == null) return null;
-            if (!"0".equals(f[4]) && !"1".equals(f[4])) return null;
+            try {
+                int sp = Integer.parseInt(f[4]);
+                if (sp < 0 || sp > 7) return null;
+            } catch (NumberFormatException e) { return null; }
         }
         return value;
     }
@@ -481,9 +539,12 @@ final class CoreLogic {
             String label = decodeText(f[3], 80, 320, false);
             if (shortcutId == null || label == null
                     || !shortcuts.add(f[1] + "\0" + shortcutId)) continue;
-            if (!"0".equals(f[4]) && !"1".equals(f[4])) continue;
+            int sp;
+            try { sp = Integer.parseInt(f[4]); }
+            catch (NumberFormatException e) { continue; }
+            if (sp < 0 || sp > 7) continue;
             out.add(new PinnedShortcut(f[0], f[1], shortcutId,
-                    label, "1".equals(f[4]) ? 1 : 0));
+                    label, sp));
         }
         return out;
     }
@@ -510,7 +571,7 @@ final class CoreLogic {
                 sb.append(pin.id).append('|').append(pin.pkg).append('|')
                         .append(encodeText(pin.shortcutId)).append('|')
                         .append(encodeText(sanitizeShortcutLabel(label)))
-                        .append('|').append(pin.page == 1 ? 1 : 0);
+                        .append('|').append(clampPage(pin.page));
                 if (ids.size() >= 128) break;
             }
         }
@@ -556,10 +617,14 @@ final class CoreLogic {
                     result.error = "baris tidak valid: " + trimmed;
                     break;
                 }
-                String key = line.substring(0, eq);
+                String rawKey = line.substring(0, eq);
+                // Backup lama (<=v1.53): kunci halaman lama dipetakan
+                // ke skema generik; dobel dengan kunci baru ditolak.
+                String legacy = legacyPageKey(rawKey);
+                String key = legacy != null ? legacy : rawKey;
                 String[] spec = specByKey.get(key);
                 if (spec == null) {
-                    result.error = "kunci tidak dikenal: " + key;
+                    result.error = "kunci tidak dikenal: " + rawKey;
                     break;
                 }
                 if (result.parsed.containsKey(key)) {

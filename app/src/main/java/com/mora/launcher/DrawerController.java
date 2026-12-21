@@ -416,8 +416,10 @@ final class DrawerController {
         Set<String> used = new HashSet<>();
         List<MainActivity.AppEntry> pool = new ArrayList<>(
                 host.entriesFor(new LinkedHashSet<>(host.frequentKeys(8))));
-        pool.addAll(host.entriesFor(host.csvSet("pinned")));
-        pool.addAll(host.entriesFor(host.csvSet("pinned2")));
+        for (int pg = 0; pg < 8; pg++) {
+            pool.addAll(host.entriesFor(
+                    host.csvSet(CoreLogic.pinnedKeyForPage(pg))));
+        }
         pool.addAll(host.entriesFor(host.csvSet("dock")));
         pool.addAll(host.allApps());
         for (MainActivity.AppEntry e : pool) {
@@ -464,8 +466,11 @@ final class DrawerController {
             // Pencarian pintar: awalan kata, inisial, fuzzy subsequence,
             // alias (wa/ig/tt/yt), lalu aplikasi tersering/pin naik.
             java.util.Map<String, Integer> counts = host.launchCounts();
-            Set<String> pinned = host.csvSet("pinned");
-            pinned.addAll(host.csvSet("pinned2"));
+            Set<String> pinned = new java.util.HashSet<>();
+            for (int pg = 0; pg < 8; pg++) {
+                pinned.addAll(host.csvSet(
+                        CoreLogic.pinnedKeyForPage(pg)));
+            }
             Set<String> dock = host.csvSet("dock");
             List<MainActivity.AppEntry> scored = new ArrayList<>();
             java.util.Map<String, Integer> scores = new java.util.HashMap<>();

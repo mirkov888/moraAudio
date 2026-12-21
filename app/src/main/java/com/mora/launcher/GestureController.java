@@ -55,6 +55,7 @@ final class GestureController {
         void closeStats();
         View statsPageView();
         int currentHomePage();
+        int homePageCount();
         void setHomePage(int page, boolean animate);
         LinearLayout homeView();
         FrameLayout homeCanvas();
@@ -289,21 +290,22 @@ final class GestureController {
                 // Geser kiri dari beranda = halaman statistik,
                 // geser kanan di statistik = kembali, mengikuti jari.
                 boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
-                // Halaman 2 -> geser kanan kembali halaman 1.
+                // Halaman >1 -> geser kanan kembali halaman sebelumnya.
                 if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen()
-                        && host.currentHomePage() == 1 && dx > host.dp(56)) {
-                    host.setHomePage(0, true);
+                        && host.currentHomePage() > 0 && dx > host.dp(56)) {
+                    host.setHomePage(host.currentHomePage() - 1, true);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
                 }
-                // Halaman 1 -> geser kiri halaman 2 dulu; dari
-                // halaman 2 geser kiri lagi baru Statistik.
+                // Geser kiri: halaman berikutnya dulu; dari halaman
+                // terakhir geser kiri lagi baru Statistik.
                 if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen()
-                        && host.currentHomePage() == 0 && dx < -host.dp(56)
+                        && host.currentHomePage() < host.homePageCount() - 1
+                        && dx < -host.dp(56)
                         && "stats".equals(host.prefs().getString(
                                 "gestureSwipeLeftAction", "stats"))) {
-                    host.setHomePage(1, true);
+                    host.setHomePage(host.currentHomePage() + 1, true);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
@@ -329,7 +331,9 @@ final class GestureController {
                     return true;
                 }
                 if (horizontal && !host.drawerController().isOpen() && host.pref("drawerAnim", true)) {
-                    if (!host.isStatsOpen() && host.currentHomePage() == 1 && dx < -host.dp(10)
+                    if (!host.isStatsOpen()
+                            && host.currentHomePage() >= host.homePageCount() - 1
+                            && dx < -host.dp(10)
                             && "stats".equals(host.prefs().getString(
                                     "gestureSwipeLeftAction", "stats"))) {
                         host.beginStatsDrag(dx);
@@ -349,9 +353,10 @@ final class GestureController {
                 if (horizontal && !host.drawerController().isOpen() && !host.pref("drawerAnim", true)
                         && Math.abs(dx) > host.dp(56)) {
                     if (!host.isStatsOpen() && dx < 0) {
-                        if (host.currentHomePage() == 0 && "stats".equals(host.prefs().getString(
+                        if (host.currentHomePage() < host.homePageCount() - 1
+                                && "stats".equals(host.prefs().getString(
                                 "gestureSwipeLeftAction", "stats"))) {
-                            host.setHomePage(1, true);
+                            host.setHomePage(host.currentHomePage() + 1, true);
                         } else {
                             host.openStats();
                         }

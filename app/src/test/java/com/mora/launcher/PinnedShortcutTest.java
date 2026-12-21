@@ -75,7 +75,7 @@ public class PinnedShortcutTest {
                 + ";s2|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|1"));
         // Halaman, paket, base64, label kosong rusak.
         assertNull(CoreLogic.validatePinnedShortcuts(
-                "s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|2"));
+                "s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|8"));
         assertNull(CoreLogic.validatePinnedShortcuts(
                 "s1|bad-pkg!|Y2hhdF8xMjM|Q2hhdCBJYnU|0"));
         assertNull(CoreLogic.validatePinnedShortcuts(

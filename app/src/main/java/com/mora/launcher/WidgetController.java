@@ -62,6 +62,7 @@ final class WidgetController {
         int accentColor();
         FrameLayout homeCanvas();
         int currentHomePage();
+        int homePageCount();
         void setHomePage(int page, boolean animate);
         void rebuildHomeCanvas();
         int homeCols();
@@ -216,7 +217,7 @@ final class WidgetController {
                 if (id <= 0 || !seen.add(id)
                         || Float.isNaN(x) || Float.isNaN(y)) continue;
                 out.add(new WidgetItem(id,
-                        Math.max(0, Math.min(1, page)),
+                        CoreLogic.clampPage(page),
                         Math.max(0f, Math.min(1000f, x)),
                         Math.max(0f, Math.min(1000f, y)),
                         Math.max(40, Math.min(600, w)),
@@ -664,7 +665,7 @@ final class WidgetController {
                 widgetManager.getAppWidgetInfo(item.id);
         List<String> labels = new ArrayList<>();
         labels.add("Ubah ukuran (" + item.wDp + "×" + item.hDp + "dp)");
-        labels.add("Pindah ke halaman " + (2 - item.page));
+        labels.add("Pindah halaman…");
         if (info != null && info.configure != null) {
             labels.add("Konfigurasi widget");
         }
@@ -677,16 +678,32 @@ final class WidgetController {
                     if (pick.startsWith("Ubah ukuran")) {
                         chooseWidgetSize(item, info);
                     } else if (pick.startsWith("Pindah")) {
-                        List<WidgetItem> list = loadItems();
-                        for (WidgetItem w : list) {
-                            if (w.id == item.id) w.page = 1 - w.page;
+                        int count = host.homePageCount();
+                        String[] pageLabels = new String[count];
+                        for (int i = 0; i < count; i++) {
+                            pageLabels[i] = "Halaman " + (i + 1)
+                                    + (i == item.page ? "  ✓" : "");
                         }
-                        saveItems(list);
-                        WidgetItem moved = widgetById(item.id);
-                        if (moved != null && host.currentHomePage() != moved.page) {
-                            host.setHomePage(moved.page, true);
-                        } else host.rebuildHomeCanvas();
-                        host.toast("Widget pindah halaman");
+                        new AlertDialog.Builder(host.activity())
+                                .setTitle("Pindah widget ke halaman")
+                                .setItems(pageLabels, (d2, target) -> {
+                                    List<WidgetItem> list = loadItems();
+                                    for (WidgetItem w : list) {
+                                        if (w.id == item.id) {
+                                            w.page = target;
+                                        }
+                                    }
+                                    saveItems(list);
+                                    if (host.currentHomePage() != target) {
+                                        host.setHomePage(target, true);
+                                    } else {
+                                        host.rebuildHomeCanvas();
+                                    }
+                                    host.toast("Widget pindah ke halaman "
+                                            + (target + 1));
+                                })
+                                .setNegativeButton("Batal", null)
+                                .show();
                     } else if (pick.startsWith("Konfigurasi")) {
                         discardPendingWidget();
                         pendingWidgetId = item.id;

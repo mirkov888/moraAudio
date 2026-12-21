@@ -384,8 +384,16 @@ pub fn stat_thermal() -> [f32; 2] {
 
 const BACKUP_HEADER: &str = "# Mora Launcher backup";
 const BACKUP_KEYS: &[(&str, char)] = &[
-    ("pinned", 's'), ("pinned2", 's'), ("dock", 's'), ("hidden", 's'),
-    ("homePos", 's'), ("homePos2", 's'), ("folders", 's'),
+    // Fase 2.1 (v1.54): halaman dinamis, kunci generik; kunci lama
+    // hanya diterima saat restore lalu dipetakan (validate_backup).
+    ("homePages", 'i'),
+    ("pinned_1", 's'), ("pinned_2", 's'), ("pinned_3", 's'),
+    ("pinned_4", 's'), ("pinned_5", 's'), ("pinned_6", 's'),
+    ("pinned_7", 's'), ("pinned_8", 's'),
+    ("dock", 's'), ("hidden", 's'),
+    ("pos_1", 's'), ("pos_2", 's'), ("pos_3", 's'), ("pos_4", 's'),
+    ("pos_5", 's'), ("pos_6", 's'), ("pos_7", 's'), ("pos_8", 's'),
+    ("folders", 's'),
     ("launchCounts", 's'), ("searchUrl", 's'),
     ("gestureDoubleTapAction", 's'), ("gestureSwipeRightAction", 's'),
     ("gestureSwipeLeftAction", 's'), ("iconPackPkg", 's'),
@@ -425,6 +433,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "wallpaperBlurMode" => Some((0, 2)),
         "wallpaperBlurRadius" => Some((0, 100)),
         "drawerScrubberSide" => Some((0, 1)),
+        "homePages" => Some((2, 8)),
         _ => None,
     };
     match range {
@@ -580,7 +589,7 @@ fn validate_app_custom(value: &str) -> Option<String> {
 
 /// Format sama dengan CoreLogic.validatePinnedShortcuts di Java:
 /// record ';', field idLokal|pkg|shortcutIdB64|labelB64|halaman.
-/// Posisi bebas ikut homePos/homePos2 (token shortcut_<id>).
+/// Posisi bebas ikut pos_<n> (token shortcut_<id>).
 fn validate_pinned_shortcuts(value: &str) -> Option<String> {
     if value.is_empty() {
         return Some(value.to_string());
@@ -610,19 +619,46 @@ fn validate_pinned_shortcuts(value: &str) -> Option<String> {
             return None;
         }
         decode_b64_text(f[3], 80, 320, false)?;
-        if f[4] != "0" && f[4] != "1" {
-            return None;
+        match f[4].parse::<i64>() {
+            Ok(sp) if (0..=7).contains(&sp) => {}
+            _ => return None,
         }
     }
     Some(value.to_string())
+}
+
+fn is_page_key(key: &str, prefix: &str) -> bool {
+    key.len() == prefix.len() + 1
+        && key.starts_with(prefix)
+        && matches!(key.as_bytes()[prefix.len()], b'1'..=b'8')
+}
+
+fn legacy_page_key(key: &str) -> Option<&'static str> {
+    match key {
+        "pinned" => Some("pinned_1"),
+        "pinned2" => Some("pinned_2"),
+        "homePos" => Some("pos_1"),
+        "homePos2" => Some("pos_2"),
+        _ => None,
+    }
 }
 
 fn validate_backup_string(key: &str, value: &str) -> Option<String> {
     if value.chars().count() > 65536 {
         return None;
     }
+    // Kunci halaman generik + nama lama -> jalur validasi yang sama.
+    let key = if is_page_key(key, "pinned_") {
+        "pinned"
+    } else if is_page_key(key, "pos_") {
+        "homePos"
+    } else if let Some(legacy) = legacy_page_key(key) {
+        if legacy.starts_with("pinned") { "pinned" } else { "homePos" }
+    } else {
+        key
+    };
     match key {
-        "pinned" | "pinned2" | "dock" | "hidden" => {
+        "pinned" | "dock" | "hidden" => {
             if value.is_empty() {
                 return Some(value.to_string());
             }
@@ -632,7 +668,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
                 None
             }
         }
-        "homePos" | "homePos2" => {
+        "homePos" => {
             if value.is_empty() {
                 return Some(value.to_string());
             }
@@ -676,8 +712,9 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
                         || !ids.insert(f[0]) {
                     return None;
                 }
-                if f[1] != "0" && f[1] != "1" {
-                    return None;
+                match f[1].parse::<i64>() {
+                    Ok(fp) if (0..=7).contains(&fp) => {}
+                    _ => return None,
                 }
                 if f[2].is_empty() || f[2].chars().count() > 40
                         || f[2].contains('=')
@@ -746,7 +783,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
 /// sama seperti parser Java v1.17.
 pub fn validate_backup(content: &str) -> String {
     let mut header_seen = false;
-    let mut seen: HashSet<&str> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
     let mut lines = 0usize;
     for line in content.lines() {
@@ -773,13 +810,17 @@ pub fn validate_backup(content: &str) -> String {
                 && line.as_bytes()[i + 2] == b':' => i,
             _ => return format!("ERR:baris tidak valid: {}", trimmed),
         };
-        let key = &line[..eq];
+        let raw_key = &line[..eq];
+        // Backup lama (<=v1.53): petakan kunci halaman lama ke
+        // skema generik; dobel dengan kunci baru ditolak.
+        let key: &str = legacy_page_key(raw_key).unwrap_or(raw_key);
         let spec = BACKUP_KEYS.iter().find(|(k, _)| *k == key);
         let (_, ty) = match spec {
             Some(s) => s,
-            None => return format!("ERR:kunci tidak dikenal: {}", key),
+            None => return format!(
+                "ERR:kunci tidak dikenal: {}", raw_key),
         };
-        if !seen.insert(key) {
+        if !seen.insert(key.to_string()) {
             return format!("ERR:kunci dobel: {}", key);
         }
         if line.as_bytes()[eq + 1] as char != *ty {
@@ -947,7 +988,7 @@ mod tests {
         assert!(out.starts_with("OK\n"), "{}", out);
         assert!(out.contains("cols=i:8"), "{}", out);
         assert!(out.contains("clockStyle=i:8"), "{}", out);
-        assert!(out.contains("homePos=s:com.whatsapp=1000.0:0.0"), "{}", out);
+        assert!(out.contains("pos_1=s:com.whatsapp=1000.0:0.0"), "{}", out);
         let v133 = "# Mora Launcher backup\niconPackPkg=s:com.example.iconpack\nwallpaperBlurMode=i:9\nwallpaperBlurRadius=i:999\nwidgetWeather=b:false\n";
         let out133 = validate_backup(v133);
         assert!(out133.contains("wallpaperBlurMode=i:2"), "{}", out133);
@@ -963,7 +1004,7 @@ mod tests {
             "# Mora Launcher backup\ngesturePinchInAction=s:evil\n")
             .starts_with("ERR:"));
         assert!(validate_backup(
-            "# Mora Launcher backup\nfolders=s:f1~2~Rusak~com.whatsapp\n")
+            "# Mora Launcher backup\nfolders=s:f1~8~Rusak~com.whatsapp\n")
             .starts_with("ERR:"));
         assert!(validate_backup(
             "# Mora Launcher backup\nfolders=s:f1~1~A~com.whatsapp;f1~0~B~\n")
@@ -986,7 +1027,7 @@ mod tests {
         let out139 = validate_backup(v139);
         assert!(out139.starts_with("OK\n"), "{}", out139);
         assert!(out139.contains(
-            "pinned=s:com.whatsapp/com.whatsapp.Main#0,com.whatsapp/com.whatsapp.Second#0"),
+            "pinned_1=s:com.whatsapp/com.whatsapp.Main#0,com.whatsapp/com.whatsapp.Second#0"),
             "{}", out139);
         assert!(valid_app_key_token("com.example/.Main#0"));
         assert!(valid_app_key_token("com.example/com.example.Outer$Inner#10"));
@@ -1043,7 +1084,7 @@ mod tests {
             "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|0;s2|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|1\n")
             .starts_with("ERR:nilai tidak valid"));
         assert!(validate_backup(
-            "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|2\n")
+            "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|8\n")
             .starts_with("ERR:nilai tidak valid"));
         assert!(validate_backup(
             "# Mora Launcher backup\npinnedShortcuts=s:s1|bad-pkg!|Y2hhdF8xMjM|Q2hhdCBJYnU|0\n")
@@ -1054,6 +1095,35 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM||0\n")
             .starts_with("ERR:nilai tidak valid"));
+    }
+
+    #[test]
+    fn dynamic_pages_backup() {
+        // v1.54 (Fase 2.1): skema generik + header v3, homePages
+        // di-clamp 2..8, folder/shortcut halaman 0..7 valid.
+        let v154 = "# Mora Launcher backup v3\nhomePages=i:99\npinned_3=s:com.whatsapp\npos_3=s:com.whatsapp=10:20\nfolders=s:f1~7~Jauh~com.whatsapp\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|7\n";
+        let out = validate_backup(v154);
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("homePages=i:8"), "{}", out);
+        assert!(out.contains("pinned_3=s:com.whatsapp"), "{}", out);
+        // Backup lama dipetakan ke kunci generik.
+        let legacy = validate_backup(
+            "# Mora Launcher backup v2\npinned=s:com.whatsapp\npinned2=s:org.telegram.messenger\nhomePos=s:com.whatsapp=1:2\nhomePos2=s:org.telegram.messenger=3:4\n");
+        assert!(legacy.contains("pinned_1=s:com.whatsapp"), "{}", legacy);
+        assert!(legacy.contains("pinned_2=s:org.telegram.messenger"),
+                "{}", legacy);
+        assert!(legacy.contains("pos_2=s:org.telegram.messenger=3.0:4.0"),
+                "{}", legacy);
+        // Lama + baru untuk halaman sama = dobel, ditolak.
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinned=s:com.whatsapp\npinned_1=s:com.whatsapp\n")
+            .starts_with("ERR:kunci dobel"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinned_9=s:com.whatsapp\n")
+            .starts_with("ERR:kunci tidak dikenal"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nhomePages=b:true\n")
+            .starts_with("ERR:tipe salah"));
     }
 
     #[test]

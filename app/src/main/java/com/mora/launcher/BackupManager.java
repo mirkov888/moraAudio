@@ -104,7 +104,7 @@ final class BackupManager {
         try {
             if (requestCode == 41) {
                 StringBuilder sb = new StringBuilder();
-                sb.append("# Mora Launcher backup v2: layout + pengaturan\n");
+                sb.append("# Mora Launcher backup v3: layout + pengaturan\n");
                 sb.append("# Berisi pin beranda, posisi bebas ikon, dock, ")
                         .append("aplikasi tersembunyi, tema, dan gestur.\n");
                 // Semua kunci whitelist selalu ditulis (termasuk kosong/
@@ -205,15 +205,21 @@ final class BackupManager {
                 // mempertahankan nilai sekarang.
                 SharedPreferences.Editor editor = host.prefs().edit();
                 for (String[] spec : BACKUP_KEYS) editor.remove(spec[0]);
+                // Kunci halaman lama (<=v1.53) ikut dibersihkan;
+                // isinya sudah dipetakan ke pinned_<n>/pos_<n>.
+                editor.remove("pinned").remove("pinned2")
+                        .remove("homePos").remove("homePos2");
                 for (java.util.Map.Entry<String, Object> e : parsed.entrySet()) {
                     Object v = e.getValue();
                     if (v instanceof Boolean) editor.putBoolean(e.getKey(), (Boolean) v);
                     else if (v instanceof Integer) editor.putInt(e.getKey(), (Integer) v);
                     else editor.putString(e.getKey(), (String) v);
                 }
-                // pinned kosong eksplisit: backup lama tanpa pin jangan
+                // pinned_1 kosong eksplisit: backup tanpa pin jangan
                 // memicu ensureDefaults() mengisi pin bawaan lagi.
-                if (!parsed.containsKey("pinned")) editor.putString("pinned", "");
+                if (!parsed.containsKey("pinned_1")) {
+                    editor.putString("pinned_1", "");
+                }
                 if (!editor.commit()) {
                     host.toast("Restore gagal: tidak bisa menyimpan pengaturan");
                     return true;

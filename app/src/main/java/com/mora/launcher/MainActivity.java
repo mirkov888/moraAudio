@@ -235,7 +235,7 @@ public class MainActivity extends Activity
     private Runnable undoDismissRunnable;
     private LinearLayout home, dockRow;
     private LinearLayout pageDots;
-    private int homePage = 0; // 0 = halaman 1, 1 = halaman 2
+    private int homePage = 0; // 0-based, maks homePages()-1 (2..8)
     private boolean pageAnimating = false;
     private FrameLayout folderOverlay;
     private boolean folderOpen = false;
@@ -405,6 +405,7 @@ public class MainActivity extends Activity
         gestureController = new GestureController(this);
         registerBackCallback();
         backupManager.sanitizePrefs();
+        migratePageKeys();
         cleanupRemovedRecentData();
         migrateV123();
         migrateV126();
@@ -961,24 +962,12 @@ public class MainActivity extends Activity
 
         drawerController.attachCategoryBubbles(home);
 
-        // Indikator halaman 1/2: ketuk titik untuk pindah halaman.
+        // Indikator halaman dinamis (Fase 2.1): titik per halaman,
+        // ketuk untuk pindah; tombol + di halaman terakhir.
         pageDots = new LinearLayout(this);
         pageDots.setOrientation(LinearLayout.HORIZONTAL);
         pageDots.setGravity(Gravity.CENTER);
         pageDots.setContentDescription("Halaman beranda");
-        for (int i = 0; i < 2; i++) {
-            final int page = i;
-            View dot = new View(this);
-            LinearLayout.LayoutParams dlp =
-                    new LinearLayout.LayoutParams(dpInternal(8), dpInternal(8));
-            dlp.leftMargin = dpInternal(5);
-            dlp.rightMargin = dpInternal(5);
-            dlp.topMargin = dpInternal(8);
-            dlp.bottomMargin = dpInternal(8);
-            dot.setLayoutParams(dlp);
-            dot.setOnClickListener(v -> setHomePageInternal(page, true));
-            pageDots.addView(dot);
-        }
         home.addView(pageDots, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2916,8 +2905,10 @@ public class MainActivity extends Activity
         final int gen = iconGen;
         new Thread(() -> {
             List<AppEntry> loaded = queryApps();
-            Set<String> warm = csvSetInternal("pinned");
-            warm.addAll(csvSetInternal("pinned2"));
+            Set<String> warm = new LinkedHashSet<>();
+            for (int pg = 0; pg < 8; pg++) {
+                warm.addAll(csvSetInternal(pinnedKey(pg)));
+            }
             warm.addAll(csvSetInternal("dock"));
             for (Folder f : loadFolders()) warm.addAll(f.pkgs);
             for (AppEntry e : loaded) {
@@ -3079,7 +3070,7 @@ public class MainActivity extends Activity
     }
 
     private void ensureDefaultsInternal() {
-        if (prefs.contains("pinned")) return;
+        if (prefs.contains("pinned_1")) return;
         List<String> candidates = new ArrayList<>();
         String[] actions = {Intent.ACTION_DIAL};
         for (String a : actions) {
@@ -3105,7 +3096,7 @@ public class MainActivity extends Activity
             String k = primary.get(c);
             if (k != null) pinned.add(k);
         }
-        putCsv("pinned", pinned);
+        putCsv("pinned_1", pinned);
         Set<String> dock = new LinkedHashSet<>();
         for (String c : pinned) { dock.add(c); if (dock.size() >= 4) break; }
         putCsv("dock", dock);
@@ -3130,8 +3121,11 @@ public class MainActivity extends Activity
         java.util.Map<String, String> primary = new java.util.HashMap<>();
         for (AppEntry e : loaded) primary.putIfAbsent(e.pkg, e.key);
         SharedPreferences.Editor editor = null;
-        for (String prefKey : new String[]{"pinned", "pinned2", "dock",
-                "hidden"}) {
+        java.util.List<String> identityKeys = new ArrayList<>();
+        for (int pg = 0; pg < 8; pg++) identityKeys.add(pinnedKey(pg));
+        identityKeys.add("dock");
+        identityKeys.add("hidden");
+        for (String prefKey : identityKeys) {
             Set<String> before = csvSetInternal(prefKey);
             Set<String> after = new LinkedHashSet<>();
             for (String t : before) {
@@ -3142,7 +3136,8 @@ public class MainActivity extends Activity
                 editor.putString(prefKey, String.join(",", after));
             }
         }
-        for (String prefKey : new String[]{"homePos", "homePos2"}) {
+        for (String prefKey : new String[]{"pos_1", "pos_2", "pos_3",
+                "pos_4", "pos_5", "pos_6", "pos_7", "pos_8"}) {
             String raw = prefs.getString(prefKey, "");
             if (raw == null || raw.isEmpty()) continue;
             java.util.Map<String, String> after =
@@ -3355,7 +3350,7 @@ public class MainActivity extends Activity
 
     private java.util.Map<String, float[]> homePositions(int page) {
         java.util.Map<String, float[]> map = new java.util.HashMap<>();
-        String raw = prefs.getString(page == 1 ? "homePos2" : "homePos", "");
+        String raw = prefs.getString(posKey(page), "");
         if (raw == null || raw.isEmpty()) return map;
         for (String part : raw.split(";")) {
             int eq = part.lastIndexOf('=');
@@ -3385,7 +3380,7 @@ public class MainActivity extends Activity
                     .append(String.format(Locale.US, "%.1f:%.1f",
                             e.getValue()[0], e.getValue()[1]));
         }
-        prefs.edit().putString(page == 1 ? "homePos2" : "homePos",
+        prefs.edit().putString(posKey(page),
                 sb.toString()).apply();
     }
 
@@ -3399,7 +3394,7 @@ public class MainActivity extends Activity
                     .append(String.format(Locale.US, "%.1f:%.1f",
                             e.getValue()[0], e.getValue()[1]));
         }
-        prefs.edit().putString(page == 1 ? "homePos2" : "homePos",
+        prefs.edit().putString(posKey(page),
                 sb.toString()).apply();
     }
 
@@ -3422,15 +3417,199 @@ public class MainActivity extends Activity
     }
 
 
-    // ---------- v1.34: halaman kedua + folder aplikasi ----------
+    // ---------- Halaman beranda dinamis (Fase 2.1, v1.54) ----------
+    // Jumlah halaman 2..8 (pref homePages, default 2 = perilaku
+    // lama). Pin/posisi per halaman kunci generik pinned_<n>/
+    // pos_<n>; canvas hanya membangun halaman aktif, jadi halaman
+    // lain tidak memakan RAM (sudah begitu sejak v1.34).
     private String pinnedKey(int page) {
-        return page == 1 ? "pinned2" : "pinned";
+        return CoreLogic.pinnedKeyForPage(page);
+    }
+
+    private String posKey(int page) {
+        return CoreLogic.posKeyForPage(page);
+    }
+
+    private int homePagesInternal() {
+        try {
+            return Math.max(2, Math.min(8,
+                    prefs.getInt("homePages", 2)));
+        } catch (ClassCastException e) {
+            return 2;
+        }
+    }
+
+    /**
+     * Migrasi kunci lama pinned/pinned2/homePos/homePos2 (<=v1.53)
+     * ke pinned_1/pinned_2/pos_1/pos_2. Idempoten; bila kunci baru
+     * sudah ada isinya digabung (pin union, posisi baru menang).
+     * Sekalian pastikan homePages menampung data halaman tertinggi
+     * yang benar-benar dipakai (folder/shortcut/widget/pin), mis.
+     * sesudah restore backup edit manual.
+     */
+    private void migratePageKeys() {
+        SharedPreferences.Editor editor = null;
+        String[][] legacy = {{"pinned", "pinned_1"},
+                {"pinned2", "pinned_2"}, {"homePos", "pos_1"},
+                {"homePos2", "pos_2"}};
+        for (String[] pair : legacy) {
+            if (!prefs.contains(pair[0])) continue;
+            String oldVal, newVal;
+            try {
+                oldVal = prefs.getString(pair[0], "");
+                newVal = prefs.getString(pair[1], "");
+            } catch (ClassCastException e) {
+                if (editor == null) editor = prefs.edit();
+                editor.remove(pair[0]);
+                continue;
+            }
+            if (editor == null) editor = prefs.edit();
+            editor.remove(pair[0]);
+            if (oldVal == null || oldVal.isEmpty()) continue;
+            if (newVal == null || newVal.isEmpty()) {
+                editor.putString(pair[1], oldVal);
+            } else if (pair[1].startsWith("pinned")) {
+                Set<String> merged = new LinkedHashSet<>(
+                        Arrays.asList(newVal.split(",")));
+                merged.addAll(Arrays.asList(oldVal.split(",")));
+                editor.putString(pair[1], String.join(",", merged));
+            } else {
+                java.util.Map<String, String> merged =
+                        new java.util.LinkedHashMap<>();
+                for (String part : oldVal.split(";", -1)) {
+                    int eq = part.lastIndexOf('=');
+                    if (eq > 0) merged.put(part.substring(0, eq),
+                            part.substring(eq + 1));
+                }
+                for (String part : newVal.split(";", -1)) {
+                    int eq = part.lastIndexOf('=');
+                    if (eq > 0) merged.put(part.substring(0, eq),
+                            part.substring(eq + 1));
+                }
+                StringBuilder sb = new StringBuilder();
+                for (java.util.Map.Entry<String, String> e
+                        : merged.entrySet()) {
+                    if (sb.length() > 0) sb.append(';');
+                    sb.append(e.getKey()).append('=')
+                            .append(e.getValue());
+                }
+                editor.putString(pair[1], sb.toString());
+            }
+        }
+        if (editor != null) editor.apply();
+        ensurePageCountCoversData();
+    }
+
+    /** Naikkan homePages bila data memakai halaman lebih tinggi. */
+    private void ensurePageCountCoversData() {
+        int needed = 2;
+        for (int pg = 0; pg < 8; pg++) {
+            if (!csvSetInternal(pinnedKey(pg)).isEmpty()) {
+                needed = Math.max(needed, pg + 1);
+            }
+        }
+        for (Folder f : loadFolders()) {
+            needed = Math.max(needed, f.page + 1);
+        }
+        for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+            needed = Math.max(needed, pin.page + 1);
+        }
+        if (widgetController != null) {
+            for (WidgetController.WidgetItem w
+                    : widgetController.loadItems()) {
+                needed = Math.max(needed, w.page + 1);
+            }
+        }
+        needed = Math.min(8, needed);
+        if (needed > homePagesInternal()) {
+            prefs.edit().putInt("homePages", needed).apply();
+        }
+        if (homePage >= homePagesInternal()) {
+            homePage = homePagesInternal() - 1;
+        }
+    }
+
+    /** Item di halaman: pin + folder + shortcut + widget. */
+    private int pageItemCount(int page) {
+        int n = csvSetInternal(pinnedKey(page)).size();
+        for (Folder f : loadFolders()) if (f.page == page) n++;
+        for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+            if (pin.page == page) n++;
+        }
+        if (widgetController != null) {
+            for (WidgetController.WidgetItem w
+                    : widgetController.loadItems()) {
+                if (w.page == page) n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * Ubah jumlah halaman. Mengecil hanya bila halaman yang
+     * dibuang kosong; bila masih ada isi ditolak jujur, data
+     * tidak pernah dibuang diam-diam.
+     */
+    private boolean setHomePageCountInternal(int count) {
+        count = Math.max(2, Math.min(8, count));
+        int current = homePagesInternal();
+        if (count == current) return true;
+        if (lockDesktopInternal()) { toastLockedInternal(); return false; }
+        if (count < current) {
+            for (int pg = count; pg < current; pg++) {
+                if (pageItemCount(pg) > 0) {
+                    toast("Halaman " + (pg + 1)
+                            + " masih ada isinya, kosongkan dulu");
+                    return false;
+                }
+            }
+        }
+        prefs.edit().putInt("homePages", count).apply();
+        if (homePage >= count) homePage = count - 1;
+        updatePageDotsInternal();
+        rebuildHomeCanvasInternal();
+        toast("Halaman beranda: " + count);
+        return true;
+    }
+
+    /** Dialog pilih halaman (pin/pindah folder/shortcut/widget). */
+    private void choosePageDialog(String title, int current,
+            java.util.function.IntConsumer pick) {
+        int count = homePagesInternal();
+        String[] labels = new String[count];
+        for (int i = 0; i < count; i++) {
+            labels[i] = "Halaman " + (i + 1)
+                    + (i == current ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(labels, (d, which) -> pick.accept(which))
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     private void updatePageDotsInternal() {
         if (pageDots == null) return;
-        for (int i = 0; i < pageDots.getChildCount(); i++) {
-            View dot = pageDots.getChildAt(i);
+        int count = homePagesInternal();
+        if (homePage >= count) homePage = count - 1;
+        // Bangun ulang hanya bila jumlah/posisi/tombol + berubah;
+        // updatePageDots dipanggil dari banyak jalur refresh.
+        boolean showPlus = homePage == count - 1 && count < 8;
+        String sig = count + ":" + homePage + ":" + showPlus
+                + ":" + currentAccentColor();
+        if (sig.equals(pageDots.getTag())) return;
+        pageDots.setTag(sig);
+        pageDots.removeAllViews();
+        for (int i = 0; i < count; i++) {
+            final int page = i;
+            View dot = new View(this);
+            LinearLayout.LayoutParams dlp =
+                    new LinearLayout.LayoutParams(dpInternal(8), dpInternal(8));
+            dlp.leftMargin = dpInternal(5);
+            dlp.rightMargin = dpInternal(5);
+            dlp.topMargin = dpInternal(8);
+            dlp.bottomMargin = dpInternal(8);
+            dot.setLayoutParams(dlp);
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(i == homePage ? currentAccentColor()
@@ -3439,13 +3618,33 @@ public class MainActivity extends Activity
             dot.setAlpha(i == homePage ? 1f : 0.75f);
             dot.setScaleX(i == homePage ? 1.35f : 1f);
             dot.setScaleY(i == homePage ? 1.35f : 1f);
+            dot.setContentDescription("Halaman " + (i + 1));
+            dot.setOnClickListener(v -> setHomePageInternal(page, true));
+            pageDots.addView(dot);
+        }
+        if (showPlus) {
+            TextView plus = makeText("+", 15,
+                    Color.argb(220, 255, 255, 255), true);
+            plus.setShadowLayer(0, 0, 0, 0);
+            plus.setGravity(Gravity.CENTER);
+            plus.setContentDescription("Tambah halaman beranda");
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    dpInternal(28), dpInternal(24));
+            plp.leftMargin = dpInternal(2);
+            plus.setLayoutParams(plp);
+            plus.setOnClickListener(v -> {
+                if (setHomePageCountInternal(count + 1)) {
+                    setHomePageInternal(count, true);
+                }
+            });
+            pageDots.addView(plus);
         }
         pageDots.setContentDescription(
-                "Halaman beranda " + (homePage + 1) + " dari 2");
+                "Halaman beranda " + (homePage + 1) + " dari " + count);
     }
 
     private void setHomePageInternal(int page, boolean animate) {
-        page = Math.max(0, Math.min(1, page));
+        page = Math.max(0, Math.min(homePagesInternal() - 1, page));
         if (page == homePage || pageAnimating || draggingIcon) return;
         int dir = page > homePage ? 1 : -1;
         homePage = page;
@@ -3487,7 +3686,7 @@ public class MainActivity extends Activity
             try { page = Integer.parseInt(f[1]); }
             catch (NumberFormatException e) { continue; }
             Folder folder = new Folder(f[0], f[2],
-                    Math.max(0, Math.min(1, page)));
+                    CoreLogic.clampPage(page));
             if (!f[3].isEmpty()) {
                 for (String pkg : f[3].split(",", -1)) {
                     if (BackupManager.validAppKeyToken(pkg)) folder.pkgs.add(pkg);
@@ -3686,9 +3885,7 @@ public class MainActivity extends Activity
         Folder folder = folderById(folderId);
         if (folder == null) return;
         String[] items = {"Buka folder", "Tambah / atur aplikasi",
-                "Ganti nama",
-                "Pindah ke halaman " + (folder.page == 0 ? "2" : "1"),
-                "Hapus folder"};
+                "Ganti nama", "Pindah halaman…", "Hapus folder"};
         new AlertDialog.Builder(this)
                 .setTitle(folder.name + " · " + folder.pkgs.size()
                         + " aplikasi")
@@ -3698,19 +3895,29 @@ public class MainActivity extends Activity
                         case 0: openFolder(folderId); break;
                         case 1: chooseFolderApps(folderId); break;
                         case 2: renameFolderDialog(folderId); break;
-                        case 3: {
-                            List<Folder> list = loadFolders();
-                            for (Folder f : list) {
-                                if (f.id.equals(folderId)) f.page = 1 - f.page;
-                            }
-                            saveFolders(list);
-                            refreshHomeViews();
-                            if (settingsScreens.isOpen()
-                                    && "folders".equals(settingsScreens.category())) {
-                                settingsScreens.showSettingsCategory("folders");
-                            }
+                        case 3:
+                            choosePageDialog("Pindah folder ke halaman",
+                                    folder.page, target -> {
+                                List<Folder> list = loadFolders();
+                                for (Folder f : list) {
+                                    if (f.id.equals(folderId)) {
+                                        f.page = target;
+                                    }
+                                }
+                                saveFolders(list);
+                                if (homePage != target) {
+                                    setHomePageInternal(target, true);
+                                } else {
+                                    refreshHomeViews();
+                                }
+                                if (settingsScreens.isOpen()
+                                        && "folders".equals(
+                                                settingsScreens.category())) {
+                                    settingsScreens
+                                            .showSettingsCategory("folders");
+                                }
+                            });
                             break;
-                        }
                         default: deleteFolderDialog(folderId); break;
                     }
                 })
@@ -4054,9 +4261,11 @@ public class MainActivity extends Activity
         }
         int totalItems = pinned.size() + pageFolders.size()
                 + pageShortcuts.size();
-        if (totalItems == 0 && pageWidgets.isEmpty() && homePage == 1) {
-            TextView empty = makeText("Halaman 2 kosong\n\n"
-                    + "Tekan lama aplikasi lalu Pin ke halaman 2,\n"
+        if (totalItems == 0 && pageWidgets.isEmpty() && homePage > 0) {
+            TextView empty = makeText("Halaman " + (homePage + 1)
+                    + " kosong\n\n"
+                    + "Tekan lama aplikasi lalu Pin ke halaman "
+                    + (homePage + 1) + ",\n"
                     + "atau tekan lama area kosong untuk folder/widget baru.\n\n"
                     + "Ketuk di sini untuk membuka daftar aplikasi.",
                     15, Color.argb(225, 255, 255, 255), false);
@@ -5465,16 +5674,19 @@ public class MainActivity extends Activity
         if (appMenuOpen || rootView == null || e == null) return;
         appMenuOpen = true;
         updateWallpaperBlur();
-        Set<String> pinned = csvSetInternal("pinned");
-        Set<String> pinned2 = csvSetInternal("pinned2");
         Set<String> dock = csvSetInternal("dock");
         boolean hidden = csvSetInternal("hidden").contains(e.key);
+        StringBuilder pinPages = new StringBuilder();
+        for (int pg = 0; pg < homePagesInternal(); pg++) {
+            if (csvSetInternal(pinnedKey(pg)).contains(e.key)) {
+                if (pinPages.length() > 0) pinPages.append(", ");
+                pinPages.append(pg + 1);
+            }
+        }
         String[] items = {
                 "App info",
-                pinned.contains(e.key)
-                        ? "Remove dari halaman 1" : "Pin ke halaman 1",
-                pinned2.contains(e.key)
-                        ? "Remove dari halaman 2" : "Pin ke halaman 2",
+                pinPages.length() == 0 ? "Pin ke halaman…"
+                        : "Pin halaman " + pinPages + " · ubah…",
                 "Tambah ke folder",
                 dock.contains(e.key) ? "Lepas dari dock" : "Pin ke dock",
                 hidden ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
@@ -5482,9 +5694,7 @@ public class MainActivity extends Activity
                 "Ubah nama & ikon",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
-        String[] icons = {"ⓘ", pinned.contains(e.key) ? "✕" : "＋",
-                pinned2.contains(e.key) ? "✕" : "＋", "▭",
-                "▦", "◐", "🗑", "✎", "◑"};
+        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "◑"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
         List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
@@ -5614,10 +5824,10 @@ public class MainActivity extends Activity
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
-                if (which == 8) {
+                if (which == 7) {
                     closeAppMenu();
                     handler.postDelayed(settingsScreens::chooseIconPack, 90);
-                } else if (which == 7) {
+                } else if (which == 6) {
                     closeAppMenu();
                     handler.postDelayed(() -> showAppCustomDialog(e), 90);
                 } else {
@@ -6126,25 +6336,20 @@ public class MainActivity extends Activity
                     .setTitle(label)
                     .setMessage("Sudah dipin di halaman "
                             + (existing.page + 1) + " beranda.")
-                    .setPositiveButton("Pindah ke halaman "
-                            + (2 - existing.page), (d, w) ->
-                            movePinnedShortcut(existing, 1 - existing.page))
+                    .setPositiveButton("Pindah halaman…", (d, w) ->
+                            choosePageDialog(
+                                    "Pindah shortcut ke halaman",
+                                    existing.page,
+                                    target -> movePinnedShortcut(
+                                            existing, target)))
                     .setNeutralButton("Hapus dari beranda", (d, w) ->
                             removePinnedShortcut(existing))
                     .setNegativeButton("Batal", null)
                     .show();
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Pin shortcut ke beranda")
-                .setMessage(label + (appLabel == null || appLabel.isEmpty()
-                        ? "" : " · " + appLabel))
-                .setPositiveButton("Halaman 1",
-                        (d, w) -> pinShortcut(sc, 0))
-                .setNeutralButton("Halaman 2",
-                        (d, w) -> pinShortcut(sc, 1))
-                .setNegativeButton("Batal", null)
-                .show();
+        choosePageDialog("Pin shortcut " + label + " ke halaman",
+                homePage, target -> pinShortcut(sc, target));
     }
 
     private void pinShortcut(ShortcutInfo sc, int page) {
@@ -6188,7 +6393,7 @@ public class MainActivity extends Activity
         List<CoreLogic.PinnedShortcut> list = loadPinnedShortcuts();
         for (CoreLogic.PinnedShortcut pin : list) {
             if (pin.id.equals(target.id)) {
-                pin.page = page == 1 ? 1 : 0;
+                pin.page = CoreLogic.clampPage(page);
                 savePinnedShortcuts(list);
                 if (homePage != pin.page) {
                     setHomePageInternal(pin.page, true);
@@ -6277,15 +6482,11 @@ public class MainActivity extends Activity
                         .show();
                 return true;
             }
-            new AlertDialog.Builder(this)
-                    .setTitle("Pin shortcut ke beranda?")
-                    .setMessage(label + " · " + appLabel)
-                    .setPositiveButton("Halaman 1", (d, w) ->
-                            acceptPinRequest(request, sc, 0))
-                    .setNeutralButton("Halaman 2", (d, w) ->
-                            acceptPinRequest(request, sc, 1))
-                    .setNegativeButton("Batal", null)
-                    .show();
+            // Batal pada dialog halaman = tidak accept, sama
+            // seperti sebelumnya.
+            choosePageDialog("Pin shortcut " + label + " ke halaman",
+                    homePage,
+                    target -> acceptPinRequest(request, sc, target));
             return true;
         } catch (Exception ex) {
             toast("Permintaan pin shortcut tidak bisa diproses");
@@ -6414,7 +6615,7 @@ public class MainActivity extends Activity
         String label = sc != null ? shortcutLabel(sc) : pin.label;
         List<String> items = new ArrayList<>();
         if (valid) items.add("Buka shortcut");
-        items.add("Pindah ke halaman " + (2 - pin.page));
+        items.add("Pindah halaman…");
         items.add("Hapus dari beranda");
         new AlertDialog.Builder(this)
                 .setTitle(label)
@@ -6423,7 +6624,9 @@ public class MainActivity extends Activity
                     if ("Buka shortcut".equals(picked)) {
                         startShortcut(sc);
                     } else if (picked.startsWith("Pindah")) {
-                        movePinnedShortcut(pin, 1 - pin.page);
+                        choosePageDialog("Pindah shortcut ke halaman",
+                                pin.page,
+                                target -> movePinnedShortcut(pin, target));
                     } else {
                         removePinnedShortcut(pin);
                     }
@@ -6692,8 +6895,46 @@ public class MainActivity extends Activity
         }
     }
 
+    /** Toggle pin satu aplikasi di satu halaman (Fase 2.1). */
+    private void togglePinPage(AppEntry e, int page) {
+        Set<String> pinned = csvSetInternal(pinnedKey(page));
+        if (pinned.contains(e.key)) {
+            float[] oldPos = homePositions(page).get(e.key);
+            pinned.remove(e.key);
+            putCsv(pinnedKey(page), pinned);
+            refreshHomeViews();
+            showUndoRemove(e, oldPos, page);
+        } else {
+            pinned.add(e.key);
+            putCsv(pinnedKey(page), pinned);
+            refreshHomeViews();
+            toast(e.label + " dipin ke halaman " + (page + 1));
+        }
+    }
+
+    /** Dialog pin per halaman: ketuk halaman untuk pin/remove. */
+    private void showPinPagesDialog(AppEntry e) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        int count = homePagesInternal();
+        String[] labels = new String[count];
+        for (int i = 0; i < count; i++) {
+            boolean on = csvSetInternal(pinnedKey(i)).contains(e.key);
+            labels[i] = (on ? "✓  " : "＋  ") + "Halaman " + (i + 1)
+                    + (on ? " · ketuk untuk remove" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pin " + e.label + " ke halaman")
+                .setItems(labels, (d, which) -> {
+                    togglePinPage(e, which);
+                    // Buka lagi supaya bisa pin ke beberapa halaman.
+                    handler.postDelayed(() -> showPinPagesDialog(e), 60);
+                })
+                .setNegativeButton("Selesai", null)
+                .show();
+    }
+
     private void appMenuPick(AppEntry e, int which) {
-        if (lockDesktopInternal() && which >= 1 && which <= 6) {
+        if (lockDesktopInternal() && which >= 1 && which <= 5) {
             toastLockedInternal();
             return;
         }
@@ -6706,27 +6947,12 @@ public class MainActivity extends Activity
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 break;
             case 1:
-            case 2: {
-                int page = which - 1;
-                Set<String> pinned = csvSetInternal(pinnedKey(page));
-                if (pinned.contains(e.key)) {
-                    float[] oldPos = homePositions(page).get(e.key);
-                    pinned.remove(e.key);
-                    putCsv(pinnedKey(page), pinned);
-                    refreshHomeViews();
-                    showUndoRemove(e, oldPos, page);
-                } else {
-                    pinned.add(e.key);
-                    putCsv(pinnedKey(page), pinned);
-                    refreshHomeViews();
-                    toast(e.label + " dipin ke halaman " + (page + 1));
-                }
+                showPinPagesDialog(e);
                 break;
-            }
-            case 3:
+            case 2:
                 chooseFolderForApp(e);
                 break;
-            case 4:
+            case 3:
                 if (dock.contains(e.key)) dock.remove(e.key);
                 else {
                     int max = prefs.getInt("dockMax", 4);
@@ -6738,7 +6964,7 @@ public class MainActivity extends Activity
                 putCsv("dock", dock);
                 refreshHomeViews();
                 break;
-            case 5: {
+            case 4: {
                 Set<String> hidden = csvSetInternal("hidden");
                 if (hidden.contains(e.key)) hidden.remove(e.key);
                 else hidden.add(e.key);
@@ -6751,7 +6977,7 @@ public class MainActivity extends Activity
                         : e.label + " ditampilkan lagi");
                 break;
             }
-            case 6:
+            case 5:
                 try {
                     startActivity(new Intent(Intent.ACTION_DELETE,
                             Uri.parse("package:" + e.pkg))
@@ -7283,7 +7509,10 @@ public class MainActivity extends Activity
             handler.postDelayed(() -> homeMenuPick(5), 100);
         }));
         menu.addView(menuRow("▦",
-                homePage == 0 ? "Halaman kedua" : "Halaman pertama",
+                "Halaman " + (homePage + 1) + " dari "
+                        + homePagesInternal()
+                        + (homePage < homePagesInternal() - 1
+                                ? " · berikutnya" : " · ke pertama"),
                 null, v -> {
                     closeHomeMenu();
                     handler.postDelayed(() -> homeMenuPick(10), 100);
@@ -7491,7 +7720,11 @@ public class MainActivity extends Activity
                 break;
             case 8: showCreateFolderDialog(null, homePage); break;
             case 9: widgetController.showPicker(homePage); break;
-            case 10: setHomePageInternal(1 - homePage, true); break;
+            case 10:
+                setHomePageInternal(
+                        homePage < homePagesInternal() - 1
+                                ? homePage + 1 : 0, true);
+                break;
         }
     }
 
@@ -7575,6 +7808,7 @@ public class MainActivity extends Activity
         // Backup lama kunci paket dimigrasi sekarang juga;
         // bila daftar aplikasi belum termuat, loadAppsAsync
         // memigrasi saat daftar tiba.
+        migratePageKeys();
         migrateIdentityKeys(allApps);
         refreshCustomFromPrefs();
         // Shortcut terpin hasil restore: daftarkan lagi ke sistem
@@ -7641,6 +7875,13 @@ public class MainActivity extends Activity
     @Override public Set<String> csvSet(String key) { return csvSetInternal(key); }
     @Override public int allAppsSize() { return allApps.size(); }
     @Override public int currentHomePage() { return homePage; }
+    @Override public int homePageCount() { return homePagesInternal(); }
+    @Override public boolean setHomePageCount(int count) {
+        return setHomePageCountInternal(count);
+    }
+    @Override public int pageItemCountHost(int page) {
+        return pageItemCount(page);
+    }
     @Override public List<WidgetController.WidgetItem> widgetItems() { return widgetController.loadItems(); }
     @Override public String widgetItemLabel(WidgetController.WidgetItem item) { return widgetController.labelForItem(item); }
     @Override public List<Folder> folders() { return loadFolders(); }
@@ -7940,7 +8181,7 @@ public class MainActivity extends Activity
         } else if (statsOpen) closeStatsInternal();
         else if (drawerController.isOpen() && drawerController.searchActive()) drawerController.cancelSearch();
         else if (drawerController.isOpen()) drawerController.closeDrawer();
-        else if (homePage == 1) setHomePageInternal(0, true);
+        else if (homePage > 0) setHomePageInternal(homePage - 1, true);
     }
 
     // Hanya untuk API < 33; di API 33+ callback di atas yang jalan

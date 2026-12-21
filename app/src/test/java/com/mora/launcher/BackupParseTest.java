@@ -92,7 +92,7 @@ public class BackupParseTest {
         CoreLogic.BackupParse r = CoreLogic.parseBackup(HEADER
                 + "homePos=s:com.example=-5:2000\n");
         assertNull(r.error);
-        assertEquals("com.example=0.0:1000.0", r.parsed.get("homePos"));
+        assertEquals("com.example=0.0:1000.0", r.parsed.get("pos_1"));
         assertNotNull(CoreLogic.parseBackup(HEADER
                 + "homePos=s:com.example=NaN:1\n").error);
         assertNotNull(CoreLogic.parseBackup(HEADER
@@ -104,8 +104,10 @@ public class BackupParseTest {
                 + "folders=s:f1~0~Sosial~com.whatsapp,com.example\n").error);
         assertNotNull(CoreLogic.parseBackup(HEADER
                 + "folders=s:f1~0~A~;f1~1~B~\n").error);
-        assertNotNull(CoreLogic.parseBackup(HEADER
+        assertNull(CoreLogic.parseBackup(HEADER
                 + "folders=s:f1~2~A~\n").error);
+        assertNotNull(CoreLogic.parseBackup(HEADER
+                + "folders=s:f1~8~A~\n").error);
         assertNotNull(CoreLogic.parseBackup(HEADER
                 + "launchCounts=s:com.example=-1\n").error);
         assertNotNull(CoreLogic.parseBackup(HEADER

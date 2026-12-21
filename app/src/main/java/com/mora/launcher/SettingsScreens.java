@@ -67,7 +67,9 @@ final class SettingsScreens {
         String gestureActionLabel(String action);
         String weatherStatusLabel(); boolean hasPerm(String perm);
         Set<String> csvSet(String key);
-        int allAppsSize(); int currentHomePage();
+        int allAppsSize(); int currentHomePage(); int homePageCount();
+        boolean setHomePageCount(int count);
+        int pageItemCountHost(int page);
         List<WidgetController.WidgetItem> widgetItems();
         String widgetItemLabel(WidgetController.WidgetItem item);
         List<MainActivity.Folder> folders();
@@ -424,28 +426,67 @@ final class SettingsScreens {
                         });
                 valueRow(card, "Atur ulang posisi ikon",
                         "Kembali ke susunan grid", () -> {
-                            host.prefs().edit().remove("homePos")
-                                    .remove("homePos2").apply();
+                            android.content.SharedPreferences.Editor ed =
+                                    host.prefs().edit();
+                            for (int pg = 0; pg < 8; pg++) {
+                                ed.remove(CoreLogic.posKeyForPage(pg));
+                            }
+                            ed.apply();
                             host.rebuildHomeCanvas();
                             host.toast("Posisi ikon diatur ulang");
                         });
-                valueRow(card, "Halaman beranda",
-                        "Halaman " + (host.currentHomePage() + 1) + " dari 2 · geser kiri "
-                                + "ke halaman 2, sekali lagi ke Statistik",
-                        () -> {
-                            host.setHomePage(1 - host.currentHomePage(), true);
-                            showSettingsCategory("home");
-                        });
+                valueRow(card, "Jumlah halaman beranda",
+                        host.homePageCount() + " halaman · sekarang halaman "
+                                + (host.currentHomePage() + 1)
+                                + " · geser kiri halaman berikutnya, "
+                                + "dari terakhir ke Statistik",
+                        () -> chooseInt("Jumlah halaman beranda",
+                                new int[]{2, 3, 4, 5, 6, 7, 8},
+                                host.homePageCount(), v -> {
+                                    host.setHomePageCount(v);
+                                    showSettingsCategory("home");
+                                }));
+                if (host.homePageCount() < 8) {
+                    valueRow(card, "Tambah halaman",
+                            "Jadi " + (host.homePageCount() + 1)
+                                    + " halaman, langsung dibuka",
+                            () -> {
+                                int target = host.homePageCount();
+                                if (host.setHomePageCount(target + 1)) {
+                                    host.setHomePage(target, true);
+                                }
+                                showSettingsCategory("home");
+                            });
+                }
+                if (host.homePageCount() > 2
+                        && host.pageItemCountHost(
+                                host.homePageCount() - 1) == 0) {
+                    valueRow(card, "Hapus halaman terakhir",
+                            "Halaman " + host.homePageCount()
+                                    + " kosong · jadi "
+                                    + (host.homePageCount() - 1)
+                                    + " halaman",
+                            () -> {
+                                host.setHomePageCount(
+                                        host.homePageCount() - 1);
+                                showSettingsCategory("home");
+                            });
+                }
                 valueRow(card, "MainActivity.Folder baru",
                         "Di halaman " + (host.currentHomePage() + 1),
                         () -> host.createFolderDialog(null, host.currentHomePage()));
                 valueRow(card, "Reset beranda & dock", null, () -> {
                     host.deleteAllWidgets();
-                    host.prefs().edit().remove("appWidgets")
-                            .remove("pinned").remove("pinned2")
-                            .remove("dock").remove("homePos")
-                            .remove("homePos2").remove("folders")
-                            .remove("pinnedShortcuts").apply();
+                    android.content.SharedPreferences.Editor ed =
+                            host.prefs().edit().remove("appWidgets")
+                            .remove("dock").remove("folders")
+                            .remove("pinnedShortcuts")
+                            .remove("homePages");
+                    for (int pg = 0; pg < 8; pg++) {
+                        ed.remove(CoreLogic.pinnedKeyForPage(pg));
+                        ed.remove(CoreLogic.posKeyForPage(pg));
+                    }
+                    ed.apply();
                     host.resetHomePage();
                     host.updatePageDots();
                     host.ensureDefaults(); host.refreshHome(); host.toast("Beranda direset");
@@ -597,9 +638,21 @@ final class SettingsScreens {
                         "Di halaman " + (host.currentHomePage() + 1)
                                 + " · widget asli aplikasi terpasang",
                         () -> host.showWidgetPicker(host.currentHomePage()));
-                valueRow(card, "Tambah di halaman "
-                                + (2 - host.currentHomePage()), null,
-                        () -> host.showWidgetPicker(1 - host.currentHomePage()));
+                if (host.currentHomePage() < host.homePageCount() - 1) {
+                    valueRow(card, "Tambah di halaman "
+                                    + (host.currentHomePage() + 2), null,
+                            () -> host.showWidgetPicker(
+                                    host.currentHomePage() + 1));
+                } else if (host.homePageCount() < 8) {
+                    valueRow(card, "Tambah di halaman baru "
+                                    + (host.homePageCount() + 1), null,
+                            () -> {
+                                int target = host.homePageCount();
+                                if (host.setHomePageCount(target + 1)) {
+                                    host.showWidgetPicker(target);
+                                }
+                            });
+                }
                 List<WidgetController.WidgetItem> widgets = host.widgetItems();
                 if (widgets.isEmpty()) {
                     valueRow(card, "Belum ada widget",
@@ -705,9 +758,8 @@ final class SettingsScreens {
                 settingsHeader("Backup and restore");
                 LinearLayout card = settingCard();
                 valueRow(card, "Backup layout + pengaturan",
-                        host.csvSet("pinned").size() + " pin halaman 1 · "
-                                + host.csvSet("pinned2").size()
-                                + " pin halaman 2 · "
+                        totalPinned() + " pin di "
+                                + host.homePageCount() + " halaman · "
                                 + host.folders().size() + " folder · "
                                 + host.csvSet("dock").size() + " dock · "
                                 + host.csvSet("hidden").size() + " tersembunyi · "
@@ -720,7 +772,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.53 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.54 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -940,6 +992,14 @@ final class SettingsScreens {
     }
 
     interface IntChoice { void pick(int v); }
+
+    private int totalPinned() {
+        int n = 0;
+        for (int pg = 0; pg < 8; pg++) {
+            n += host.csvSet(CoreLogic.pinnedKeyForPage(pg)).size();
+        }
+        return n;
+    }
 
     void chooseInt(String title, int[] values, int current, IntChoice cb) {
         String[] labels = new String[values.length];

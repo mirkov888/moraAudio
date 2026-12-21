@@ -595,3 +595,21 @@ whitelist Java + Rust + test). Berlaku untuk tema mono
 global dan pilihan ikon mono per aplikasi. Kerja di thread
 background pemuat ikon, hasil masuk cache ikon 24MB yang
 sama, tanpa RAM tambahan. Belum diuji di HP.
+
+v1.54: Fase 2.1, halaman beranda dinamis 2..8 (branch
+mora-launcher-fitur). Jumlah halaman diatur di Settings >
+Home screen (2-8, default 2 = perilaku lama), tombol + di
+indikator saat di halaman terakhir, halaman kosong terakhir
+bisa dihapus dari Settings; mengecil ditolak jujur bila
+halaman yang dibuang masih ada isinya. Titik indikator
+mengikuti jumlah halaman, Home tetap balik ke halaman 1,
+geser kiri halaman berikutnya dan dari terakhir ke
+Statistik, geser kanan/Back halaman sebelumnya. Pin dan
+posisi per halaman kunci generik pinned_<n>/pos_<n>
+(n 1-based); data lama pinned/pinned2/homePos/homePos2
+dimigrasi otomatis (digabung bila kunci baru sudah ada).
+Backup baru header v3 memakai skema generik + homePages,
+backup lama tetap bisa direstore dan dipetakan; folder,
+shortcut terpin, dan widget mendukung halaman 0..7 dan
+menu pindah halaman memilih dari semua halaman. Canvas
+hanya membangun halaman aktif. Belum diuji di HP.
