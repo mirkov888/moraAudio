@@ -475,6 +475,14 @@ final class CoreLogic {
         String posKey() { return "shortcut_" + id; }
     }
 
+    static boolean hasIsoControl(String s) {
+        if (s == null) return true;
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isISOControl(s.charAt(i))) return true;
+        }
+        return false;
+    }
+
     /** Label shortcut aman: satu baris, maks 80 karakter. */
     static String sanitizeShortcutLabel(String raw) {
         if (raw == null) return "";
@@ -562,11 +570,18 @@ final class CoreLogic {
                         || pin.shortcutId == null
                         || pin.shortcutId.isEmpty()
                         || pin.shortcutId.length() > 256
+                        || hasIsoControl(pin.shortcutId)
                         || !shortcuts.add(pin.pkg + "\0" + pin.shortcutId)) {
                     continue;
                 }
                 String label = sanitizeShortcutLabel(pin.label);
-                if (label.isEmpty()) label = pin.shortcutId;
+                if (label.isEmpty()) {
+                    label = sanitizeShortcutLabel(pin.shortcutId);
+                }
+                // Field label kosong ditolak validator backup
+                // sendiri; fallback aman supaya backup hasil
+                // encode selalu bisa direstore.
+                if (label.isEmpty()) label = "Shortcut";
                 if (sb.length() > 0) sb.append(';');
                 sb.append(pin.id).append('|').append(pin.pkg).append('|')
                         .append(encodeText(pin.shortcutId)).append('|')

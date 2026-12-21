@@ -185,8 +185,33 @@ final class MonoIcons {
         d.setColorFilter(new PorterDuffColorFilter(INK, PorterDuff.Mode.SRC_IN));
         int inset = 10;
         d.setBounds(inset, inset, SIZE - inset, SIZE - inset);
+        // Clip lingkaran paper: layer full-bleed tidak mengecat
+        // tinta di luar lingkaran putih.
+        c.save();
+        android.graphics.Path clip = new android.graphics.Path();
+        clip.addCircle(SIZE / 2f, SIZE / 2f, SIZE / 2f,
+                android.graphics.Path.Direction.CW);
+        c.clipPath(clip);
         d.draw(c);
+        c.restore();
         d.setColorFilter(null);
+        // Layer kosong/nyaris transparan = lingkaran putih kosong;
+        // kembalikan null supaya pemanggil jatuh ke inisial.
+        // Sampling langkah 4px cukup dan murah di thread ikon.
+        int ink = 0, sampled = 0;
+        for (int y = 2; y < SIZE; y += 4) {
+            for (int x = 2; x < SIZE; x += 4) {
+                int dx = x - SIZE / 2, dy = y - SIZE / 2;
+                if (dx * dx + dy * dy > (SIZE / 2 - 4) * (SIZE / 2 - 4)) {
+                    continue;
+                }
+                sampled++;
+                int px = bmp.getPixel(x, y);
+                if (Color.red(px) < 100 && Color.green(px) < 100
+                        && Color.blue(px) < 100) ink++;
+            }
+        }
+        if (sampled == 0 || ink * 1000 < sampled) return null;
         return bmp;
     }
 

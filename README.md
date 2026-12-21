@@ -613,3 +613,27 @@ backup lama tetap bisa direstore dan dipetakan; folder,
 shortcut terpin, dan widget mendukung halaman 0..7 dan
 menu pindah halaman memilih dari semua halaman. Canvas
 hanya membangun halaman aktif. Belum diuji di HP.
+
+v1.55: patch audit v1.50-v1.53 (lokal, belum diuji di HP).
+Picker galeri: downsample dari sisi terpanjang + batas piksel
+dan tangkap OutOfMemoryError, screenshot sangat panjang/
+panorama tidak lagi FC. Monochrome sistem: clip lingkaran
+dan layer kosong/nyaris transparan jatuh ke inisial, bukan
+lingkaran putih kosong. Label asli >40 karakter tidak lagi
+terpotong jadi label custom dan Reset mengembalikan nama
+asli utuh. Pin shortcut divalidasi sebelum simpan/accept
+(batas 128 juga sebelum accept), label encode selalu
+non-kosong supaya backup sendiri bisa direstore, sync
+pinShortcuts menyaring id tak dikenal dan meng-unpin paket
+yang hilang sesudah restore/reset beranda, token posisi
+ikut pindah halaman dan dibersihkan dari semua halaman saat
+dihapus. Tidak ada preferensi baru, BACKUP_KEYS dan Rust
+tidak berubah, backup lama tetap bisa direstore.
+Sisa temuan sedang sekalian dibereskan: cache appfilter
+per paket (pack global dan per aplikasi tidak tertukar),
+ikon gagal dimuat tidak di-retry tiap refresh 120ms
+(negative cache 60 detik), rename di tengah reload tidak
+hilang (generasi reload/kustomisasi + terapkan ulang saat
+daftar tiba), dan migrasi appCustom token pendek kini
+mengurutkan ulang daftar serta membuang cache ikon yang
+berubah. Belum diuji di HP.

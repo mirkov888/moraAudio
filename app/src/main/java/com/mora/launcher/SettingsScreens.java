@@ -97,6 +97,7 @@ final class SettingsScreens {
         void showWidgetMenu(WidgetController.WidgetItem item);
         void folderMenu(String folderId); void showHidden();
         void showOpeningIntro();
+        void syncPinnedShortcuts();
     }
 
     private final Host host;
@@ -487,6 +488,9 @@ final class SettingsScreens {
                         ed.remove(CoreLogic.posKeyForPage(pg));
                     }
                     ed.apply();
+                    // Unpin shortcut dari sistem juga, bukan
+                    // hanya menghapus pref lokal.
+                    host.syncPinnedShortcuts();
                     host.resetHomePage();
                     host.updatePageDots();
                     host.ensureDefaults(); host.refreshHome(); host.toast("Beranda direset");
@@ -772,7 +776,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.54 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.55 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

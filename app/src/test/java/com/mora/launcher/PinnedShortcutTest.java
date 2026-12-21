@@ -88,4 +88,23 @@ public class PinnedShortcutTest {
         assertEquals(1, CoreLogic.parsePinnedShortcuts(
                 "rusak;" + ok).size());
     }
+
+    @Test
+    public void encodeLabelKosongTetapValidUntukBackup() {
+        // Label/id whitespace-only: field label tidak boleh
+        // kosong, validator backup menolak label kosong.
+        List<CoreLogic.PinnedShortcut> list = new ArrayList<>();
+        list.add(new CoreLogic.PinnedShortcut("s9", "com.example",
+                "   ", "  ", 0));
+        String encoded = CoreLogic.encodePinnedShortcuts(list);
+        assertEquals(encoded,
+                CoreLogic.validatePinnedShortcuts(encoded));
+        assertEquals("Shortcut",
+                CoreLogic.parsePinnedShortcuts(encoded).get(0).label);
+        // Id berisi karakter kontrol dibuang dari encode.
+        list.clear();
+        list.add(new CoreLogic.PinnedShortcut("s10", "com.example",
+                "a\nb", "Label", 0));
+        assertEquals("", CoreLogic.encodePinnedShortcuts(list));
+    }
 }

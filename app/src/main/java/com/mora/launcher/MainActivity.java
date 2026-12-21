@@ -322,12 +322,34 @@ public class MainActivity extends Activity
                 return t;
             });
     private final Object iconPackLock = new Object();
-    private String iconPackLoadedPkg = null;
-    private Resources iconPackRes = null;
-    private java.util.Map<String, String> iconPackMap = null;
-    private String iconPackBack = null, iconPackMask = null;
-    private String iconPackUpon = null;
-    private float iconPackScale = 1f;
+    // Cache appfilter PER paket (maks 4): pack global dan pack
+    // per aplikasi (v1.51) tidak lagi saling menimpa satu slot
+    // bersama, yang membuat ikon tertukar antar-pack.
+    private static class IconPackData {
+        String pkg;
+        Resources res;
+        java.util.Map<String, String> map;
+        String back, mask, upon;
+        float scale = 1f;
+    }
+    private final java.util.Map<String, IconPackData> iconPacks =
+            new java.util.LinkedHashMap<String, IconPackData>(
+                    8, 0.75f, true);
+    // Ikon yang gagal dimuat: jangan retry tiap refresh 120ms.
+    // Catat waktu gagal, coba lagi sesudah 60 detik / tema,
+    // kustomisasi, atau paket berubah.
+    private final java.util.Map<String, Long> iconFailAt =
+            Collections.synchronizedMap(new java.util.HashMap<>());
+    private boolean iconRecentlyFailed(String key) {
+        Long at = iconFailAt.get(key);
+        return at != null
+                && System.currentTimeMillis() - at < 60_000L;
+    }
+    // Naik tiap kustomisasi per aplikasi berubah dan tiap reload
+    // daftar aplikasi dimulai: hasil async lama (rename di tengah
+    // reload, reload lama selesai belakangan) tidak menimpa baru.
+    private volatile int appCustomGen = 0;
+    private volatile int loadAppsGen = 0;
     // Cache parse pref appCustom (v1.51): parse sekali per nilai
     // pref, bukan per ikon yang dimuat.
     private final Object appCustomLock = new Object();
@@ -2728,16 +2750,22 @@ public class MainActivity extends Activity
     private void preloadIconPackAsync(String pkg, AppEntry only) {
         if (pkg == null || pkg.isEmpty()) return;
         iconExecutor.execute(() -> {
-            boolean ok = loadIconPackSync(pkg);
+            boolean ok = loadIconPackSync(pkg) != null;
             handler.post(() -> {
-                if (ok && only != null) {
+                if (ok && only != null
+                        && (pkg.equals(only.iconPackCustom)
+                                || pkg.equals(currentIconPackPkg()))) {
                     // Pack per aplikasi siap: buang ikon fallback
                     // aplikasi itu saja, bukan seluruh cache.
+                    // (Bila kustomisasi sudah diganti di tengah
+                    // preload, jangan sentuh ikon barunya.)
                     only.iconVersion++;
                     iconCache.remove(only.key);
+                    iconFailAt.remove(only.key);
                     scheduleIconRefresh();
                     refreshHomeViews();
-                } else if (ok && pkg.equals(currentIconPackPkg())) {
+                } else if (ok && only == null
+                        && pkg.equals(currentIconPackPkg())) {
                     applyIconThemeInternal();
                 } else if (!ok) {
                     Log.w("MoraLauncher",
@@ -2747,17 +2775,16 @@ public class MainActivity extends Activity
         });
     }
 
-    /** Parse appfilter.xml pack; true bila peta ikon siap. */
-    private boolean loadIconPackSync(String pkg) {
+    /** Parse appfilter.xml pack; data pack itu saja, null gagal. */
+    private IconPackData loadIconPackSync(String pkg) {
         synchronized (iconPackLock) {
-            if (pkg.equals(iconPackLoadedPkg) && iconPackMap != null) {
-                return true;
-            }
+            IconPackData cached = iconPacks.get(pkg);
+            if (cached != null) return cached;
             try {
                 Resources res = createPackageContext(pkg, 0)
                         .getResources();
                 int id = res.getIdentifier("appfilter", "xml", pkg);
-                if (id == 0) return false;
+                if (id == 0) return null;
                 java.util.Map<String, String> map =
                         new java.util.HashMap<>();
                 String back = null, mask = null, upon = null;
@@ -2809,27 +2836,37 @@ public class MainActivity extends Activity
                     event = parser.next();
                 }
                 parser.close();
-                iconPackRes = res;
-                iconPackMap = map;
-                iconPackBack = back;
-                iconPackMask = mask;
-                iconPackUpon = upon;
-                iconPackScale = Math.max(0.4f, Math.min(1f, scale));
-                iconPackLoadedPkg = pkg;
-                return true;
+                IconPackData data = new IconPackData();
+                data.pkg = pkg;
+                data.res = res;
+                data.map = map;
+                data.back = back;
+                data.mask = mask;
+                data.upon = upon;
+                data.scale = Math.max(0.4f, Math.min(1f, scale));
+                iconPacks.put(pkg, data);
+                while (iconPacks.size() > 4) {
+                    java.util.Iterator<String> it =
+                            iconPacks.keySet().iterator();
+                    it.next();
+                    it.remove();
+                }
+                return data;
             } catch (Exception e) {
                 Log.w("MoraLauncher", "parse appfilter gagal " + pkg, e);
-                return false;
+                return null;
             }
         }
     }
 
-    private Drawable packDrawable(String name) {
-        if (name == null || iconPackRes == null) return null;
+    private Drawable packDrawable(IconPackData data, String name) {
+        if (name == null || data == null || data.res == null) {
+            return null;
+        }
         try {
-            int id = iconPackRes.getIdentifier(name, "drawable",
-                    iconPackLoadedPkg);
-            return id == 0 ? null : iconPackRes.getDrawable(id, null);
+            int id = data.res.getIdentifier(name, "drawable",
+                    data.pkg);
+            return id == 0 ? null : data.res.getDrawable(id, null);
         } catch (Exception e) {
             return null;
         }
@@ -2853,37 +2890,43 @@ public class MainActivity extends Activity
     /** Ikon dari pack eksternal tertentu; null = fallback. */
     private Bitmap loadPackIcon(AppEntry e, String pkg) {
         if (pkg == null || pkg.isEmpty()) return null;
-        if (!pkg.equals(iconPackLoadedPkg)
+        boolean cached;
+        synchronized (iconPackLock) {
+            cached = iconPacks.containsKey(pkg);
+        }
+        if (!cached
                 && Looper.myLooper() == Looper.getMainLooper()) {
             // Parse appfilter jangan di thread utama: fallback dulu,
             // preload background yang menyegarkan ikon setelah siap.
             preloadIconPackAsync(pkg, e);
             return null;
         }
-        if (!loadIconPackSync(pkg)) return null;
+        IconPackData data = loadIconPackSync(pkg);
+        if (data == null) return null;
+        // Gambar dari snapshot pack yang diminta, bukan slot
+        // global yang bisa sudah diganti pack lain di tengah jalan.
         synchronized (iconPackLock) {
-            if (iconPackMap == null) return null;
-            String name = iconPackMap.get(e.pkg + "/" + e.cls);
-            if (name == null) name = iconPackMap.get(e.pkg);
+            String name = data.map.get(e.pkg + "/" + e.cls);
+            if (name == null) name = data.map.get(e.pkg);
             int size = 168;
             if (name != null) {
-                Drawable d = packDrawable(name);
+                Drawable d = packDrawable(data, name);
                 if (d != null) return drawDrawableSquare(d, size);
             }
             // Tak terpetakan: iconback + ikon asli diskala + mask/upon.
-            Drawable back = packDrawable(iconPackBack);
+            Drawable back = packDrawable(data, data.back);
             if (back == null) return null;
             Bitmap bmp = drawDrawableSquare(back, size);
             Canvas canvas = new Canvas(bmp);
             try {
                 Drawable original = getPackageManager()
                         .getApplicationIcon(e.pkg);
-                int inner = Math.round(size * iconPackScale);
+                int inner = Math.round(size * data.scale);
                 int off = (size - inner) / 2;
                 original.setBounds(off, off, off + inner, off + inner);
                 original.draw(canvas);
             } catch (Exception ignored) { }
-            Drawable mask = packDrawable(iconPackMask);
+            Drawable mask = packDrawable(data, data.mask);
             if (mask != null) {
                 Bitmap maskBmp = drawDrawableSquare(mask, size);
                 Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2892,7 +2935,7 @@ public class MainActivity extends Activity
                                 android.graphics.PorterDuff.Mode.DST_IN));
                 canvas.drawBitmap(maskBmp, 0, 0, maskPaint);
             }
-            Drawable upon = packDrawable(iconPackUpon);
+            Drawable upon = packDrawable(data, data.upon);
             if (upon != null) {
                 upon.setBounds(0, 0, size, size);
                 upon.draw(canvas);
@@ -2903,6 +2946,8 @@ public class MainActivity extends Activity
 
     private void loadAppsAsyncInternal() {
         final int gen = iconGen;
+        final int loadGen = ++loadAppsGen;
+        final int customGen = appCustomGen;
         new Thread(() -> {
             List<AppEntry> loaded = queryApps();
             Set<String> warm = new LinkedHashSet<>();
@@ -2913,17 +2958,52 @@ public class MainActivity extends Activity
             for (Folder f : loadFolders()) warm.addAll(f.pkgs);
             for (AppEntry e : loaded) {
                 if ((warm.contains(e.key) || warm.contains(e.pkg))
-                        && iconCache.get(e.key) == null) {
+                        && iconCache.get(e.key) == null
+                        && !iconRecentlyFailed(e.key)) {
                     Bitmap d = loadIconSync(e);
-                    // Tema ikon bisa ganti di tengah warm-up: hasil
-                    // generasi lama jangan masuk cache tema baru.
-                    if (d != null && gen == iconGen) iconCache.put(e.key, d);
+                    // Tema/kustomisasi bisa ganti di tengah warm-up:
+                    // hasil generasi lama jangan masuk cache baru.
+                    if (d != null && gen == iconGen
+                            && customGen == appCustomGen) {
+                        iconCache.put(e.key, d);
+                    } else if (d == null) {
+                        iconFailAt.put(e.key,
+                                System.currentTimeMillis());
+                    }
                 }
             }
             handler.post(() -> {
+                // Reload lama yang selesai belakangan jangan
+                // menimpa daftar hasil reload yang lebih baru.
+                if (loadGen != loadAppsGen) return;
+                // Rename/ganti ikon di tengah reload: queryApps
+                // membaca appCustom lama, terapkan yang terbaru
+                // sebelum daftar tampil, urutkan ulang, dan buang
+                // cache ikon yang kustomisasinya berubah.
+                java.util.Map<String, CoreLogic.AppCustom> fresh =
+                        appCustomMap();
+                for (AppEntry e : loaded) {
+                    String oldLabel = e.label;
+                    String oldSource = e.iconSource;
+                    String oldPack = e.iconPackCustom;
+                    applyCustomToEntry(e, fresh);
+                    if (!oldLabel.equals(e.label)
+                            || !oldSource.equals(e.iconSource)
+                            || !oldPack.equals(e.iconPackCustom)) {
+                        e.iconVersion++;
+                        iconCache.remove(e.key);
+                        iconFailAt.remove(e.key);
+                    }
+                }
+                Collections.sort(loaded, (a, b) ->
+                        a.label.compareToIgnoreCase(b.label));
                 allApps.clear();
                 allApps.addAll(loaded);
                 migrateIdentityKeys(loaded);
+                // Migrasi mengurutkan loaded; allApps salinan
+                // urutan lama, samakan urutannya.
+                Collections.sort(allApps, (a, b) ->
+                        a.label.compareToIgnoreCase(b.label));
                 ensureDefaultsInternal();
                 drawerController.markFilterDirty();
                 drawerController.applyFilter();
@@ -2933,10 +3013,19 @@ public class MainActivity extends Activity
             // scroll drawer langsung mulus 120fps tanpa decode di tengah jalan.
             int warmed = 0;
             for (AppEntry e : loaded) {
-                if (gen != iconGen) break; // tema ganti: berhenti, ikon dimuat lazy
-                if (iconCache.get(e.key) != null) continue;
+                // Tema/kustomisasi/reload ganti: berhenti, ikon
+                // dimuat lazy dari state terbaru.
+                if (gen != iconGen || customGen != appCustomGen
+                        || loadGen != loadAppsGen) break;
+                if (iconCache.get(e.key) != null
+                        || iconRecentlyFailed(e.key)) continue;
                 Bitmap d = loadIconSync(e);
-                if (d != null && gen == iconGen) iconCache.put(e.key, d);
+                if (d != null && gen == iconGen
+                        && customGen == appCustomGen) {
+                    iconCache.put(e.key, d);
+                } else if (d == null) {
+                    iconFailAt.put(e.key, System.currentTimeMillis());
+                }
                 if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
             }
             handler.post(this::scheduleIconRefresh);
@@ -2997,7 +3086,13 @@ public class MainActivity extends Activity
             String source, String pack) {
         java.util.Map<String, CoreLogic.AppCustom> map = appCustomMap();
         String clean = CoreLogic.sanitizeCustomLabel(label);
-        if (clean.equals(e.origLabel)) clean = "";
+        // Label asli utuh (>40 karakter) yang diteruskan apa
+        // adanya berarti tidak diganti, bukan label custom
+        // hasil potongan sanitize.
+        if (clean.equals(e.origLabel)
+                || (label != null && label.equals(e.origLabel))) {
+            clean = "";
+        }
         CoreLogic.AppCustom custom =
                 new CoreLogic.AppCustom(e.key, source, clean, pack);
         if (custom.isEmpty()) map.remove(e.key);
@@ -3008,9 +3103,11 @@ public class MainActivity extends Activity
             appCustomRaw = encoded;
             appCustomCache = CoreLogic.parseAppCustom(encoded);
         }
+        appCustomGen++;
         applyCustomToEntry(e, map);
         e.iconVersion++;
         iconCache.remove(e.key);
+        iconFailAt.remove(e.key);
         Collections.sort(allApps,
                 (a, b) -> a.label.compareToIgnoreCase(b.label));
         drawerController.markFilterDirty();
@@ -3025,6 +3122,8 @@ public class MainActivity extends Activity
 
     /** Terapkan ulang appCustom ke daftar terload (sesudah restore). */
     private void refreshCustomFromPrefs() {
+        appCustomGen++;
+        iconFailAt.clear();
         java.util.Map<String, CoreLogic.AppCustom> map = appCustomMap();
         for (AppEntry e : allApps) {
             applyCustomToEntry(e, map);
@@ -3228,11 +3327,33 @@ public class MainActivity extends Activity
                 String encoded = CoreLogic.encodeAppCustom(afterCustom);
                 if (editor == null) editor = prefs.edit();
                 editor.putString("appCustom", encoded);
-                synchronized (iconPackLock) {
+                synchronized (appCustomLock) {
                     appCustomRaw = encoded;
                     appCustomCache = CoreLogic.parseAppCustom(encoded);
                 }
-                for (AppEntry e : loaded) applyCustomToEntry(e, afterCustom);
+                appCustomGen++;
+                for (AppEntry e : loaded) {
+                    String oldLabel = e.label;
+                    String oldSource = e.iconSource;
+                    String oldPack = e.iconPackCustom;
+                    applyCustomToEntry(e, afterCustom);
+                    if (!oldLabel.equals(e.label)
+                            || !oldSource.equals(e.iconSource)
+                            || !oldPack.equals(e.iconPackCustom)) {
+                        // Ikon hasil migrasi token pendek harus
+                        // tampil sekarang, bukan ikon cache lama.
+                        e.iconVersion++;
+                        iconCache.remove(e.key);
+                        iconFailAt.remove(e.key);
+                    }
+                }
+                // Label hasil migrasi mengubah urutan alfabet/
+                // scrubber: urutkan ulang + tandai filter kotor.
+                Collections.sort(loaded, (a, b) ->
+                        a.label.compareToIgnoreCase(b.label));
+                if (drawerController != null) {
+                    drawerController.markFilterDirty();
+                }
             }
         }
         if (editor != null) editor.apply();
@@ -5003,6 +5124,7 @@ public class MainActivity extends Activity
     /** Terapkan tema ikon sekarang juga di semua permukaan. */
     private void applyIconThemeInternal() {
         iconGen++;
+        iconFailAt.clear();
         iconCache.evictAll();
         placeholderIcon = null;
         synchronized (pendingIcons) { pendingIcons.clear(); }
@@ -5236,17 +5358,31 @@ public class MainActivity extends Activity
         if (bmp != null) return bmp;
         final int version = e.iconVersion;
         final String pendingKey = e.key + "@" + version;
-        if (pendingIcons.add(pendingKey)) {
+        // Gagal baru-baru ini: placeholder saja, jangan retry
+        // tiap scheduleIconRefresh 120ms tanpa henti.
+        if (!iconRecentlyFailed(e.key)
+                && pendingIcons.add(pendingKey)) {
             final int gen = iconGen;
+            final int customGen = appCustomGen;
             iconExecutor.execute(() -> {
                 Bitmap loaded = loadIconSync(e);
                 handler.post(() -> {
                     pendingIcons.remove(pendingKey);
                     if (gen != iconGen) return; // tema sudah ganti
-                    // Kustomisasi berubah di tengah load: hasil lama
-                    // jangan menimpa ikon baru di cache.
-                    if (version != e.iconVersion) return;
-                    if (loaded != null) iconCache.put(e.key, loaded);
+                    // Kustomisasi berubah di tengah load (termasuk
+                    // rename saat reload membuat entri baru): hasil
+                    // lama jangan menimpa ikon baru di cache.
+                    if (version != e.iconVersion
+                            || customGen != appCustomGen) {
+                        scheduleIconRefresh();
+                        return;
+                    }
+                    if (loaded == null) {
+                        iconFailAt.put(e.key,
+                                System.currentTimeMillis());
+                        return; // tanpa refresh: tidak ada loop retry
+                    }
+                    iconCache.put(e.key, loaded);
                     scheduleIconRefresh();
                 });
             });
@@ -6024,6 +6160,13 @@ public class MainActivity extends Activity
                                     && typed.length() == 40) {
                         typed = e.label;
                     }
+                    // Reset: input terpotong LengthFilter 40 dari
+                    // label asli panjang; kembalikan utuh supaya
+                    // potongannya tidak tersimpan sebagai custom.
+                    if (resetFile[0] && e.origLabel.length() > 40
+                            && e.origLabel.startsWith(typed)) {
+                        typed = e.origLabel;
+                    }
                     saveAppCustom(e, typed, source[0], pack[0]);
                     if (resetFile[0] && !"gallery".equals(source[0])) {
                         File file = customIconFile(e.key);
@@ -6148,8 +6291,15 @@ public class MainActivity extends Activity
             }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
             int sample = 1;
-            while (Math.min(bounds.outWidth, bounds.outHeight)
-                    / (sample * 2) >= 384) {
+            // Sampel dari sisi terpanjang + total piksel, bukan
+            // sisi terpendek: screenshot sangat panjang/panorama
+            // rasio ekstrem ter-decode puluhan MB dan OOM (Error,
+            // tidak tertangkap catch Exception) bila hanya min.
+            while (Math.max(bounds.outWidth, bounds.outHeight)
+                            / (sample * 2) >= 768
+                    || (long) (bounds.outWidth / (sample * 2))
+                            * (bounds.outHeight / (sample * 2))
+                            >= 2_000_000L) {
                 sample *= 2;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -6185,6 +6335,9 @@ public class MainActivity extends Activity
                 tmp.delete();
             }
             return true;
+        } catch (OutOfMemoryError e) {
+            Log.w("MoraLauncher", "simpan ikon galeri OOM", e);
+            return false;
         } catch (Exception e) {
             Log.w("MoraLauncher", "simpan ikon galeri gagal", e);
             return false;
@@ -6310,7 +6463,13 @@ public class MainActivity extends Activity
             if (la == null || !la.hasShortcutHostPermission()) return;
             List<String> ids = new ArrayList<>();
             for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
-                if (pin.pkg.equals(pkg)) ids.add(pin.shortcutId);
+                // Id yang tidak dikenal sistem membuat
+                // pinShortcuts melempar dan menggagalkan seluruh
+                // paket; hanya kirim yang masih ter-resolve.
+                if (pin.pkg.equals(pkg)
+                        && resolvePinnedShortcut(pin) != null) {
+                    ids.add(pin.shortcutId);
+                }
             }
             la.pinShortcuts(pkg, ids,
                     android.os.Process.myUserHandle());
@@ -6322,6 +6481,36 @@ public class MainActivity extends Activity
         for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
             pkgs.add(pin.pkg);
         }
+        // Paket yang hilang dari daftar lokal (restore backup
+        // tanpa shortcut-nya / reset beranda) harus di-unpin
+        // dari sistem, bukan tertinggal selamanya.
+        try {
+            LauncherApps la = (LauncherApps)
+                    getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            if (la != null && la.hasShortcutHostPermission()) {
+                LauncherApps.ShortcutQuery query =
+                        new LauncherApps.ShortcutQuery();
+                query.setQueryFlags(
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+                List<ShortcutInfo> pinned = la.getShortcuts(query,
+                        android.os.Process.myUserHandle());
+                if (pinned != null) {
+                    Set<String> stale = new HashSet<>();
+                    for (ShortcutInfo sc : pinned) {
+                        if (!pkgs.contains(sc.getPackage())) {
+                            stale.add(sc.getPackage());
+                        }
+                    }
+                    for (String pkg : stale) {
+                        try {
+                            la.pinShortcuts(pkg,
+                                    java.util.Collections.emptyList(),
+                                    android.os.Process.myUserHandle());
+                        } catch (Exception ignored) { }
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
         for (String pkg : pkgs) syncSystemPinnedShortcuts(pkg);
     }
 
@@ -6352,8 +6541,21 @@ public class MainActivity extends Activity
                 homePage, target -> pinShortcut(sc, target));
     }
 
+    /** Shortcut bisa disimpan apa adanya di pinnedShortcuts? */
+    private boolean pinnableShortcut(ShortcutInfo sc) {
+        return sc != null
+                && BackupManager.validPkgToken(sc.getPackage())
+                && sc.getId() != null && !sc.getId().isEmpty()
+                && sc.getId().length() <= 256
+                && !CoreLogic.hasIsoControl(sc.getId());
+    }
+
     private void pinShortcut(ShortcutInfo sc, int page) {
         if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        if (!pinnableShortcut(sc)) {
+            toast("Shortcut ini tidak bisa dipin");
+            return;
+        }
         List<CoreLogic.PinnedShortcut> list = loadPinnedShortcuts();
         for (CoreLogic.PinnedShortcut pin : list) {
             if (pin.pkg.equals(sc.getPackage())
@@ -6393,8 +6595,20 @@ public class MainActivity extends Activity
         List<CoreLogic.PinnedShortcut> list = loadPinnedShortcuts();
         for (CoreLogic.PinnedShortcut pin : list) {
             if (pin.id.equals(target.id)) {
+                int oldPage = pin.page;
                 pin.page = CoreLogic.clampPage(page);
                 savePinnedShortcuts(list);
+                // Token posisi ikut pindah halaman, tidak yatim
+                // di halaman lama.
+                if (oldPage != pin.page) {
+                    float[] pos = homePositions(oldPage)
+                            .get(pin.posKey());
+                    if (pos != null) {
+                        removeHomePosition(oldPage, pin.posKey());
+                        saveHomePosition(pin.page, pin.posKey(),
+                                pos[0], pos[1]);
+                    }
+                }
                 if (homePage != pin.page) {
                     setHomePageInternal(pin.page, true);
                 } else {
@@ -6419,8 +6633,11 @@ public class MainActivity extends Activity
         }
         if (removed == null) return;
         savePinnedShortcuts(list);
-        removeHomePosition(removed.page, removed.posKey());
+        for (int p = 0; p < 8; p++) {
+            removeHomePosition(p, removed.posKey());
+        }
         iconCache.remove("shortcut_" + removed.id);
+        iconFailAt.remove("shortcut_" + removed.id);
         shortcutResolveCache.remove(removed.id);
         syncSystemPinnedShortcuts(removed.pkg);
         refreshHomeViews();
@@ -6498,6 +6715,18 @@ public class MainActivity extends Activity
             LauncherApps.PinItemRequest request, ShortcutInfo sc,
             int page) {
         if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        // Validasi + batas SEBELUM accept: aplikasi asal tidak
+        // boleh menerima callback sukses untuk pin yang gagal
+        // tersimpan.
+        if (!pinnableShortcut(sc)) {
+            toast("Shortcut ini tidak bisa dipin");
+            return;
+        }
+        if (findPinnedShortcut(sc.getPackage(), sc.getId()) == null
+                && loadPinnedShortcuts().size() >= 128) {
+            toast("Shortcut terpin sudah mencapai batas 128");
+            return;
+        }
         boolean accepted = false;
         try {
             accepted = request.accept();
@@ -6515,7 +6744,8 @@ public class MainActivity extends Activity
         String cacheKey = "shortcut_" + pin.id;
         Bitmap bmp = iconCache.get(cacheKey);
         if (bmp != null) return bmp;
-        if (sc != null && pendingIcons.add(cacheKey)) {
+        if (sc != null && !iconRecentlyFailed(cacheKey)
+                && pendingIcons.add(cacheKey)) {
             final int gen = iconGen;
             iconExecutor.execute(() -> {
                 Bitmap loaded = null;
@@ -6529,7 +6759,12 @@ public class MainActivity extends Activity
                 final Bitmap result = loaded;
                 handler.post(() -> {
                     pendingIcons.remove(cacheKey);
-                    if (gen != iconGen || result == null) return;
+                    if (gen != iconGen) return;
+                    if (result == null) {
+                        iconFailAt.put(cacheKey,
+                                System.currentTimeMillis());
+                        return;
+                    }
                     iconCache.put(cacheKey, result);
                     scheduleIconRefresh();
                 });
@@ -7924,6 +8159,10 @@ public class MainActivity extends Activity
     @Override public void folderMenu(String folderId) { showFolderMenu(folderId); }
     @Override public void showHidden() { showHiddenApps(); }
     @Override public void showOpeningIntro() { showOpeningIntroInternal(); }
+    @Override public void syncPinnedShortcuts() {
+        shortcutResolveCache.clear();
+        iconExecutor.execute(this::syncAllPinnedShortcuts);
+    }
 
     // WidgetController.Host (Fase 0.2 langkah 3); handler/dp/text/
     // accentColor di bawah juga memenuhi SettingsScreens.Host.
@@ -8060,17 +8299,18 @@ public class MainActivity extends Activity
             public void onReceive(Context c, Intent i) {
                 String removed = i.getData() == null ? null
                         : i.getData().getSchemeSpecificPart();
-                if (removed != null && removed.equals(currentIconPackPkg())
+                if (removed != null
                         && Intent.ACTION_PACKAGE_REMOVED.equals(
                                 i.getAction())) {
-                    prefs.edit().remove("iconPackPkg").apply();
                     synchronized (iconPackLock) {
-                        iconPackLoadedPkg = null;
-                        iconPackMap = null;
-                        iconPackRes = null;
+                        iconPacks.remove(removed);
                     }
-                    toast("Icon pack dicopot, kembali ke tema ikon");
+                    if (removed.equals(currentIconPackPkg())) {
+                        prefs.edit().remove("iconPackPkg").apply();
+                        toast("Icon pack dicopot, kembali ke tema ikon");
+                    }
                 }
+                iconFailAt.clear();
                 iconCache.evictAll();
                 shortcutResolveCache.clear();
                 shortcutResolveAt = 0L;
