@@ -22,6 +22,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -80,6 +81,7 @@ public class BubbleService extends Service {
         View handle;
         WindowManager.LayoutParams handleLp;
         boolean resizeBusy;
+        View menu;
         int[] pendingBounds;
         long lastResizeMs;
     }
@@ -458,7 +460,7 @@ public class BubbleService extends Service {
                     toast(b.label + " terbuka melayang · "
                             + "seret handle di atas panel, "
                             + "ketuk ikon untuk menyembunyikan");
-                    queryTask(b, true);
+                    restoreBounds(b);
                 } else if ("fullscreen".equals(marker)) {
                     b.expanded = true;
                     updateBubbleState(b);
@@ -535,6 +537,7 @@ public class BubbleService extends Service {
                 b.taskId = task[0];
                 b.bounds = new int[]{task[1], task[2],
                         task[3], task[4]};
+                saveBounds(b);
                 if (showHandle && b.expanded) showHandle(b);
             } else if (showHandle) {
                 // Bounds tidak terbaca: handle tidak ditampilkan
@@ -623,6 +626,7 @@ public class BubbleService extends Service {
     }
 
     private void hideHandle(Bubble b) {
+        hideMenu(b);
         if (b.handle != null && b.handle.getParent() != null) {
             try { wm.removeView(b.handle); }
             catch (Exception ignored) { }
@@ -680,6 +684,12 @@ public class BubbleService extends Service {
                 case MotionEvent.ACTION_CANCEL:
                     if (dragged[0] && b.bounds != null) {
                         applyResize(b, b.bounds, true);
+                    } else if (ev.getActionMasked()
+                            == MotionEvent.ACTION_UP) {
+                        // Ketuk handle = menu cepat tata jendela
+                        // (perilaku Bubbleapps_Z, implementasi
+                        // sendiri): kiri/kanan/atas/bawah/penuh.
+                        toggleMenu(b);
                     }
                     return true;
                 default:
@@ -740,6 +750,7 @@ public class BubbleService extends Service {
                 b.taskId = task[0];
                 b.bounds = new int[]{task[1], task[2],
                         task[3], task[4]};
+                saveBounds(b);
                 if (b.expanded) showHandle(b);
                 if (Math.abs(task[1] - want[0]) > dp(24)
                         || Math.abs(task[2] - want[1]) > dp(24)) {
@@ -752,6 +763,146 @@ public class BubbleService extends Service {
             }
             bringBubbleToFront(b);
         });
+    }
+
+
+    /** Ingat ukuran/posisi tiap aplikasi (perilaku
+     *  Bubbleapps_Z): bounds terakhir disimpan per paket,
+     *  dipulihkan sesudah jendela freeform terbuka lagi. */
+    private void saveBounds(Bubble b) {
+        if (b.bounds == null) return;
+        getSharedPreferences("mora_bubbles", MODE_PRIVATE)
+                .edit().putString(b.pkg,
+                        b.bounds[0] + "," + b.bounds[1] + ","
+                                + b.bounds[2] + "," + b.bounds[3])
+                .apply();
+    }
+
+    private int[] savedBounds(Bubble b) {
+        String v = getSharedPreferences("mora_bubbles",
+                MODE_PRIVATE).getString(b.pkg, null);
+        if (v == null) return null;
+        try {
+            String[] p = v.split(",");
+            int[] r = new int[4];
+            for (int i = 0; i < 4; i++) {
+                r[i] = Integer.parseInt(p[i].trim());
+            }
+            return r[2] > r[0] && r[3] > r[1] ? r : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void restoreBounds(Bubble b) {
+        String script = CoreLogic.bubbleTaskScript(b.pkg);
+        if (script == null) return;
+        runRoot(script, out -> {
+            int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+            if (task == null || task[0] <= 0 || task[3] <= task[1]) {
+                toast("Handle geser tidak tersedia: bounds "
+                        + "jendela " + b.label
+                        + " tidak terbaca dari ROM");
+                bringBubbleToFront(b);
+                return;
+            }
+            b.taskId = task[0];
+            b.bounds = new int[]{task[1], task[2],
+                    task[3], task[4]};
+            int[] saved = savedBounds(b);
+            if (saved != null
+                    && (Math.abs(saved[0] - b.bounds[0]) > dp(8)
+                    || Math.abs(saved[1] - b.bounds[1]) > dp(8)
+                    || Math.abs(saved[2] - b.bounds[2]) > dp(8)
+                    || Math.abs(saved[3] - b.bounds[3]) > dp(8))) {
+                b.bounds = saved;
+                applyResize(b, saved, true);
+            } else {
+                saveBounds(b);
+                if (b.expanded) showHandle(b);
+            }
+            bringBubbleToFront(b);
+        });
+    }
+
+    /** Menu cepat overlay dari ketuk handle: tata jendela
+     *  kiri/kanan/atas/bawah/penuh + sembunyikan. */
+    private void toggleMenu(Bubble b) {
+        if (b.menu != null) { hideMenu(b); return; }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(16));
+        bg.setColor(Color.argb(240, 22, 52, 58));
+        bg.setStroke(dp(1), Color.rgb(255, 92, 138));
+        col.setBackground(bg);
+        col.setElevation(dp(10));
+        String[] labels = {"Kiri", "Kanan", "Atas", "Bawah",
+                "Penuh", "Sembunyikan panel"};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView row = new TextView(this);
+            row.setText(labels[i]);
+            row.setTextSize(15);
+            row.setTextColor(Color.WHITE);
+            row.setGravity(Gravity.CENTER);
+            row.setPadding(dp(16), dp(10), dp(16), dp(10));
+            row.setOnClickListener(v -> {
+                hideMenu(b);
+                if (idx == 5) minimizeBubble(b);
+                else tileWindow(b, idx);
+            });
+            col.addView(row);
+        }
+        int w = dp(190);
+        WindowManager.LayoutParams lp =
+                new WindowManager.LayoutParams(w,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        Build.VERSION.SDK_INT >= 26
+                                ? WindowManager.LayoutParams
+                                        .TYPE_APPLICATION_OVERLAY
+                                : WindowManager.LayoutParams
+                                        .TYPE_PHONE,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams
+                                        .FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        lp.x = Math.max(0, Math.min(
+                b.handleLp.x + b.handleLp.width / 2 - w / 2,
+                screenW - w));
+        lp.y = b.handleLp.y + dp(36);
+        b.menu = col;
+        try { wm.addView(col, lp); }
+        catch (Exception e) { b.menu = null; }
+    }
+
+    private void hideMenu(Bubble b) {
+        if (b.menu != null) {
+            try { wm.removeView(b.menu); }
+            catch (Exception ignored) { }
+            b.menu = null;
+        }
+    }
+
+    private void tileWindow(Bubble b, int idx) {
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int m = dp(8);
+        int top = dp(48);
+        int[] nb;
+        switch (idx) {
+            case 0: nb = new int[]{m, top, sw / 2 - m / 2, sh - dp(90)}; break;
+            case 1: nb = new int[]{sw / 2 + m / 2, top, sw - m, sh - dp(90)}; break;
+            case 2: nb = new int[]{m, top, sw - m, sh / 2}; break;
+            case 3: nb = new int[]{m, sh / 2, sw - m, sh - dp(90)}; break;
+            default: nb = new int[]{m, top, sw - m, sh - dp(90)}; break;
+        }
+        b.bounds = nb;
+        applyResize(b, nb, true);
     }
 
     private interface RootCallback { void onDone(String out); }
