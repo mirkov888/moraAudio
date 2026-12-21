@@ -114,6 +114,8 @@ final class DrawerController {
     private LinearLayout historyBox;
     private int localSearchToken = 0;
     private final Runnable localSearchRunnable = this::fetchLocalSearch;
+    void destroy() { searchExecutor.shutdownNow(); }
+
     private final ExecutorService searchExecutor =
             Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "mora-search");

@@ -184,11 +184,13 @@ final class GestureController {
     private final int[] touchLoc = new int[2];
     // v1.78: ambang dp di-cache sekali, bukan host.dp() +
     // baca prefs berulang di tiap ACTION_MOVE.
-    private int dp8 = -1, dp24, dp36, dp56;
+    private int dp8 = -1, dp10, dp24, dp36, dp48, dp56;
+    private boolean longPressScheduled = false;
     private void cacheThresholds() {
         if (dp8 >= 0) return;
-        dp8 = host.dp(8); dp24 = host.dp(24);
-        dp36 = host.dp(36); dp56 = host.dp(56);
+        dp8 = host.dp(8); dp10 = dp10;
+        dp24 = host.dp(24); dp36 = host.dp(36);
+        dp48 = dp48; dp56 = host.dp(56);
     }
 
     private boolean hitsAppCell(MotionEvent ev) {
@@ -351,6 +353,7 @@ final class GestureController {
                 else if (host.homeView() != null) host.homeView().requestUnbufferedDispatch(ev);
                 if (!host.drawerController().isOpen() && !host.isStatsOpen() && !host.settingsScreens().isOpen() && host.pref("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
+                    longPressScheduled = true;
                     host.handler().postDelayed(longPressRunnable,
                             host.prefs().getInt("longPressMs", 450));
                 }
@@ -498,7 +501,10 @@ final class GestureController {
                 lastTouchY = ev.getY();
                 lastTouchX = ev.getX();
                 lastTouchTime = ev.getEventTime();
-                if (Math.abs(dx) > dp8 || Math.abs(dy) > dp8) {
+                if (longPressScheduled
+                        && (Math.abs(dx) > dp8
+                                || Math.abs(dy) > dp8)) {
+                    longPressScheduled = false;
                     host.handler().removeCallbacks(longPressRunnable);
                 }
                 if (longPressFired) return true;
@@ -557,7 +563,7 @@ final class GestureController {
                 if (horizontal && !host.drawerController().isOpen() && host.pref("drawerAnim", true)) {
                     if (!host.isStatsOpen()
                             && host.currentHomePage() >= host.homePageCount() - 1
-                            && dx < -host.dp(10)
+                            && dx < -dp10
                             && "stats".equals(host.prefs().getString(
                                     "gestureSwipeLeftAction", "stats"))) {
                         host.beginStatsDrag(dx);
@@ -566,7 +572,7 @@ final class GestureController {
                         sendCancel(ev);
                         return true;
                     }
-                    if (host.isStatsOpen() && dx > host.dp(10)) {
+                    if (host.isStatsOpen() && dx > dp10) {
                         host.beginStatsDrag(dx);
                         host.dragStatsTo(dx);
                         swipeHandled = true;
@@ -594,7 +600,7 @@ final class GestureController {
                 if (!vertical) break;
                 // Buka drawer: drag mengikuti jari sejak slop kecil,
                 // seperti Lawnchair, bukan menunggu ambang besar.
-                if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy < -host.dp(10)
+                if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy < -dp10
                         && host.pref("gestureSwipeUp", true)
                         && host.pref("drawerAnim", true)) {
                     host.drawerController().beginDrawerDrag(dy);
@@ -603,7 +609,7 @@ final class GestureController {
                     sendCancel(ev);
                     return true;
                 }
-                if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy < -host.dp(48)
+                if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy < -dp48
                         && host.pref("gestureSwipeUp", true)) {
                     host.drawerController().openDrawer(false);
                     swipeHandled = true;
@@ -613,7 +619,7 @@ final class GestureController {
                 // Tutup drawer: tarik ke bawah saat di paling atas.
                 // Tarikan kecil lalu lepas = kembali terbuka (settle),
                 // jadi tidak sensitif seperti keluhan sebelumnya.
-                if (host.drawerController().isOpen() && dy > host.dp(10) && host.drawerController().drawerAtTop()
+                if (host.drawerController().isOpen() && dy > dp10 && host.drawerController().drawerAtTop()
                         && host.pref("drawerAnim", true)) {
                     if (host.drawerController().searchActive()) {
                         if (dy > dp24) {
@@ -630,7 +636,7 @@ final class GestureController {
                         return true;
                     }
                 }
-                if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy > host.dp(48)
+                if (!host.drawerController().isOpen() && !host.isStatsOpen() && dy > dp48
                         && host.pref("gestureSwipeDown", true)
                         && downY < host.homeView().getHeight() * 0.4f) {
                     expandNotifications();

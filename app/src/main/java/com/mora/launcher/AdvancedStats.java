@@ -42,6 +42,7 @@ final class AdvancedStats {
     private Card zramCard, ioCard, tcpCard, netCard;
     private String ioDevice = null;
     private long prevRx = -1L, prevTx = -1L, prevNetMs = 0L;
+    private int updateCount = 0;
 
     AdvancedStats(Host host) {
         this.host = host;
@@ -153,7 +154,9 @@ final class AdvancedStats {
     void update() {
         if (zramCard == null) return;
         updateZram();
-        updateIoTcp();
+        // v1.91: scheduler/TCP statis, cukup 5 detik sekali;
+        // ZRAM/jaringan tetap tiap detik.
+        if ((updateCount++ % 5) == 0) updateIoTcp();
         updateNet();
     }
 

@@ -290,6 +290,8 @@ final class UsagePredictor {
     private static Map<String, Integer> usagePkgOpens = null;
     private static InsightData insightCache = null;
     private static boolean fetching = false;
+    private static final java.util.List<Runnable> pendingReady =
+            new java.util.ArrayList<>();
 
     static final class AppUsage {
         final String pkg;
@@ -320,7 +322,15 @@ final class UsagePredictor {
             Set<String> hiddenPkgs, Runnable onReady) {
         if (!hasUsageAccess(activity)) return;
         synchronized (UsagePredictor.class) {
-            if (fetching) return;
+            if (fetching) {
+                // v1.91: dialog insight tidak loading selamanya
+                // bila fetch latar sedang jalan.
+                if (onReady != null) {
+                    pendingReady.add(() ->
+                            activity.runOnUiThread(onReady));
+                }
+                return;
+            }
             if (System.currentTimeMillis() - usageCacheAt <= CACHE_MS
                     && insightCache != null) {
                 if (onReady != null) onReady.run();
@@ -340,6 +350,12 @@ final class UsagePredictor {
                 fetching = false;
             }
             if (onReady != null) activity.runOnUiThread(onReady);
+            java.util.List<Runnable> ready;
+            synchronized (UsagePredictor.class) {
+                ready = new java.util.ArrayList<>(pendingReady);
+                pendingReady.clear();
+            }
+            for (Runnable r : ready) r.run();
         });
     }
 

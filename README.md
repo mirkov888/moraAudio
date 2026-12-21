@@ -1,3 +1,18 @@
+## v1.91
+
+- Audit + optimasi N1-N5, bubble, drawer, media (tanpa fitur
+  baru): Statistik berhenti membaca /proc+sysfs saat launcher
+  background dan kartu I/O/TCP statis cukup 5 detik sekali;
+  executor ikon/cuaca/wallpaper/pencarian ditutup saat Activity
+  hancur; ACTION_CANCEL bubble/handle tidak lagi menghapus
+  bubble atau commit posisi panel, snap yang dibatalkan tidak
+  teleport; handleWatch tidak collapse panel hanya karena
+  parse/root gagal sesaat; dialog insight tidak loading
+  selamanya saat fetch UsageStats latar sedang jalan;
+  placeholder ikon drawer hanya minta load sekali per bind
+  (onDraw scroll murni menggambar); ambang dp gestur di-cache
+  dan removeCallbacks tekan lama hanya sekali.
+
 ## v1.90
 
 - N4 prediksi aplikasi sesuai jam + insight pemakaian (toggle

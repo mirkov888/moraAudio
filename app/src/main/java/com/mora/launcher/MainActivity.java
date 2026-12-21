@@ -7277,6 +7277,7 @@ public class MainActivity extends Activity
             if (child instanceof IconCellView) {
                 IconCellView ic = (IconCellView) child;
                 if (ic.entry != null && dirty.contains(ic.entry.key)) {
+                    ic.placeholderRequested = false;
                     child.invalidate();
                 }
             } else {
@@ -7377,6 +7378,7 @@ public class MainActivity extends Activity
         private float badgeBaselineOff = 0f;
         private final Paint.FontMetrics fm = new Paint.FontMetrics();
         private Bitmap cachedIcon;
+        boolean placeholderRequested = false;
         private int cachedGen = -1;
         private int cachedVersion = -1;
         private int sizePx;
@@ -7412,6 +7414,7 @@ public class MainActivity extends Activity
                     + (newAppDot ? ", aplikasi baru" : "")
                     + (bulkSelected ? ", dipilih" : ""));
             cachedIcon = null;
+            placeholderRequested = false;
             cachedGen = -1;
             cachedVersion = -1;
             // Sel recycle bisa masih berskala feedback tekan/tekan lama
@@ -7442,12 +7445,16 @@ public class MainActivity extends Activity
             // tema ikon diganti, cache lama dibuang.
             if (cachedIcon == null || cachedGen != iconGen
                     || cachedVersion != entry.iconVersion) {
-                cachedIcon = iconFor(entry);
+                // v1.91: placeholder hanya minta load sekali per
+                // bind; onDraw scroll berikutnya murni menggambar.
+                // Ikon siap -> invalidateDirtyCells reset flag.
+                if (!placeholderRequested) {
+                    cachedIcon = iconFor(entry);
+                    placeholderRequested =
+                            cachedIcon == placeholderIcon;
+                }
                 cachedGen = iconGen;
                 cachedVersion = entry.iconVersion;
-                // Placeholder jangan di-cache permanen: ikon asli
-                // dimuat background lalu sel di-invalidate.
-                if (cachedIcon == placeholderIcon) cachedGen = -1;
             }
             canvas.drawBitmap(cachedIcon, null, iconRect, paint);
             if (bulkSelected) {
@@ -11196,6 +11203,9 @@ public class MainActivity extends Activity
             gestureController.cancelLongPress();
         }
         handler.removeCallbacks(tickRunnable);
+        // v1.91: Statistik tidak membaca /proc+sysfs tiap detik
+        // saat launcher background/layar mati.
+        handler.removeCallbacks(statsRunnable);
         if (glanceMediaCard != null) glanceMediaCard.onPause();
         // Host widget berhenti mendengar update saat launcher tidak
         // terlihat; hidup lagi di onResume.
@@ -11240,6 +11250,10 @@ public class MainActivity extends Activity
         maybeChangeWallpaperOnForeground();
         maybeRefreshWeather();
         tickClockInternal();
+        if (statsOpen) {
+            handler.removeCallbacks(statsRunnable);
+            handler.postDelayed(statsRunnable, 1000);
+        }
         if (!allApps.isEmpty() && !drawerController.isOpen()) {
             refreshBadgeViews();
             if (prefInternal("dockAuto", true)) {
@@ -11363,6 +11377,12 @@ public class MainActivity extends Activity
             try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
         }
         DotService.listener = null;
+        // v1.91: executor jangan bocor thread/lambda Activity
+        // lama sesudah recreate.
+        iconExecutor.shutdownNow();
+        weatherExecutor.shutdownNow();
+        wallpaperExecutor.shutdownNow();
+        if (drawerController != null) drawerController.destroy();
         super.onDestroy();
     }
 }

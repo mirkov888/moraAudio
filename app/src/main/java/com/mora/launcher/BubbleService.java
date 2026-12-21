@@ -467,7 +467,9 @@ public class BubbleService extends Service {
                                 == MotionEvent.ACTION_UP) {
                             toggleBubble(b);
                         }
-                    } else if (overDismiss(b)) {
+                    } else if (ev.getActionMasked()
+                            == MotionEvent.ACTION_UP
+                            && overDismiss(b)) {
                         removeBubble(b, true);
                     } else {
                         snapToEdge(b);
@@ -795,14 +797,19 @@ public class BubbleService extends Service {
         });
         anim.addListener(new android.animation
                 .AnimatorListenerAdapter() {
+            private boolean cancelled = false;
             @Override public void onAnimationEnd(
                     android.animation.Animator a) {
                 if (stackAnimator == a) stackAnimator = null;
+                // v1.91: cancel (DOWN di tengah snap) tidak
+                // teleport stack ke target di bawah jari.
+                if (cancelled) return;
                 stackX = targetX; stackY = targetY;
                 layoutStack(false);
             }
             @Override public void onAnimationCancel(
                     android.animation.Animator a) {
+                cancelled = true;
                 if (stackAnimator == a) stackAnimator = null;
             }
         });
@@ -1270,8 +1277,10 @@ public class BubbleService extends Service {
                         // eksplisit level Task, bukan tebakan
                         // bukan-topResumed (panel bisa tetap
                         // tampil di atas aplikasi lain).
-                        if (task == null || (task.length > 6
-                                && task[6] == 0)) {
+                        // v1.91: task null = parse/root gagal
+                        // sesaat, bukan bukti panel tertutup.
+                        if (task != null && task.length > 6
+                                && task[6] == 0) {
                             b.expanded = false;
                             if (activeBubble == b) {
                                 activeBubble = null;
@@ -1424,7 +1433,16 @@ public class BubbleService extends Service {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     hideOutline();
-                    if (dragged[0] && b.bounds != null) {
+                    if (dragged[0] && b.bounds != null
+                            && ev.getActionMasked()
+                                    == MotionEvent.ACTION_CANCEL) {
+                        // v1.91: cancel sistem membatalkan, bukan
+                        // commit posisi pratinjau.
+                        b.bounds = startBounds.clone();
+                        b.handleLp.x = startHandle[0];
+                        b.handleLp.y = startHandle[1];
+                        scheduleHandleFrame(b);
+                    } else if (dragged[0] && b.bounds != null) {
                         applyResize(b, b.bounds, true);
                     } else if (ev.getActionMasked()
                             == MotionEvent.ACTION_UP) {
@@ -1998,7 +2016,7 @@ public class BubbleService extends Service {
     }
 
     @Override public void onDestroy() {
-        handler.removeCallbacks(handleWatch);
+        handler.removeCallbacksAndMessages(null);
         if (rootProc != null) {
             try { rootProc.destroy(); } catch (Exception ignored) { }
             rootProc = null;
