@@ -59,6 +59,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
+import android.os.Trace;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -148,6 +149,11 @@ public class MainActivity extends Activity
         boolean newApp = false;
         int category = -1; // ApplicationInfo.category (API 26+)
         int drawerCat = -1; // cache kategori tab drawer (v1.38)
+        // v1.77: hasil normalisasi pencarian di-cache per entri;
+        // applyFilter per ketikan tidak menormalisasi ulang
+        // label/paket semua aplikasi di UI thread.
+        String normLabel, normOrig, normPkg, normLabelSrc;
+        int searchScoreTmp;
         AppEntry(String l, String p, String c) {
             label = l; origLabel = l; pkg = p; cls = c; key = appKey(p, c);
         }
@@ -223,7 +229,12 @@ public class MainActivity extends Activity
     private final LruCache<String, Bitmap> iconCache =
             new LruCache<String, Bitmap>(24 * 1024) {
                 @Override protected int sizeOf(String key, Bitmap bmp) {
-                    return Math.max(1, bmp.getByteCount() / 1024);
+                    // Bitmap HARDWARE (v1.77): getByteCount bisa 0,
+                    // hitung manual supaya batas 24MB tetap nyata.
+                    int bytes = bmp.getConfig() == Bitmap.Config.HARDWARE
+                            ? bmp.getWidth() * bmp.getHeight() * 4
+                            : bmp.getByteCount();
+                    return Math.max(1, bytes / 1024);
                 }
             };
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -295,6 +306,37 @@ public class MainActivity extends Activity
     private boolean refreshScheduled = false;
     private boolean iconRefreshScheduled = false;
     private List<String> frequentCache = null;
+    // v1.77 formatter jam di-cache (tick Mono tiap detik tidak
+    // lagi alokasi 6 SimpleDateFormat + Locale + Calendar).
+    private static final Locale LOCALE_ID = new Locale("id", "ID");
+    private static final SimpleDateFormat FMT_HOUR =
+            new SimpleDateFormat("HH", Locale.US);
+    private static final SimpleDateFormat FMT_MIN =
+            new SimpleDateFormat("mm", Locale.US);
+    private static final SimpleDateFormat FMT_SEC =
+            new SimpleDateFormat("ss", Locale.US);
+    private static final SimpleDateFormat FMT_FULL_DATE =
+            new SimpleDateFormat("EEEE, d MMMM", LOCALE_ID);
+    private static final SimpleDateFormat FMT_DAY =
+            new SimpleDateFormat("EEEE", LOCALE_ID);
+    private static final SimpleDateFormat FMT_DATE_ONLY =
+            new SimpleDateFormat("d MMMM", LOCALE_ID);
+    private static final SimpleDateFormat FMT_MONO_DATE =
+            new SimpleDateFormat("EEE  yyyy-MM-dd", LOCALE_ID);
+    private final Date tickDate = new Date();
+    private final Calendar tickCalendar = Calendar.getInstance();
+    // v1.77 cache parse prefs: csvSet/launchCounts dipanggil di
+    // jalur filter/bind; parse ulang string yang sama = alokasi.
+    private final java.util.Map<String, String> csvCacheRaw =
+            new java.util.HashMap<>();
+    private final java.util.Map<String, Set<String>> csvCacheVal =
+            new java.util.HashMap<>();
+    private String launchCountsRaw = null;
+    private java.util.Map<String, Integer> launchCountsVal = null;
+    private final int[] touchLoc = new int[2];
+    private long topCellEventTime = -1L;
+    private float topCellX, topCellY;
+    private View topCellCache = null;
     // Halaman statistik (geser kiri dari beranda)
     private LinearLayout statsPage, statsContent;
     private boolean statsOpen = false;
@@ -803,9 +845,20 @@ public class MainActivity extends Activity
     }
 
     private Set<String> csvSetInternal(String key) {
-        String s = prefs.getString(key, "");
+        String raw = prefs.getString(key, "");
+        if (raw == null) raw = "";
+        synchronized (csvCacheVal) {
+            if (raw.equals(csvCacheRaw.get(key))) {
+                // Salinan: pemanggil boleh memutasi set-nya.
+                return new LinkedHashSet<>(csvCacheVal.get(key));
+            }
+        }
         Set<String> out = new LinkedHashSet<>();
-        if (s != null && !s.isEmpty()) out.addAll(Arrays.asList(s.split(",")));
+        if (!raw.isEmpty()) out.addAll(Arrays.asList(raw.split(",")));
+        synchronized (csvCacheVal) {
+            csvCacheRaw.put(key, raw);
+            csvCacheVal.put(key, new LinkedHashSet<>(out));
+        }
         return out;
     }
     private void putCsv(String key, Set<String> set) {
@@ -829,15 +882,24 @@ public class MainActivity extends Activity
         applyEdgeToEdge();
         applyRefreshRateInternal();
         buildUi();
-        refreshAmbientColorInternal();
-        drawerController.buildCategoryBubbles();
         applyGlanceVisibilityInternal();
         applyDockSearchVisibilityInternal();
         updateSurfaceTranslucency();
         updateWallpaperBlur();
-        preloadIconPackAsync();
-        maybeRefreshWeather();
         loadAppsAsyncInternal();
+        // v1.77 startup: kerja non-kritis (ambient wallpaper,
+        // gelembung kategori, preload icon pack, cuaca) ditunda
+        // sampai sesudah frame pertama lewat IdleHandler, supaya
+        // cold start tidak berebut frame dengan decode/parse.
+        Looper.myQueue().addIdleHandler(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                refreshAmbientColorInternal();
+                drawerController.buildCategoryBubbles();
+                preloadIconPackAsync();
+                maybeRefreshWeather();
+            }
+            return false;
+        });
         registerPkgReceiver();
         DotService.listener = () -> {
             if (refreshScheduled) return;
@@ -2576,16 +2638,16 @@ public class MainActivity extends Activity
             handler.postDelayed(tickRunnable, 20000);
             return;
         }
-        Date now = new Date();
-        Calendar calendar = Calendar.getInstance();
+        Date now = tickDate;
+        now.setTime(System.currentTimeMillis());
+        Calendar calendar = tickCalendar;
         calendar.setTime(now);
-        Locale indonesia = new Locale("id", "ID");
-        String hour = new SimpleDateFormat("HH", Locale.US).format(now);
-        String minute = new SimpleDateFormat("mm", Locale.US).format(now);
-        String fullDate = new SimpleDateFormat("EEEE, d MMMM", indonesia)
-                .format(now);
-        String day = new SimpleDateFormat("EEEE", indonesia).format(now);
-        String dateOnly = new SimpleDateFormat("d MMMM", indonesia).format(now);
+        Locale indonesia = LOCALE_ID;
+        String hour = FMT_HOUR.format(now);
+        String minute = FMT_MIN.format(now);
+        String fullDate = FMT_FULL_DATE.format(now);
+        String day = FMT_DAY.format(now);
+        String dateOnly = FMT_DATE_ONLY.format(now);
         // Baterai/storage hanya untuk style yang menampilkannya,
         // dan di-cache 15 detik: tick detik Mono tidak boleh
         // membaca sticky broadcast + StatFs tiap detik.
@@ -2632,12 +2694,10 @@ public class MainActivity extends Activity
                 }
                 break;
             case 5: {
-                String second = new SimpleDateFormat("ss", Locale.US)
-                        .format(now);
+                String second = FMT_SEC.format(now);
                 clockView.setText("[ " + hour + ":" + minute + ":"
                         + second + " ]");
-                dateView.setText(new SimpleDateFormat(
-                        "EEE  yyyy-MM-dd", indonesia).format(now)
+                dateView.setText(FMT_MONO_DATE.format(now)
                         .toUpperCase(indonesia));
                 if (clockExtraView != null) {
                     StringBuilder progress = new StringBuilder();
@@ -3469,21 +3529,29 @@ public class MainActivity extends Activity
                 drawerController.applyFilter();
                 refreshHomeViews();
             });
-            // Panaskan cache ikon semua aplikasi di background supaya
-            // scroll drawer langsung mulus 120fps tanpa decode di tengah jalan.
-            int warmed = 0;
-            for (AppEntry e : warmSnapshot) {
-                // Tema/kustomisasi/reload ganti: berhenti, ikon
-                // dimuat lazy dari state terbaru.
-                if (gen != iconGen || customGen != appCustomGen
-                        || loadGen != loadAppsGen) break;
-                if (iconCache.get(e.key) != null
-                        || iconRecentlyFailed(e.key)) continue;
-                Bitmap d = loadIconSync(e);
-                commitWarmIcon(e.key, d, gen, customGen, loadGen);
-                if (++warmed % 24 == 0) handler.post(this::scheduleIconRefresh);
-            }
-            handler.post(this::scheduleIconRefresh);
+            // v1.77: panaskan cache ikon semua aplikasi sesudah
+            // frame pertama/idle, bukan berebut CPU dengan cold
+            // start. Ikon pin/dock/folder sudah dipanaskan di
+            // atas; drawer lazy-load bila dibuka sebelum idle.
+            handler.post(() -> Looper.myQueue().addIdleHandler(() -> {
+                iconExecutor.execute(() -> {
+                    int warmed = 0;
+                    for (AppEntry e : warmSnapshot) {
+                        if (gen != iconGen || customGen != appCustomGen
+                                || loadGen != loadAppsGen) break;
+                        if (iconCache.get(e.key) != null
+                                || iconRecentlyFailed(e.key)) continue;
+                        Bitmap d = loadIconSync(e);
+                        commitWarmIcon(e.key, d, gen, customGen,
+                                loadGen);
+                        if (++warmed % 24 == 0) {
+                            handler.post(this::scheduleIconRefresh);
+                        }
+                    }
+                    handler.post(this::scheduleIconRefresh);
+                });
+                return false;
+            }));
         }, "mora-load-apps").start();
     }
 
@@ -3939,11 +4007,10 @@ public class MainActivity extends Activity
         if (webSearchIcon == null) return;
         for (AppEntry e : allApps) {
             if (e.pkg.equals("org.mozilla.fennec_fdroid")) {
-                Bitmap bmp = iconCache.get(e.key);
-                if (bmp == null) {
-                    bmp = loadIconSync(e);
-                    if (bmp != null) iconCache.put(e.key, bmp);
-                }
+                // v1.77: jangan decode ikon di UI thread; iconFor
+                // memuat background + placeholder, refresh terjadwal
+                // memasang ikon asli saat siap.
+                Bitmap bmp = iconFor(e);
                 if (bmp != null) {
                     webSearchIcon.clearColorFilter();
                     webSearchIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -3956,21 +4023,30 @@ public class MainActivity extends Activity
 
     // ---------- Aplikasi sering dipakai ----------
     @Override public java.util.Map<String, Integer> launchCounts() {
-        java.util.Map<String, Integer> map = new java.util.HashMap<>();
         String raw = prefs.getString("launchCounts", "");
-        if (raw != null && !raw.isEmpty()) {
+        if (raw == null) raw = "";
+        synchronized (csvCacheVal) {
+            if (raw.equals(launchCountsRaw) && launchCountsVal != null) {
+                return new java.util.HashMap<>(launchCountsVal);
+            }
+        }
+        java.util.Map<String, Integer> map = new java.util.HashMap<>();
+        if (!raw.isEmpty()) {
             for (String part : raw.split(",")) {
                 int eq = part.lastIndexOf('=');
                 if (eq <= 0) continue;
                 try {
                     map.put(part.substring(0, eq),
                             Integer.parseInt(part.substring(eq + 1)));
-                } catch (NumberFormatException ignored) { }
+                } catch (Exception ignored) { }
             }
+        }
+        synchronized (csvCacheVal) {
+            launchCountsRaw = raw;
+            launchCountsVal = new java.util.HashMap<>(map);
         }
         return map;
     }
-
     private void recordLaunch(String key) {
         // T.2: dibuka lewat launcher = titik aplikasi baru hilang
         // permanen untuk paket ini (semua ikonnya).
@@ -5260,9 +5336,18 @@ public class MainActivity extends Activity
      * memicu gestur milik sel di bawah).
      */
     private View topHomeCellAt(MotionEvent ev) {
-        int[] loc = new int[2];
-        ViewGroup[] groups = {dockRow, homeCanvas};
-        for (ViewGroup group : groups) {
+        // v1.77: folderSwipeTarget + iconGestureTarget memanggil
+        // ini dua kali untuk DOWN yang sama; hasil di-cache per
+        // event, array lokasi dipakai ulang.
+        if (ev.getEventTime() == topCellEventTime
+                && ev.getRawX() == topCellX
+                && ev.getRawY() == topCellY) {
+            return topCellCache;
+        }
+        int[] loc = touchLoc;
+        View found = null;
+        for (int gi = 0; gi < 2 && found == null; gi++) {
+            ViewGroup group = gi == 0 ? dockRow : homeCanvas;
             if (group == null
                     || group.getVisibility() != View.VISIBLE) continue;
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
@@ -5275,11 +5360,16 @@ public class MainActivity extends Activity
                 if (x >= loc[0] && x < loc[0] + child.getWidth()
                         && y >= loc[1]
                         && y < loc[1] + child.getHeight()) {
-                    return child;
+                    found = child;
+                    break;
                 }
             }
         }
-        return null;
+        topCellEventTime = ev.getEventTime();
+        topCellX = ev.getRawX();
+        topCellY = ev.getRawY();
+        topCellCache = found;
+        return found;
     }
 
     @Override public String iconGestureTarget(MotionEvent ev) {
@@ -5690,7 +5780,56 @@ public class MainActivity extends Activity
 
 
 
+    /**
+     * v1.77 rebind sel beranda yang sudah ada tanpa membuang
+     * hierarki: sel aplikasi di-bind ulang (ikon/badge), sel
+     * folder diganti di tempat bila replaceFolder (badge folder
+     * berubah), widget/shortcut cukup invalidate. Struktur
+     * (pin/folder/widget/tema) tetap lewat rebuild penuh.
+     */
+    private void rebindHomeInPlace(boolean replaceFolder) {
+        if (homeCanvas == null || draggingIcon
+                || widgetController.isDragging()
+                || widgetController.isResizeActive()) return;
+        // Jangan ganti sel di tengah stream sentuh (target tap/
+        // tekan lama hilang); refresh berikutnya menyusul.
+        if (gestureController != null
+                && gestureController.deferRebuild()) return;
+        for (int i = 0; i < homeCanvas.getChildCount(); i++) {
+            View child = homeCanvas.getChildAt(i);
+            Object tag = child.getTag();
+            if (tag instanceof Holder
+                    && ((Holder) tag).entry != null) {
+                Holder h = (Holder) tag;
+                bindCell(child, h.entry, true, 0);
+            } else if (replaceFolder && tag instanceof String
+                    && ((String) tag).startsWith("folder:")) {
+                Folder folder = folderById(
+                        ((String) tag).substring(7));
+                if (folder != null) {
+                    ViewGroup.LayoutParams lp =
+                            child.getLayoutParams();
+                    int idx = homeCanvas.indexOfChild(child);
+                    homeCanvas.removeViewAt(idx);
+                    View cell = makeFolderCell(folder);
+                    homeCanvas.addView(cell, idx, lp);
+                }
+            } else {
+                child.invalidate();
+            }
+        }
+    }
+
     private void rebuildHomeCanvasInternal() {
+        Trace.beginSection("Mora rebuildHome");
+        try {
+            rebuildHomeCanvasTraced();
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private void rebuildHomeCanvasTraced() {
         if (homeCanvas == null || draggingIcon
                 || widgetController.isDragging()
                 || widgetController.isResizeActive()) return;
@@ -6513,13 +6652,19 @@ public class MainActivity extends Activity
                         IconCellView ic = (IconCellView) child;
                         if (ic.entry != null) {
                             ic.badgeCount = badgeCountFor(ic.entry.pkg);
+                            ic.badgeStyle = currentBadgeStyle();
+                            ic.badgeLabel = ic.badgeStyle == 1 ? ""
+                                    : ic.badgeCount > 99 ? "99+"
+                                    : String.valueOf(ic.badgeCount);
                         }
                     }
                     child.invalidate();
                 }
             }
         } else {
-            rebuildHomeCanvasInternal();
+            // v1.77: badge berubah = rebind di tempat (folder
+            // diganti selnya saja), bukan rebuild canvas.
+            rebindHomeInPlace(true);
         }
         rebindDockInPlace();
         if (drawerController.suggestionsRow() != null) {
@@ -6865,7 +7010,35 @@ public class MainActivity extends Activity
         }
     }
 
+    /**
+     * v1.77: bitmap ikon final jadi HARDWARE + prepareToDraw di
+     * thread background, supaya upload tekstur tidak terjadi di
+     * frame pertama ikon digambar (10 slow bitmap uploads di
+     * baseline). Gagal = bitmap asal, tidak pernah null baru.
+     * Hanya dipanggil dari thread background (warm-up/iconFor).
+     */
+    private Bitmap finalizeIcon(Bitmap bmp) {
+        if (bmp == null) return null;
+        try {
+            if (bmp.getConfig() != Bitmap.Config.HARDWARE) {
+                Bitmap hw = bmp.copy(Bitmap.Config.HARDWARE, false);
+                if (hw != null) bmp = hw;
+            }
+            bmp.prepareToDraw();
+        } catch (Exception ignored) { }
+        return bmp;
+    }
+
     private Bitmap loadIconSync(AppEntry e) {
+        Trace.beginSection("Mora loadIcon");
+        try {
+            return finalizeIcon(loadIconSyncRaw(e));
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private Bitmap loadIconSyncRaw(AppEntry e) {
         // Kustomisasi per aplikasi (v1.51) menang atas tema global.
         // Sumber yang gagal (pack dicopot, file galeri hilang
         // sesudah restore) jatuh ke tema global di bawah, tidak
@@ -6940,9 +7113,9 @@ public class MainActivity extends Activity
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = shapedIcon(monoIconsEnabled() && currentIconPackPkg().isEmpty()
+            placeholderIcon = finalizeIcon(shapedIcon(monoIconsEnabled() && currentIconPackPkg().isEmpty()
                     ? MonoIcons.render("", "")
-                    : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon)));
+                    : makeCircular(getDrawable(android.R.drawable.sym_def_app_icon))));
         }
         return placeholderIcon;
     }
@@ -6966,7 +7139,10 @@ public class MainActivity extends Activity
                     }
                 }
             } else {
-                rebuildHomeCanvasInternal();
+                // v1.77: ikon baru siap cukup rebind sel yang
+                // ada; rebuild seluruh canvas tiap batch
+                // warm-up adalah spike UI thread.
+                rebindHomeInPlace(false);
                 rebindDockInPlace();
             }
             updateFennecIcon();
@@ -6984,6 +7160,15 @@ public class MainActivity extends Activity
         boolean newAppDot = false;
         // T.3: tanda pilih banyak, di-bind per sel recycle.
         boolean bulkSelected = false;
+        // v1.77: state gambar dihitung di bind, onDraw tanpa
+        // alokasi (String badge, substring label, FontMetrics,
+        // baca prefs) di tiap frame scroll.
+        private String badgeLabel = "";
+        private int badgeStyle = 0;
+        private String drawLabel = null;
+        private int drawLabelWidth = -1;
+        private float badgeBaselineOff = 0f;
+        private final Paint.FontMetrics fm = new Paint.FontMetrics();
         private Bitmap cachedIcon;
         private int cachedGen = -1;
         private int cachedVersion = -1;
@@ -7004,6 +7189,12 @@ public class MainActivity extends Activity
             entry = e;
             iconSizeDp = sizeDp;
             badgeCount = badgeCountFor(e.pkg);
+            badgeStyle = currentBadgeStyle();
+            badgeLabel = badgeStyle == 1 ? ""
+                    : badgeCount > 99 ? "99+"
+                    : String.valueOf(badgeCount);
+            drawLabel = null;
+            drawLabelWidth = -1;
             badgeColor = currentAccentColor();
             // T.2: titik aplikasi baru, state di-bind per sel
             // recycle (bukan dibaca ulang di onDraw).
@@ -7100,27 +7291,32 @@ public class MainActivity extends Activity
                 dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT);
                 dotPaint.setTextAlign(Paint.Align.CENTER);
-                String name = entry.label;
-                float maxW = Math.max(dpInternal(40), getWidth() - dpInternal(6));
-                while (name.length() > 1
-                        && dotPaint.measureText(name) > maxW) {
-                    name = name.substring(0, name.length() - 1);
+                if (drawLabel == null
+                        || drawLabelWidth != getWidth()) {
+                    drawLabelWidth = getWidth();
+                    String name = entry.label;
+                    float maxW = Math.max(dpInternal(40),
+                            getWidth() - dpInternal(6));
+                    while (name.length() > 1
+                            && dotPaint.measureText(name) > maxW) {
+                        name = name.substring(0, name.length() - 1);
+                    }
+                    drawLabel = name.equals(entry.label)
+                            ? name : name + "…";
                 }
-                if (!name.equals(entry.label)) name = name + "…";
-                canvas.drawText(name, getWidth() / 2f,
+                canvas.drawText(drawLabel, getWidth() / 2f,
                         top + size + dpInternal(20), dotPaint);
             }
             int count = badgeCount;
             if (count > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
-                String label = currentBadgeStyle() == 1 ? ""
-                        : count > 99 ? "99+" : String.valueOf(count);
+                String label = badgeLabel;
                 dotPaint.setColor(Color.WHITE);
                 dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
                 dotPaint.setTextAlign(Paint.Align.CENTER);
                 float textW = dotPaint.measureText(label);
-                float badgeH = dpInternal(currentBadgeStyle() == 1 ? 14 : 20);
+                float badgeH = dpInternal(badgeStyle == 1 ? 14 : 20);
                 float badgeW = Math.max(badgeH, textW + dpInternal(10));
                 float right = left + size + dpInternal(4);
                 float badgeTop = top - dpInternal(2);
@@ -7133,7 +7329,7 @@ public class MainActivity extends Activity
                 canvas.drawRoundRect(badgeStrokeRect, dpInternal(999), dpInternal(999), dotStroke);
                 badgeBg.setColor(badgeColor);
                 canvas.drawRoundRect(badge, dpInternal(999), dpInternal(999), badgeBg);
-                Paint.FontMetrics fm = dotPaint.getFontMetrics();
+                dotPaint.getFontMetrics(fm);
                 float baseline = badge.centerY() - (fm.ascent + fm.descent) / 2f;
                 canvas.drawText(label, badge.centerX(), baseline, dotPaint);
             }
@@ -7240,6 +7436,15 @@ public class MainActivity extends Activity
     }
 
     private void bindCell(View cell, AppEntry e, boolean withLabel, int iconSizeDp) {
+        Trace.beginSection("Mora bindCell");
+        try {
+            bindCellTraced(cell, e, withLabel, iconSizeDp);
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private void bindCellTraced(View cell, AppEntry e, boolean withLabel, int iconSizeDp) {
         Holder h = (Holder) cell.getTag();
         h.entry = e;
         int size = dpInternal(iconSizeDp > 0 ? iconSizeDp : homeIconDp());
@@ -8560,7 +8765,8 @@ public class MainActivity extends Activity
                             Context.LAUNCHER_APPS_SERVICE);
                     Drawable d = la == null ? null
                             : la.getShortcutIconDrawable(sc, 0);
-                    if (d != null) loaded = shapedIcon(makeCircular(d));
+                    if (d != null) loaded = finalizeIcon(
+                            shapedIcon(makeCircular(d)));
                 } catch (Exception ignored) { }
                 final Bitmap result = loaded;
                 handler.post(() -> {
@@ -8578,11 +8784,11 @@ public class MainActivity extends Activity
             });
         }
         if (placeholderIcon == null) {
-            placeholderIcon = shapedIcon(
+            placeholderIcon = finalizeIcon(shapedIcon(
                     monoIconsEnabled() && currentIconPackPkg().isEmpty()
                             ? MonoIcons.render("", "")
                             : makeCircular(getDrawable(
-                                    android.R.drawable.sym_def_app_icon)));
+                                    android.R.drawable.sym_def_app_icon))));
         }
         return placeholderIcon;
     }
@@ -10575,9 +10781,10 @@ public class MainActivity extends Activity
     @Override public boolean hitsHomeChrome(MotionEvent ev) {
         // Glance/search pill/titik halaman punya klik sendiri:
         // tekan lama di atasnya jangan juga membuka menu beranda.
-        int[] loc = new int[2];
-        View[] chrome = {glanceView, homeSearchPill, pageDots};
-        for (View v : chrome) {
+        int[] loc = touchLoc;
+        for (int ci = 0; ci < 3; ci++) {
+            View v = ci == 0 ? glanceView
+                    : ci == 1 ? homeSearchPill : pageDots;
             if (v == null || v.getVisibility() != View.VISIBLE) {
                 continue;
             }

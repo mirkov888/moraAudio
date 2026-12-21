@@ -1,3 +1,14 @@
+## v1.77
+- Fase optimasi murni 120fps (tanpa fitur/tampilan baru): ikon
+  HARDWARE + prepareToDraw di background, warm-up ikon + cuaca +
+  icon pack ditunda sesudah frame pertama, rebind sel di tempat
+  (tanpa rebuild canvas tiap badge/batch ikon), cache parse
+  prefs/normalisasi pencarian/formatter jam, onDraw sel tanpa
+  alokasi, blur tidak di-refresh per frame drag, trace section
+  Mora* untuk Perfetto, R8 minify + shrink resources.
+- Settings > Ekosistem Mora: tombol Optimalkan (compile speed)
+  via root KazeSU (opsional, konfirmasi dulu).
+
 ## v1.76
 - Animasi seret bubble ala video Android 17: stretch searah gerak, miring, ekor/kipas tumpukan, ikon bar pop berurutan.
 - Buka/tutup tanpa lag: UI optimistis seketika, shell root persisten, ikon di-cache, tanpa polling dumpsys/sleep di jalur animasi.

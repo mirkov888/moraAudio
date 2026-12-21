@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.Trace;
 import android.provider.CalendarContract;
 import android.provider.ContactsContract;
 import android.provider.Settings;
@@ -594,6 +595,15 @@ final class DrawerController {
     }
 
     void applyFilter() {
+        Trace.beginSection("Mora applyFilter");
+        try {
+            applyFilterTraced();
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private void applyFilterTraced() {
         if (!filterDirty && drawerAdapter != null) return;
         filterDirty = false;
         pruneBulkSelection();
@@ -633,18 +643,18 @@ final class DrawerController {
             }
             Set<String> dock = host.csvSet("dock");
             List<MainActivity.AppEntry> scored = new ArrayList<>();
-            java.util.Map<String, Integer> scores = new java.util.HashMap<>();
             for (MainActivity.AppEntry e : host.allApps()) {
                 if (hidden.contains(e.key)) continue;
                 int score = searchScore(e, q, counts, pinned, dock);
                 if (score >= 0) {
+                    // v1.77: skor di entri, tanpa HashMap+boxing
+                    // per ketikan pencarian.
+                    e.searchScoreTmp = score;
                     scored.add(e);
-                    scores.put(e.key, score);
                 }
             }
             Collections.sort(scored, (a, b) -> {
-                int byScore = scores.getOrDefault(b.key, 0)
-                        - scores.getOrDefault(a.key, 0);
+                int byScore = b.searchScoreTmp - a.searchScoreTmp;
                 return byScore != 0 ? byScore
                         : a.label.compareToIgnoreCase(b.label);
             });
@@ -652,9 +662,22 @@ final class DrawerController {
         } else {
             for (MainActivity.AppEntry e : host.allApps()) {
                 if (hidden.contains(e.key)) continue;
-                if (normalizeSearch(e.label).contains(q)
-                        || normalizeSearch(e.origLabel).contains(q)
-                        || normalizeSearch(e.pkg).contains(q)) host.filtered().add(e);
+                // v1.77: normalisasi di-cache per entri (label
+                // bisa diganti user, jadi kunci cache = label).
+                if (e.normLabel == null
+                        || !e.label.equals(e.normLabelSrc)) {
+                    e.normLabelSrc = e.label;
+                    e.normLabel = normalizeSearch(e.label);
+                }
+                if (e.normOrig == null) {
+                    e.normOrig = normalizeSearch(e.origLabel);
+                }
+                if (e.normPkg == null) {
+                    e.normPkg = normalizeSearch(e.pkg);
+                }
+                if (e.normLabel.contains(q)
+                        || e.normOrig.contains(q)
+                        || e.normPkg.contains(q)) host.filtered().add(e);
             }
         }
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
@@ -1763,8 +1786,10 @@ final class DrawerController {
             host.homeView().setScaleY(scale);
             host.homeView().setAlpha(1f - 0.18f * p);
         }
-        // Tanpa alpha drawer: layer besar full-screen mahal di 120Hz.
-        host.refreshWallpaperBlur();
+        // Tanpa alpha drawer: layer besar full-screen mahal di
+        // 120Hz. v1.77: radius blur konstan selama drag/settle,
+        // refresh blur cukup di open/finishSettle, bukan per
+        // frame animasi (kerja compositor + baca prefs).
     }
 
     private void prepareDrawerOpen() {
@@ -1900,10 +1925,15 @@ final class DrawerController {
     }
 
     void dragDrawerTo(float dy) {
-        float t = dragBaseTranslation + (dy - dragStartDy);
-        t = Math.max(0f, Math.min(drawerTravel(), t));
-        drawer.setTranslationY(t);
-        applyDrawerProgress();
+        Trace.beginSection("Mora drawerDrag");
+        try {
+            float t = dragBaseTranslation + (dy - dragStartDy);
+            t = Math.max(0f, Math.min(drawerTravel(), t));
+            drawer.setTranslationY(t);
+            applyDrawerProgress();
+        } finally {
+            Trace.endSection();
+        }
     }
 
     boolean drawerAtTop() {

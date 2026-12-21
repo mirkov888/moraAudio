@@ -3,6 +3,7 @@ package com.mora.launcher;
 import android.app.Activity;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.Trace;
 import android.view.GestureDetector;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -180,9 +181,11 @@ final class GestureController {
      * (grid beranda, dock, latar). Ambang 56dp + dominan vertikal supaya
      * ketuk dan scroll drawer tidak ikut terpicu.
      */
+    private final int[] touchLoc = new int[2];
+
     private boolean hitsAppCell(MotionEvent ev) {
         if (host.hitsHomeChrome(ev)) return true;
-        int[] loc = new int[2];
+        int[] loc = touchLoc;
         if (host.webSearchBar() != null) {
             host.webSearchBar().getLocationOnScreen(loc);
             float x = ev.getRawX(), y = ev.getRawY();
@@ -191,10 +194,11 @@ final class GestureController {
         }
         // Baris saran hanya ada di drawer: koordinat lamanya jangan
         // memblokir tekan lama beranda saat drawer tertutup.
-        ViewGroup[] groups = host.drawerController().isOpen()
-                ? new ViewGroup[]{host.homeCanvas(), host.dockRow(), host.drawerController().suggestionsRow()}
-                : new ViewGroup[]{host.homeCanvas(), host.dockRow()};
-        for (ViewGroup g : groups) {
+        int groupCount = host.drawerController().isOpen() ? 3 : 2;
+        for (int gi = 0; gi < groupCount; gi++) {
+            ViewGroup g = gi == 0 ? host.homeCanvas()
+                    : gi == 1 ? host.dockRow()
+                    : host.drawerController().suggestionsRow();
             if (g == null || g.getVisibility() != View.VISIBLE) continue;
             for (int i = 0; i < g.getChildCount(); i++) {
                 View child = g.getChildAt(i);
@@ -208,6 +212,15 @@ final class GestureController {
     }
 
     boolean dispatchTouchEvent(MotionEvent ev) {
+        Trace.beginSection("Mora dispatchTouch");
+        try {
+            return dispatchTouchTraced(ev);
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private boolean dispatchTouchTraced(MotionEvent ev) {
         // Intro di atas segalanya: sentuhan hanya untuk skip,
         // tidak boleh memicu swipe/long-press beranda di belakangnya.
         if (host.isIntroOpen()) return host.superDispatchTouch(ev);

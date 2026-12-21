@@ -123,6 +123,9 @@ final class SettingsScreens {
     private final List<String[]> moraModules = new ArrayList<>();
     // Tile profil T.1 (v1.63): state terakhir yang dibaca root.
     private boolean profileBusy = false;
+    private boolean compileBusy = false;
+    private String compileStatus =
+            "Compile speed via root · cold start lebih cepat";
     private String profileStatus =
             "Minta akses root untuk melihat profil aktif";
     private String optState = "", optBase = "", optEff = "";
@@ -347,6 +350,12 @@ final class SettingsScreens {
                 valueRow(card, "Reboot perangkat",
                         "Perlu setelah mengaktifkan/menonaktifkan modul",
                         this::confirmRebootRoot);
+                // v1.77 langkah 9 (opsional): compile speed AOT
+                // untuk launcher ini saja, root hanya saat ketuk.
+                valueRow(card, "Optimalkan (compile speed)",
+                        compileBusy ? "Mengompilasi… jangan tutup"
+                                : compileStatus,
+                        this::confirmCompileSpeed);
                 LinearLayout prof = settingCard();
                 valueRow(prof, "Profil performa",
                         profileBusy ? "Menerapkan profil…"
@@ -985,7 +994,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.76 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.77 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -1051,6 +1060,48 @@ final class SettingsScreens {
             synchronized (out) { fOut = out.toString(); }
             host.handler().post(() -> cb.done(fOk, fOut));
         }, "mora-root").start();
+    }
+
+    /** v1.77: cmd package compile -m speed via KazeSU root. */
+    private void confirmCompileSpeed() {
+        if (compileBusy) return;
+        new android.app.AlertDialog.Builder(host.activity())
+                .setTitle("Optimalkan (compile speed)?")
+                .setMessage("Mengompilasi Mora Launcher dengan "
+                        + "mode speed (AOT) lewat root KazeSU. "
+                        + "Proses bisa beberapa puluh detik, "
+                        + "launcher mungkin terasa berat sesaat. "
+                        + "Tidak mengubah tampilan/fitur.")
+                .setPositiveButton("Optimalkan", (d, w) -> {
+                    compileBusy = true;
+                    compileStatus = "Mengompilasi…";
+                    if ("ecosystem".equals(settingsCategory)) {
+                        showSettingsCategory("ecosystem");
+                    }
+                    runRoot("cmd package compile -m speed -f "
+                            + "com.mora.launcher", 180_000L,
+                            (ok, out) -> {
+                        compileBusy = false;
+                        String tail = out == null ? ""
+                                : out.trim();
+                        if (tail.length() > 120) {
+                            tail = tail.substring(
+                                    tail.length() - 120);
+                        }
+                        compileStatus = ok
+                                ? "Selesai · compile speed aktif"
+                                : "Gagal" + (tail.isEmpty()
+                                        ? "" : ": " + tail);
+                        host.toast(ok
+                                ? "Compile speed selesai"
+                                : "Compile speed gagal");
+                        if ("ecosystem".equals(settingsCategory)) {
+                            showSettingsCategory("ecosystem");
+                        }
+                    });
+                })
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     void requestRootEcosystem() {
