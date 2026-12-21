@@ -98,6 +98,10 @@ final class DrawerController {
         void tickClock();
         void refreshWeather(boolean force);
         void refreshGlanceNow();
+        // T.3 hapus massal: aksi atas kunci terpilih di drawer.
+        void bulkHide(Set<String> keys);
+        void bulkAddToFolder(Set<String> keys);
+        void bulkUninstall(Set<String> keys);
     }
 
     private final Host host;
@@ -145,6 +149,16 @@ final class DrawerController {
     private final int[] scrubberFirst = new int[27];
     private boolean scrubberActive = false;
     private boolean scrubberEnded = false;
+    // T.3 hapus massal (v1.66): mode pilih banyak di drawer.
+    // Pilihan per kunci identitas aplikasi, hanya selama drawer
+    // terbuka; keluar mode/Back/tutup drawer membersihkannya.
+    private boolean bulkMode = false;
+    private final LinkedHashSet<String> bulkSelected =
+            new LinkedHashSet<>();
+    private LinearLayout bulkBar;
+    private TextView bulkCountLabel;
+    private TextView bulkCopotBtn, bulkHideBtn, bulkFolderBtn;
+    private TextView selectManyBtn;
 
     DrawerController(Host host) {
         this.host = host;
@@ -167,6 +181,114 @@ final class DrawerController {
     void markFilterDirty() { filterDirty = true; }
     void notifyAdapter() {
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+    }
+
+    // ---------- Hapus massal / pilih banyak (T.3, v1.66) ----------
+    boolean isBulkMode() { return bulkMode; }
+    boolean isBulkSelected(String key) {
+        return bulkMode && bulkSelected.contains(key);
+    }
+
+    private TextView bulkActionButton(String label, boolean danger) {
+        TextView b = host.text(label, 13, Color.WHITE, true);
+        b.setShadowLayer(0, 0, 0, 0);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(host.dp(44));
+        b.setPadding(host.dp(12), host.dp(8), host.dp(12), host.dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(host.dp(999));
+        bg.setColor(danger ? Color.rgb(176, 62, 52)
+                : Color.argb(56, 255, 255, 255));
+        b.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = host.dp(6);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void enterBulkMode() {
+        bulkMode = true;
+        bulkSelected.clear();
+        hideKeyboard();
+        // Baris hasil lokal/web bisa meluncurkan aplikasi lain:
+        // sembunyikan selama menandai, grid tetap bisa dicari.
+        if (localSearchBox != null) {
+            localSearchBox.setVisibility(View.GONE);
+        }
+        if (webSuggestBox != null) {
+            webSuggestBox.setVisibility(View.GONE);
+        }
+        updateBulkBar();
+        notifyAdapter();
+        refreshSuggestions();
+        host.toast("Ketuk ikon untuk menandai, Back untuk keluar");
+    }
+
+    /** Keluar mode pilih banyak: pilihan dibersihkan. */
+    void exitBulkMode() {
+        if (!bulkMode && bulkSelected.isEmpty()) {
+            if (bulkBar != null) bulkBar.setVisibility(View.GONE);
+            return;
+        }
+        bulkMode = false;
+        bulkSelected.clear();
+        updateBulkBar();
+        notifyAdapter();
+        refreshSuggestions();
+        // Pulihkan baris hasil pencarian yang disembunyikan.
+        filterDirty = true;
+        applyFilter();
+    }
+
+    /** Ketuk ikon saat mode pilih banyak: tandai / lepas tanda.
+     *  Entry dibaca pemanggil dari sel recycle saat sentuh. */
+    void toggleBulkSelection(MainActivity.AppEntry e) {
+        if (!bulkMode || e == null) return;
+        if (!bulkSelected.remove(e.key)) bulkSelected.add(e.key);
+        updateBulkBar();
+        notifyAdapter();
+        refreshSuggestions();
+    }
+
+    private void updateBulkBar() {
+        if (bulkBar == null) return;
+        bulkBar.setVisibility(bulkMode ? View.VISIBLE : View.GONE);
+        if (bulkCountLabel != null) {
+            bulkCountLabel.setText(bulkSelected.size() + " dipilih");
+        }
+        float alpha = bulkSelected.isEmpty() ? 0.45f : 1f;
+        if (bulkCopotBtn != null) bulkCopotBtn.setAlpha(alpha);
+        if (bulkHideBtn != null) bulkHideBtn.setAlpha(alpha);
+        if (bulkFolderBtn != null) bulkFolderBtn.setAlpha(alpha);
+        if (selectManyBtn != null) {
+            selectManyBtn.setText(bulkMode ? "Selesai" : "Pilih banyak");
+        }
+    }
+
+    private void bulkAction(int which) {
+        if (!bulkMode) return;
+        if (bulkSelected.isEmpty()) {
+            host.toast("Pilih aplikasi dulu");
+            return;
+        }
+        // Salinan: aksi boleh keluar mode/mengubah pilihan.
+        Set<String> keys = new LinkedHashSet<>(bulkSelected);
+        if (which == 0) host.bulkUninstall(keys);
+        else if (which == 1) host.bulkHide(keys);
+        else host.bulkAddToFolder(keys);
+    }
+
+    /** Pilihan aplikasi yang sudah dicopot/dihapus dari daftar
+     *  dibuang supaya jumlah di bar tidak basi. */
+    private void pruneBulkSelection() {
+        if (!bulkMode || bulkSelected.isEmpty()) return;
+        Set<String> present = new HashSet<>();
+        for (MainActivity.AppEntry e : host.allApps()) {
+            present.add(e.key);
+        }
+        if (bulkSelected.retainAll(present)) updateBulkBar();
     }
 
     void attachCategoryBubbles(LinearLayout parent) {
@@ -233,6 +355,8 @@ final class DrawerController {
             public void afterTextChanged(Editable s) { }
         });
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
+            // Mode pilih banyak: Enter tidak meluncurkan aplikasi.
+            if (bulkMode) return true;
             String q = searchBox.getText().toString().trim();
             if (!host.filtered().isEmpty()) host.launch(host.filtered().get(0), v);
             else if (!q.isEmpty()) openWebQuery(q);
@@ -299,6 +423,35 @@ final class DrawerController {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         drawer.addView(scrollWrap, scrollLp);
 
+        // Bar aksi hapus massal (T.3) di bawah area scroll drawer:
+        // jumlah terpilih + Copot/Sembunyikan/Folder + keluar.
+        // Sembunyi total di luar mode pilih banyak.
+        bulkBar = new LinearLayout(host.activity());
+        bulkBar.setOrientation(LinearLayout.HORIZONTAL);
+        bulkBar.setGravity(Gravity.CENTER_VERTICAL);
+        bulkBar.setPadding(host.dp(6), host.dp(8), host.dp(6), 0);
+        bulkBar.setVisibility(View.GONE);
+        bulkCountLabel = host.text("0 dipilih", 14, Color.WHITE, true);
+        bulkCountLabel.setShadowLayer(0, 0, 0, 0);
+        bulkBar.addView(bulkCountLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bulkCopotBtn = bulkActionButton("Copot", true);
+        bulkCopotBtn.setOnClickListener(v -> bulkAction(0));
+        bulkBar.addView(bulkCopotBtn);
+        bulkHideBtn = bulkActionButton("Sembunyikan", false);
+        bulkHideBtn.setOnClickListener(v -> bulkAction(1));
+        bulkBar.addView(bulkHideBtn);
+        bulkFolderBtn = bulkActionButton("Folder", false);
+        bulkFolderBtn.setOnClickListener(v -> bulkAction(2));
+        bulkBar.addView(bulkFolderBtn);
+        TextView bulkExitBtn = bulkActionButton("✕", false);
+        bulkExitBtn.setContentDescription("Keluar mode pilih banyak");
+        bulkExitBtn.setOnClickListener(v -> exitBulkMode());
+        bulkBar.addView(bulkExitBtn);
+        drawer.addView(bulkBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
         // v1.35: tab kategori drawer ala Nova (Semua/Sering/Sosial/
         // Media/Game/Sistem/Lainnya), chip bisa digeser horizontal.
         drawerTabsScroll = new HorizontalScrollView(host.activity());
@@ -320,14 +473,44 @@ final class DrawerController {
         drawerContent.addView(suggestionsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Baris "All apps" + tombol menu drawer "Pilih banyak"
+        // (T.3): label tetap di tengah, tombol pill di kanan.
+        FrameLayout allRow = new FrameLayout(host.activity());
         allAppsLabel = host.text("All apps", 15, Color.WHITE, false);
         allAppsLabel.setShadowLayer(0, 0, 0, 0);
         allAppsLabel.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        allLp.topMargin = host.dp(16);
-        allLp.bottomMargin = host.dp(4);
-        drawerContent.addView(allAppsLabel, allLp);
+        FrameLayout.LayoutParams allLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        allLp.gravity = Gravity.CENTER;
+        allRow.addView(allAppsLabel, allLp);
+        selectManyBtn = host.text("Pilih banyak", 13, Color.WHITE, true);
+        selectManyBtn.setShadowLayer(0, 0, 0, 0);
+        selectManyBtn.setGravity(Gravity.CENTER);
+        selectManyBtn.setMinHeight(host.dp(44));
+        selectManyBtn.setPadding(host.dp(14), host.dp(8),
+                host.dp(14), host.dp(8));
+        GradientDrawable selectBg = new GradientDrawable();
+        selectBg.setCornerRadius(host.dp(999));
+        selectBg.setColor(Color.argb(48, 255, 255, 255));
+        selectManyBtn.setBackground(selectBg);
+        selectManyBtn.setContentDescription(
+                "Pilih banyak aplikasi di drawer");
+        FrameLayout.LayoutParams selectLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        selectLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        allRow.addView(selectManyBtn, selectLp);
+        selectManyBtn.setOnClickListener(v -> {
+            if (bulkMode) exitBulkMode();
+            else enterBulkMode();
+        });
+        LinearLayout.LayoutParams allRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        allRowLp.topMargin = host.dp(10);
+        allRowLp.bottomMargin = host.dp(4);
+        drawerContent.addView(allRow, allRowLp);
 
         emptySearchLabel = host.text("", 15, Color.argb(210, 220, 240, 242), false);
         emptySearchLabel.setShadowLayer(0, 0, 0, 0);
@@ -439,6 +622,7 @@ final class DrawerController {
     void applyFilter() {
         if (!filterDirty && drawerAdapter != null) return;
         filterDirty = false;
+        pruneBulkSelection();
         String q = normalizeSearch(searchBox == null ? ""
                 : searchBox.getText().toString());
         Set<String> hidden = host.csvSet("hidden");
@@ -837,7 +1021,7 @@ final class DrawerController {
     private void renderSuggestions(String query, List<String> suggestions) {
         if (webSuggestBox == null) return;
         webSuggestBox.removeAllViews();
-        if (query.isEmpty() || !drawerOpen) {
+        if (query.isEmpty() || !drawerOpen || bulkMode) {
             webSuggestBox.setVisibility(View.GONE);
             return;
         }
@@ -980,6 +1164,10 @@ final class DrawerController {
             List<String[]> contacts, List<String[]> files) {
         if (localSearchBox == null) return;
         localSearchBox.removeAllViews();
+        if (bulkMode) {
+            localSearchBox.setVisibility(View.GONE);
+            return;
+        }
         boolean any = false;
         String smart = smartSearchResult(q);
         if (smart != null) {
@@ -1669,6 +1857,7 @@ final class DrawerController {
             drawer.setAlpha(1f);
             applyDrawerProgress();
         } else {
+            exitBulkMode();
             drawer.setVisibility(View.GONE);
             drawer.setTranslationY(0f);
             drawer.setAlpha(1f);
@@ -1704,6 +1893,7 @@ final class DrawerController {
     }
 
     void closeDrawer() {
+        exitBulkMode();
         if (drawer.getVisibility() != View.VISIBLE) {
             drawerOpen = false;
             drawerDragging = false;

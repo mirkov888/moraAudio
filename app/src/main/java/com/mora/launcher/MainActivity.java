@@ -5906,8 +5906,11 @@ public class MainActivity extends Activity
                         AppEntry cur = cell instanceof IconCellView
                                 ? ((IconCellView) cell).entry : e;
                         if (cur != null) {
-                            if (longPressed[0]) showAppMenu(cur, cell);
-                            else launch(cur, cell);
+                            if (drawerController.isBulkMode()) {
+                                drawerController.toggleBulkSelection(cur);
+                            } else if (longPressed[0]) {
+                                showAppMenu(cur, cell);
+                            } else launch(cur, cell);
                         }
                     }
                     return true;
@@ -6492,6 +6495,8 @@ public class MainActivity extends Activity
         boolean dragAttached = false;
         boolean showDrawerLabel = false;
         boolean newAppDot = false;
+        // T.3: tanda pilih banyak, di-bind per sel recycle.
+        boolean bulkSelected = false;
         private Bitmap cachedIcon;
         private int cachedGen = -1;
         private int cachedVersion = -1;
@@ -6516,8 +6521,11 @@ public class MainActivity extends Activity
             // T.2: titik aplikasi baru, state di-bind per sel
             // recycle (bukan dibaca ulang di onDraw).
             newAppDot = e.newApp && prefInternal("newAppDot", true);
+            bulkSelected = drawerController != null
+                    && drawerController.isBulkSelected(e.key);
             setContentDescription(e.label
-                    + (newAppDot ? ", aplikasi baru" : ""));
+                    + (newAppDot ? ", aplikasi baru" : "")
+                    + (bulkSelected ? ", dipilih" : ""));
             cachedIcon = null;
             cachedGen = -1;
             cachedVersion = -1;
@@ -6557,6 +6565,33 @@ public class MainActivity extends Activity
                 if (cachedIcon == placeholderIcon) cachedGen = -1;
             }
             canvas.drawBitmap(cachedIcon, null, iconRect, paint);
+            if (bulkSelected) {
+                // Ring aksen + centang kanan-bawah ikon (badge
+                // notifikasi kanan-atas, titik baru kiri-atas).
+                // Paint yang sudah ada, tanpa alokasi di onDraw.
+                dotStroke.setStyle(Paint.Style.STROKE);
+                dotStroke.setStrokeWidth(dpInternal(3));
+                dotStroke.setColor(badgeColor);
+                canvas.drawCircle(left + size / 2f, top + size / 2f,
+                        size / 2f + dpInternal(3), dotStroke);
+                dotStroke.setStyle(Paint.Style.FILL);
+                float cr = dpInternal(11);
+                float ccx = left + size - dpInternal(2);
+                float ccy = top + size - dpInternal(2);
+                badgeBg.setColor(badgeColor);
+                canvas.drawCircle(ccx, ccy, cr, badgeBg);
+                dotPaint.setStyle(Paint.Style.STROKE);
+                dotPaint.setStrokeWidth(dpInternal(2));
+                dotPaint.setStrokeCap(Paint.Cap.ROUND);
+                dotPaint.setColor(Color.WHITE);
+                canvas.drawLine(ccx - dpInternal(5), ccy,
+                        ccx - dpInternal(1), ccy + dpInternal(4),
+                        dotPaint);
+                canvas.drawLine(ccx - dpInternal(1),
+                        ccy + dpInternal(4), ccx + dpInternal(6),
+                        ccy - dpInternal(4), dotPaint);
+                dotPaint.setStyle(Paint.Style.FILL);
+            }
             if (newAppDot) {
                 // Titik aksen kecil kiri-atas ikon (badge notifikasi
                 // di kanan-atas, jadi tidak bertumpuk). Tanpa alokasi.
@@ -8637,7 +8672,11 @@ public class MainActivity extends Activity
                             .setDuration(90)
                             .setInterpolator(new PathInterpolator(
                                     0.2f, 0f, 0f, 1f)).start();
-                    handler.postDelayed(startLong, 420);
+                    // Mode pilih banyak (T.3): tekan lama tidak
+                    // membuka menu/drag, ketuk menandai.
+                    if (!drawerController.isBulkMode()) {
+                        handler.postDelayed(startLong, 420);
+                    }
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     float moved = Math.max(
@@ -8649,6 +8688,7 @@ public class MainActivity extends Activity
                                 .setDuration(120).start();
                     }
                     if (longPressed[0] && !external[0] && moved > dpInternal(18)
+                            && !drawerController.isBulkMode()
                             && !lockDesktopInternal()) {
                         external[0] = true;
                         AppEntry cur = cell instanceof IconCellView
@@ -9695,6 +9735,249 @@ public class MainActivity extends Activity
         return n;
     }
 
+    // ---------- Hapus massal / pilih banyak (T.3, v1.66) ----------
+    private static final int REQ_BULK_UNINSTALL = 1341;
+    private final java.util.ArrayDeque<String> bulkUninstallQueue =
+            new java.util.ArrayDeque<>();
+    private final List<String> bulkUninstallAttempted =
+            new ArrayList<>();
+    private int bulkUninstallSystemSkipped = 0;
+    private boolean bulkUninstallActive = false;
+
+    /** Entri terpilih yang masih ada, urut pilihan. */
+    private List<AppEntry> bulkEntries(Set<String> keys) {
+        java.util.Map<String, AppEntry> byKey =
+                new java.util.HashMap<>();
+        for (AppEntry e : allApps) byKey.put(e.key, e);
+        List<AppEntry> out = new ArrayList<>();
+        for (String k : keys) {
+            AppEntry e = byKey.get(k);
+            if (e != null) out.add(e);
+        }
+        return out;
+    }
+
+    @Override public void bulkHide(Set<String> keys) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        List<AppEntry> entries = bulkEntries(keys);
+        if (entries.isEmpty()) {
+            toast("Aplikasi terpilih sudah tidak ada");
+            drawerController.exitBulkMode();
+            return;
+        }
+        Set<String> hidden = csvSetInternal("hidden");
+        for (AppEntry e : entries) hidden.add(e.key);
+        putCsv("hidden", hidden);
+        drawerController.exitBulkMode();
+        drawerController.markFilterDirty();
+        drawerController.applyFilter();
+        refreshHomeViews();
+        toast(entries.size() + " aplikasi disembunyikan");
+    }
+
+    @Override public void bulkAddToFolder(Set<String> keys) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        List<AppEntry> entries = bulkEntries(keys);
+        if (entries.isEmpty()) {
+            toast("Aplikasi terpilih sudah tidak ada");
+            drawerController.exitBulkMode();
+            return;
+        }
+        List<Folder> list = loadFolders();
+        String[] labels = new String[list.size() + 1];
+        for (int i = 0; i < list.size(); i++) {
+            Folder f = list.get(i);
+            labels[i] = f.name + " · halaman " + (f.page + 1)
+                    + " (" + visibleFolderCount(f) + ")";
+        }
+        labels[list.size()] = "＋ Folder baru…";
+        new AlertDialog.Builder(this)
+                .setTitle("Tambah " + entries.size()
+                        + " aplikasi ke folder")
+                .setItems(labels, (d, which) -> {
+                    if (which == list.size()) {
+                        showCreateFolderDialogBulk(entries);
+                        return;
+                    }
+                    Folder f = list.get(which);
+                    int added = 0;
+                    for (AppEntry e : entries) {
+                        if (!f.pkgs.contains(e.key)) added++;
+                    }
+                    if (f.pkgs.size() + added > 256) {
+                        toast("Folder " + f.name
+                                + " tidak muat (maks 256 aplikasi)");
+                        return;
+                    }
+                    for (AppEntry e : entries) f.pkgs.add(e.key);
+                    saveFolders(list);
+                    drawerController.exitBulkMode();
+                    refreshHomeViews();
+                    toast(added == 0
+                            ? "Semua sudah di folder " + f.name
+                            : added + " aplikasi masuk folder "
+                                    + f.name);
+                })
+                .show();
+    }
+
+    private void showCreateFolderDialogBulk(List<AppEntry> entries) {
+        if (loadFolders().size() >= 64) {
+            toast("Folder sudah mencapai batas 64");
+            return;
+        }
+        if (entries.size() > 256) {
+            toast("Satu folder maksimal 256 aplikasi");
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setHint("Nama folder");
+        input.setText("Folder");
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        int pad = dpInternal(20);
+        input.setPadding(pad, dpInternal(12), pad, dpInternal(12));
+        new AlertDialog.Builder(this)
+                .setTitle("Folder baru · halaman " + (homePage + 1))
+                .setView(input)
+                .setPositiveButton("Buat", (d, w) -> {
+                    List<Folder> list = loadFolders();
+                    Folder f = new Folder("f" + System.currentTimeMillis(),
+                            sanitizeFolderName(
+                                    input.getText().toString()),
+                            homePage);
+                    for (AppEntry e : entries) f.pkgs.add(e.key);
+                    list.add(f);
+                    saveFolders(list);
+                    drawerController.exitBulkMode();
+                    refreshHomeViews();
+                    toast(entries.size() + " aplikasi masuk folder "
+                            + f.name);
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    @Override public void bulkUninstall(Set<String> keys) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        if (bulkUninstallActive) {
+            toast("Copot massal sedang berjalan");
+            return;
+        }
+        List<AppEntry> entries = bulkEntries(keys);
+        if (entries.isEmpty()) {
+            toast("Aplikasi terpilih sudah tidak ada");
+            drawerController.exitBulkMode();
+            return;
+        }
+        // Copot per paket: aplikasi multi-ikon satu paket cukup
+        // sekali. Aplikasi sistem dan Mora sendiri dilewati.
+        List<String> pkgs = new ArrayList<>();
+        Set<String> systemPkgs = new HashSet<>();
+        java.util.Map<String, String> labelByPkg =
+                new java.util.HashMap<>();
+        for (AppEntry e : entries) {
+            if (!pkgs.contains(e.pkg)) pkgs.add(e.pkg);
+            if (e.system) systemPkgs.add(e.pkg);
+            labelByPkg.put(e.pkg, e.label);
+        }
+        List<String> targets = CoreLogic.bulkUninstallTargets(
+                pkgs, systemPkgs, getPackageName());
+        int systemSkipped = 0;
+        for (String pkg : pkgs) {
+            if (systemPkgs.contains(pkg)
+                    && !pkg.equals(getPackageName())) systemSkipped++;
+        }
+        if (targets.isEmpty()) {
+            toast(systemSkipped > 0
+                    ? "Aplikasi sistem tidak bisa dicopot ("
+                            + systemSkipped + " dilewati)"
+                    : "Tidak ada aplikasi yang bisa dicopot");
+            return;
+        }
+        StringBuilder msg = new StringBuilder();
+        msg.append(targets.size())
+                .append(" aplikasi akan dicopot bergantian lewat ")
+                .append("dialog sistem:\n");
+        int shown = Math.min(8, targets.size());
+        for (int i = 0; i < shown; i++) {
+            msg.append("• ").append(labelByPkg.get(targets.get(i)))
+                    .append("\n");
+        }
+        if (targets.size() > shown) {
+            msg.append("• dan ").append(targets.size() - shown)
+                    .append(" lainnya\n");
+        }
+        if (systemSkipped > 0) {
+            msg.append(systemSkipped)
+                    .append(" aplikasi sistem dilewati karena ")
+                    .append("tidak bisa dicopot.");
+        }
+        final int skipped = systemSkipped;
+        new AlertDialog.Builder(this)
+                .setTitle("Copot " + targets.size() + " aplikasi?")
+                .setMessage(msg.toString().trim())
+                .setPositiveButton("Copot", (d, w) -> {
+                    drawerController.exitBulkMode();
+                    bulkUninstallQueue.clear();
+                    bulkUninstallQueue.addAll(targets);
+                    bulkUninstallAttempted.clear();
+                    bulkUninstallSystemSkipped = skipped;
+                    bulkUninstallActive = true;
+                    continueBulkUninstall();
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    /** Lanjut antrean copot: satu ACTION_DELETE per aplikasi. */
+    private void continueBulkUninstall() {
+        String pkg = bulkUninstallQueue.poll();
+        if (pkg == null) {
+            finishBulkUninstall();
+            return;
+        }
+        bulkUninstallAttempted.add(pkg);
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_DELETE,
+                    Uri.parse("package:" + pkg)), REQ_BULK_UNINSTALL);
+        } catch (Exception ex) {
+            // Dialog sistem tidak bisa dibuka untuk paket ini:
+            // lanjut berikutnya, hasil akhir dihitung dari
+            // paket yang benar-benar hilang.
+            continueBulkUninstall();
+        }
+    }
+
+    private void finishBulkUninstall() {
+        if (!bulkUninstallActive) return;
+        bulkUninstallActive = false;
+        int gone = 0;
+        for (String pkg : bulkUninstallAttempted) {
+            if (!isPackageInstalled(pkg)) gone++;
+        }
+        int kept = bulkUninstallAttempted.size() - gone;
+        StringBuilder sb = new StringBuilder("Copot massal selesai: ");
+        sb.append(gone).append(" tercopot");
+        if (kept > 0) sb.append(", ").append(kept)
+                .append(" tidak tercopot");
+        if (bulkUninstallSystemSkipped > 0) {
+            sb.append(", ").append(bulkUninstallSystemSkipped)
+                    .append(" sistem dilewati");
+        }
+        toast(sb.toString());
+        loadAppsAsyncInternal();
+    }
+
+    private boolean isPackageInstalled(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
     // DrawerController.Host (Fase 0.2 langkah 4); activity/prefs/
     // handler/dp/text/toast/accentColor/drawerCols/drawerIconDp/
     // csvSet/pref/iconExecutor/settingsScreens/tickClock/
@@ -9802,6 +10085,12 @@ public class MainActivity extends Activity
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // Copot massal (T.3): dialog sistem selesai, lanjut
+        // aplikasi berikutnya dalam antrean.
+        if (requestCode == REQ_BULK_UNINSTALL) {
+            continueBulkUninstall();
+            return;
+        }
         // Bind/configure widget: data sering null walau RESULT_OK,
         // jadi ditangani sebelum guard file backup di bawah.
         if (widgetController.handleActivityResult(requestCode, resultCode)) {
@@ -10012,6 +10301,10 @@ public class MainActivity extends Activity
             if (settingsScreens.category() != null) settingsScreens.showSettingsList();
             else settingsScreens.closeSettings();
         } else if (statsOpen) closeStatsInternal();
+        else if (drawerController.isOpen()
+                && drawerController.isBulkMode()) {
+            drawerController.exitBulkMode();
+        }
         else if (drawerController.isOpen() && drawerController.searchActive()) drawerController.cancelSearch();
         else if (drawerController.isOpen()) drawerController.closeDrawer();
         else if (homePage > 0) setHomePageInternal(homePage - 1, true);

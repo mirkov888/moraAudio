@@ -836,3 +836,21 @@ dipakai. Toggle + izin + hentikan semua bubble di Settings >
 Gestures. Preferensi baru newAppDot/newAppSeen/appBubbles ikut
 backup Java + Rust, backup lama tetap bisa direstore. Belum
 diuji di HP.
+
+v1.66: T.3 hapus massal / pilih banyak (branch
+mora-launcher-fitur). Tombol "Pilih banyak" di baris All apps
+drawer masuk mode tandai: ketuk ikon drawer/saran untuk
+menandai (ring aksen + centang), bar aksi di bawah drawer
+berisi jumlah terpilih + Copot, Sembunyikan, Folder, dan
+keluar; Back, tombol Selesai/✕, atau menutup drawer keluar
+mode dan membersihkan pilihan. Copot meminta konfirmasi
+ringkasan jumlah + nama, lalu ACTION_DELETE bergantian satu
+per paket (aplikasi multi-ikon satu paket cukup sekali);
+aplikasi sistem dan Mora sendiri dilewati dengan alasan,
+hasil akhir dihitung dari paket yang benar-benar hilang.
+Sembunyikan menambah semua terpilih ke daftar tersembunyi.
+Folder menambah semua terpilih ke folder lama atau folder
+baru (batas 64 folder / 256 isi tetap dijaga, tidak ada
+penambahan sebagian diam-diam). Kunci desktop mengunci
+ketiga aksi. Tidak ada preferensi baru, backup lama tetap
+bisa direstore. Belum diuji di HP.

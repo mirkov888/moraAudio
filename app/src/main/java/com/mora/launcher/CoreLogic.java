@@ -1609,6 +1609,28 @@ final class CoreLogic {
 
 
     /**
+     * Target copot massal (T.3, v1.66): paket unik urut pilihan,
+     * aplikasi sistem dan paket sendiri dilewati karena tidak
+     * bisa/tidak boleh dicopot dari launcher.
+     */
+    static List<String> bulkUninstallTargets(List<String> pkgs,
+            Set<String> systemPkgs, String ownPkg) {
+        List<String> out = new ArrayList<>();
+        if (pkgs == null) return out;
+        for (String pkg : pkgs) {
+            if (pkg == null || pkg.isEmpty() || out.contains(pkg)) {
+                continue;
+            }
+            if (systemPkgs != null && systemPkgs.contains(pkg)) {
+                continue;
+            }
+            if (pkg.equals(ownPkg)) continue;
+            out.add(pkg);
+        }
+        return out;
+    }
+
+    /**
      * Dock efektif (logika murni dari MainActivity): mulai dari
      * pin manual yang hadir, lalu aplikasi tersering yang belum
      * di dock menggantikan ikon paling jarang dipakai hanya bila
