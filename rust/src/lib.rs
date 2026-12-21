@@ -588,6 +588,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("statsAdvanced", 'b'),
     // N1 (v1.84): kartu media At a Glance, default mati.
     ("glanceMedia", 'b'),
+    // N3 (v1.85): kartu status ekosistem, default mati.
+    ("ecosystemStatus", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1690,6 +1692,18 @@ mod tests {
             "# Mora Launcher backup\nglanceMedia=i:1\n")
             .starts_with("ERR:"));
         // Backup lama tanpa kunci ini tetap diterima.
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
+    }
+
+    #[test]
+    fn ecosystem_status_backup() {
+        let out = validate_backup(
+            "# Mora Launcher backup\necosystemStatus=b:true\n");
+        assert!(out.contains("ecosystemStatus=b:true"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\necosystemStatus=i:1\n")
+            .starts_with("ERR:"));
         assert!(validate_backup(
             "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }

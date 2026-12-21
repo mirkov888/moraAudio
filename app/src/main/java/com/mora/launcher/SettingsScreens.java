@@ -398,6 +398,36 @@ final class SettingsScreens {
                     tiles.addView(t, lp);
                 }
                 prof.addView(tiles);
+                // N3 (v1.85): kartu status ekosistem, toggle
+                // default mati; mati = tidak ada kartu/kerja baru.
+                LinearLayout statusCard = settingCard();
+                toggleRow(statusCard, "Kartu status ekosistem",
+                        "Kernel, USB DAC, status Shield & Audio",
+                        "ecosystemStatus", false,
+                        () -> showSettingsCategory("ecosystem"));
+                if (host.pref("ecosystemStatus", false)) {
+                    valueRow(statusCard, "Kernel",
+                            EcosystemStatus.kernelLabel(), null);
+                    valueRow(statusCard, "USB DAC",
+                            EcosystemStatus.dacLabel(host.activity()),
+                            null);
+                    if (!rootGranted) {
+                        valueRow(statusCard, "Muat status (butuh root)",
+                                "Status Mora Shield & Mora Audio",
+                                this::requestRootEcosystem);
+                    } else {
+                        String shield = EcosystemStatus.moduleStatus(
+                                moraModules, "shield");
+                        valueRow(statusCard, "Mora Shield",
+                                shield == null ? "Tidak terpasang"
+                                        : shield, null);
+                        String audio = EcosystemStatus.moduleStatus(
+                                moraModules, "audio");
+                        valueRow(statusCard, "Mora Audio",
+                                audio == null ? "Tidak terpasang"
+                                        : audio, null);
+                    }
+                }
                 LinearLayout mods = settingCard();
                 if (!rootGranted) {
                     valueRow(mods, "Modul Mora",
@@ -1027,7 +1057,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.82 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.85 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

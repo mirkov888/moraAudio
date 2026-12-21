@@ -566,6 +566,8 @@ final class CoreLogic {
             // backup lama tanpa kunci ini tetap bisa direstore
             // (kembali ke default mati).
             {"glanceMedia", "b", "false"},
+            // N3 (v1.85): kartu status ekosistem, default mati.
+            {"ecosystemStatus", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

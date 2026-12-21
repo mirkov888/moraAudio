@@ -1,3 +1,17 @@
+## v1.85
+
+- N3 kartu status Ekosistem Mora (toggle Settings > Ekosistem
+  Mora > "Kartu status ekosistem", default mati; mati =
+  halaman identik sebelumnya, tanpa kerja/izin/root baru):
+  kernel dari /proc/version + Android, USB DAC dari
+  AudioManager/UsbManager tanpa root ("Tidak ada DAC
+  terhubung" bila kosong), status Mora Shield & Mora Audio
+  dari daftar modul yang dimuat alur root yang ada (root hanya
+  saat mengetuk "Muat status"), ID modul yang ditemukan
+  dilaporkan, tidak ditemukan = "Tidak terpasang". Tile
+  profil performa v1.63 tetap, tidak diduplikat. Pref
+  ecosystemStatus ikut backup (backup lama tetap direstore).
+
 ## v1.84
 
 - N1 kartu media At a Glance (toggle Settings > At a Glance >
