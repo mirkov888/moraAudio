@@ -112,6 +112,8 @@ final class SettingsScreens {
         void pickWallpaperFolder();
         void changeWallpaperNow();
         void onWallpaperAutoToggled();
+        // Kartu sistem lanjutan Statistik (N2, v1.83).
+        void onStatsAdvancedToggled();
     }
 
     private final Host host;
@@ -224,6 +226,7 @@ final class SettingsScreens {
         categoryRow("⚙", "General", "Colors, icon packs, notification dots", "general");
         categoryRow("⌂", "Home screen", "Style jam, grid, icons", "home");
         categoryRow("◉", "At a Glance", "Style jam, what to show", "glance");
+        categoryRow("▤", "Statistik", "Kartu sistem lanjutan", "stats");
         categoryRow("☆", "Dock", "Search bar, icon count", "dock");
         categoryRow("▦", "App drawer", "Tab kategori, hidden apps, icons", "drawer");
         categoryRow("⌕", "Search bar", "Web suggestions, global search", "search");
@@ -633,6 +636,24 @@ final class SettingsScreens {
                             host.refreshWeather(true);
                             showSettingsCategory("glance");
                         });
+                break;
+            }
+            case "stats": {
+                settingsHeader("Statistik");
+                LinearLayout card = settingCard();
+                toggleRow(card, "Kartu sistem lanjutan",
+                        "ZRAM, I/O scheduler, TCP congestion, "
+                                + "kecepatan jaringan",
+                        "statsAdvanced", false,
+                        host::onStatsAdvancedToggled);
+                TextView note = sText(
+                        "Baca saja tanpa root dan tanpa izin baru. "
+                                + "Update hanya saat halaman Statistik "
+                                + "terbuka; node yang tidak bisa dibaca "
+                                + "tampil \"tidak tersedia\".",
+                        13, Color.argb(190, 220, 230, 228), false);
+                note.setPadding(0, host.dp(6), 0, host.dp(12));
+                card.addView(note);
                 break;
             }
             case "dock": {

@@ -120,4 +120,48 @@ final class NativeCore {
     }
 
     private static native String validateBackupNative(String content);
+
+    /**
+     * Kartu sistem lanjutan (N2, v1.83). Isi file node dibaca
+     * Java tanpa root, parsing di Rust; null bila native gagal
+     * sehingga pemanggil memakai parser fallback Java.
+     * Hasil statZram: "disk,used,orig,compr,memUsed,ratioMilli,algo".
+     */
+    static String statZram(String disksize, String compAlgo,
+            String mmStat, String swaps, String meminfo) {
+        if (!AVAILABLE) return null;
+        try {
+            String r = statZramNative(nz(disksize), nz(compAlgo),
+                    nz(mmStat), nz(swaps), nz(meminfo));
+            return r != null && r.split(",", -1).length == 7 ? r : null;
+        } catch (Throwable t) { return null; }
+    }
+
+    private static native String statZramNative(String disksize,
+            String compAlgo, String mmStat, String swaps, String meminfo);
+
+    /** Hasil: "scheduler|tersedia|tcp|tcpTersedia". */
+    static String statIo(String scheduler, String tcp, String tcpAvail) {
+        if (!AVAILABLE) return null;
+        try {
+            String r = statIoNative(nz(scheduler), nz(tcp), nz(tcpAvail));
+            return r != null && r.split("\\|", -1).length == 4 ? r : null;
+        } catch (Throwable t) { return null; }
+    }
+
+    private static native String statIoNative(String scheduler,
+            String tcp, String tcpAvail);
+
+    /** [rxBytes, txBytes, jumlahAntarmuka] dari /proc/net/dev. */
+    static long[] statNet(String dev) {
+        if (!AVAILABLE) return null;
+        try {
+            long[] r = statNetNative(nz(dev));
+            return r != null && r.length == 3 ? r : null;
+        } catch (Throwable t) { return null; }
+    }
+
+    private static native long[] statNetNative(String dev);
+
+    private static String nz(String s) { return s == null ? "" : s; }
 }

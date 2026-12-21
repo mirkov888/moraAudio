@@ -121,7 +121,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity
         implements BackupManager.Host, SettingsScreens.Host,
         WidgetController.Host, DrawerController.Host,
-        GestureController.Host {
+        GestureController.Host, AdvancedStats.Host {
 
     static class AppEntry {
         // label = nama tampil (custom bila ada), origLabel = nama
@@ -354,6 +354,11 @@ public class MainActivity extends Activity
     private long prevCpuTotal = -1L;
     private long prevCpuIdle = -1L;
     private final Runnable statsRunnable = this::statsTick;
+    // Kartu sistem lanjutan (N2, v1.83): hanya dibuat bila
+    // toggle statsAdvanced menyala saat halaman dibangun;
+    // toggle mati = null, tanpa kerja/alokasi tambahan.
+    private AdvancedStats advancedStats = null;
+    private boolean statsAdvancedBuilt = false;
     private TextView clearCacheButton, clearCacheStatus;
     private FrameLayout introOverlay;
     private boolean introOpen = false;
@@ -1664,6 +1669,12 @@ public class MainActivity extends Activity
         tempCard = makeStatCard(statsContent, "SUHU");
         ramCard = makeStatCard(statsContent, "RAM");
         storageCard = makeStatCard(statsContent, "MEMORY / STORAGE");
+        // N2: kartu lanjutan hanya bila toggle menyala.
+        statsAdvancedBuilt = prefInternal("statsAdvanced", false);
+        if (statsAdvancedBuilt) {
+            advancedStats = new AdvancedStats(this);
+            advancedStats.attach(statsContent);
+        }
         buildClearCacheCard(statsContent);
 
         TextView foot = makeText(Build.MODEL + " · Android " + Build.VERSION.RELEASE
@@ -1713,6 +1724,42 @@ public class MainActivity extends Activity
         updateTempStat();
         updateRamStat();
         updateStorageStat();
+        // N2: ikut statsTick yang sama, tanpa timer baru.
+        if (advancedStats != null) advancedStats.update();
+    }
+
+    /**
+     * Toggle/restore mengubah statsAdvanced sesudah halaman
+     * Statistik terlanjur dibangun: buang halaman supaya
+     * dibangun ulang sesuai toggle saat next dibuka. Bila
+     * keadaan kartu sudah sesuai toggle, tidak disentuh.
+     */
+    private void invalidateStatsPageIfToggleChanged() {
+        if (statsPage == null) return;
+        if (statsAdvancedBuilt
+                == prefInternal("statsAdvanced", false)) return;
+        handler.removeCallbacks(statsRunnable);
+        statsAnimGen++;
+        statsOpen = false;
+        statsDragging = false;
+        statsSettling = false;
+        if (statsPage.getParent() == rootView) {
+            rootView.removeView(statsPage);
+        }
+        statsPage = null;
+        statsContent = null;
+        cpuCard = gpuCard = tempCard = ramCard = storageCard = null;
+        clearCacheButton = null;
+        clearCacheStatus = null;
+        advancedStats = null;
+        statsAdvancedBuilt = false;
+        if (home != null && !drawerController.isOpen()) {
+            home.setScaleX(1f);
+            home.setScaleY(1f);
+            home.setAlpha(1f);
+            home.setTranslationX(0f);
+        }
+        updateWallpaperBlur();
     }
 
     private void updateCpuStat() {
@@ -8123,6 +8170,10 @@ public class MainActivity extends Activity
     @Override public void onWallpaperAutoToggled() {
         onWallpaperAutoToggledInternal();
     }
+    // Kartu sistem lanjutan Statistik (N2, v1.83).
+    @Override public void onStatsAdvancedToggled() {
+        invalidateStatsPageIfToggleChanged();
+    }
 
     /**
      * Dialog Ubah nama & ikon per aplikasi (Fase 1.2, v1.51).
@@ -10403,6 +10454,8 @@ public class MainActivity extends Activity
     @Override public SharedPreferences prefs() { return prefs; }
 
     @Override public void onBackupRestored() {
+        // Restore bisa mengubah toggle kartu lanjutan Statistik.
+        invalidateStatsPageIfToggleChanged();
         // Restore bisa mengubah kunci/daftar tersembunyi:
         // sesi autentikasi lama tidak berlaku lagi.
         hiddenAuthAtMs = 0L;

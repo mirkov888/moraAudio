@@ -380,6 +380,155 @@ pub fn stat_thermal() -> [f32; 2] {
      thermal_max(&["gpu"])]
 }
 
+// ---------- Kartu sistem lanjutan (N2, v1.83) ----------
+// Isi file node dibaca Java tanpa root lalu diparsing di sini;
+// parser fallback Java (AdvancedStats) aturan + format hasilnya
+// sama persis. Input kosong/rusak menghasilkan penanda tidak
+// tersedia (-1 / string kosong), tidak pernah panic.
+
+fn first_long(s: &str) -> i64 {
+    s.split_whitespace().next()
+        .and_then(|t| t.parse::<i64>().ok())
+        .unwrap_or(-1)
+}
+
+fn sanitize_token(s: &str) -> String {
+    let t = s.trim().to_lowercase();
+    if t.is_empty() || t.len() > 32 {
+        return String::new();
+    }
+    if t.chars().all(|c| c.is_ascii_alphanumeric()
+            || c == '_' || c == '-' || c == '.') {
+        t
+    } else {
+        String::new()
+    }
+}
+
+/// Token aktif format sysfs: "lzo [lz4] zstd" -> "lz4";
+/// satu token tanpa kurung -> token itu; selain itu kosong.
+fn active_token(content: &str) -> String {
+    let toks: Vec<&str> = content.split_whitespace().collect();
+    for tok in &toks {
+        if tok.len() > 2 && tok.starts_with('[') && tok.ends_with(']') {
+            return sanitize_token(&tok[1..tok.len() - 1]);
+        }
+    }
+    if toks.len() == 1 {
+        sanitize_token(toks[0])
+    } else {
+        String::new()
+    }
+}
+
+/// Daftar token tanpa kurung siku, dipisah " · ".
+fn token_list(content: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for tok in content.split_whitespace() {
+        let clean = if tok.len() > 2 && tok.starts_with('[')
+                && tok.ends_with(']') {
+            &tok[1..tok.len() - 1]
+        } else {
+            tok
+        };
+        let clean = sanitize_token(clean);
+        if !clean.is_empty() {
+            out.push(clean);
+        }
+    }
+    out.join(" · ")
+}
+
+/// Hasil: "disk,used,orig,compr,memUsed,ratioMilli,algo"
+/// (byte; -1 = tidak tersedia).
+pub fn stat_zram(disksize: &str, comp_algo: &str, mm_stat: &str,
+                 swaps: &str, meminfo: &str) -> String {
+    let mut disk = first_long(disksize);
+    if disk <= 0 {
+        disk = -1;
+    }
+    let (mut orig, mut compr, mut mem_used) = (-1i64, -1i64, -1i64);
+    let f: Vec<&str> = mm_stat.split_whitespace().collect();
+    if f.len() >= 3 {
+        orig = first_long(f[0]);
+        compr = first_long(f[1]);
+        mem_used = first_long(f[2]);
+    }
+    let mut used = -1i64;
+    for line in swaps.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() >= 4 && f[0].contains("zram") {
+            let size_kib = first_long(f[2]);
+            let used_kib = first_long(f[3]);
+            if disk < 0 && size_kib > 0 {
+                disk = size_kib * 1024;
+            }
+            if used_kib >= 0 {
+                used = used_kib * 1024;
+            }
+            break;
+        }
+    }
+    if disk < 0 {
+        for line in meminfo.lines() {
+            if let Some(rest) = line.strip_prefix("SwapTotal:") {
+                let kib = first_long(rest);
+                if kib > 0 {
+                    disk = kib * 1024;
+                }
+                break;
+            }
+        }
+    }
+    let ratio_milli = if orig > 0 && compr > 0 {
+        orig * 1000 / compr
+    } else {
+        -1
+    };
+    format!("{},{},{},{},{},{},{}", disk, used, orig, compr,
+            mem_used, ratio_milli, active_token(comp_algo))
+}
+
+/// Hasil: "scheduler|tersedia|tcp|tcpTersedia".
+pub fn stat_io(scheduler: &str, tcp: &str, tcp_avail: &str) -> String {
+    format!("{}|{}|{}|{}", active_token(scheduler),
+            token_list(scheduler), active_token(tcp),
+            token_list(tcp_avail))
+}
+
+/// [rxBytes, txBytes, jumlahAntarmuka] dari /proc/net/dev,
+/// loopback dikecualikan; rx -1 bila tidak ada antarmuka valid.
+pub fn stat_net(dev: &str) -> [i64; 3] {
+    let (mut rx, mut tx, mut ifaces) = (0i64, 0i64, 0i64);
+    for line in dev.lines() {
+        let colon = match line.find(':') {
+            Some(c) => c,
+            None => continue,
+        };
+        let name = line[..colon].trim();
+        if name.is_empty() || name == "lo" {
+            continue;
+        }
+        let f: Vec<&str> = line[colon + 1..].split_whitespace().collect();
+        if f.len() < 9 {
+            continue;
+        }
+        let r = first_long(f[0]);
+        let t = first_long(f[8]);
+        if r < 0 || t < 0 {
+            continue;
+        }
+        rx += r;
+        tx += t;
+        ifaces += 1;
+    }
+    if ifaces == 0 {
+        [-1, -1, 0]
+    } else {
+        [rx, tx, ifaces]
+    }
+}
+
 // ---------- Parsing + validasi backup (whitelist sama dengan Java) ----------
 
 const BACKUP_HEADER: &str = "# Mora Launcher backup";
@@ -435,6 +584,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("wallpaperAuto", 'b'), ("wallpaperFolder", 's'),
     ("wallpaperIntervalH", 'i'), ("wallpaperLastMs", 's'),
     ("wallpaperLastUri", 's'),
+    // N2 (v1.83): kartu sistem lanjutan Statistik, default mati.
+    ("statsAdvanced", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1014,7 +1165,7 @@ fn to_jstring(env: &mut JNIEnv, s: &str) -> jstring {
 #[no_mangle]
 pub extern "system" fn Java_com_mora_launcher_NativeCore_nativeVersion(
     mut env: JNIEnv, _class: JClass) -> jstring {
-    to_jstring(&mut env, "mora-native 1.22 (Rust)")
+    to_jstring(&mut env, "mora-native 1.23 (Rust)")
 }
 
 #[no_mangle]
@@ -1087,6 +1238,39 @@ pub extern "system" fn Java_com_mora_launcher_NativeCore_validateBackupNative(
     mut env: JNIEnv, _class: JClass, content: JString) -> jstring {
     let s = jstr(&mut env, &content);
     to_jstring(&mut env, &validate_backup(&s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_statZramNative(
+    mut env: JNIEnv, _class: JClass, disksize: JString,
+    comp_algo: JString, mm_stat: JString, swaps: JString,
+    meminfo: JString) -> jstring {
+    let (a, b, c, d, e) = (jstr(&mut env, &disksize),
+        jstr(&mut env, &comp_algo), jstr(&mut env, &mm_stat),
+        jstr(&mut env, &swaps), jstr(&mut env, &meminfo));
+    to_jstring(&mut env, &stat_zram(&a, &b, &c, &d, &e))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_statIoNative(
+    mut env: JNIEnv, _class: JClass, scheduler: JString,
+    tcp: JString, tcp_avail: JString) -> jstring {
+    let (a, b, c) = (jstr(&mut env, &scheduler),
+        jstr(&mut env, &tcp), jstr(&mut env, &tcp_avail));
+    to_jstring(&mut env, &stat_io(&a, &b, &c))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_mora_launcher_NativeCore_statNetNative(
+    mut env: JNIEnv, _class: JClass, dev: JString) -> jlongArray {
+    let s = jstr(&mut env, &dev);
+    match env.new_long_array(3) {
+        Ok(arr) => {
+            let _ = env.set_long_array_region(&arr, 0, &stat_net(&s));
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
 }
 
 // Hindari peringatan unused untuk JObject pada sebagian versi jni.
@@ -1433,5 +1617,78 @@ mod tests {
         assert_eq!(stat_cpu().len(), 5);
         assert_eq!(stat_gpu().len(), 3);
         assert_eq!(stat_thermal().len(), 2);
+    }
+
+    #[test]
+    fn stat_zram_parser() {
+        // Contoh isi file nyata sweet2-ish.
+        let out = stat_zram(
+            "4294967296\n",
+            "lzo lzo-rle [lz4] zstd\n",
+            "1073741824 377487360 402653184 0 536870912 12 0 3 0\n",
+            "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n\
+             /dev/block/zram0\t\t\tpartition\t4194300\t1048576\t-2\n",
+            "MemTotal:        7845216 kB\nSwapTotal:       4194300 kB\n\
+             SwapFree:        3145724 kB\n");
+        assert_eq!(out,
+            "4294967296,1073741824,1073741824,377487360,402653184,2844,lz4");
+        // disksize tidak terbaca: ukuran dari /proc/swaps.
+        let out = stat_zram("", "[zstd]", "", 
+            "/dev/block/zram0 partition 2097152 0 -2\n", "");
+        assert_eq!(out, "2147483648,0,-1,-1,-1,-1,zstd");
+        // Semua kosong/rusak: tidak tersedia, tidak panic.
+        assert_eq!(stat_zram("", "", "", "", ""),
+                   "-1,-1,-1,-1,-1,-1,");
+        assert_eq!(stat_zram("abc", "a b", "x y", "rusak", "SwapTotal: x"),
+                   "-1,-1,-1,-1,-1,-1,");
+        // mm_stat nol (ZRAM kosong): rasio tidak tersedia.
+        let out = stat_zram("1073741824", "lz4", "0 0 0 0 0 0 0 0 0",
+                            "", "");
+        assert_eq!(out, "1073741824,-1,0,0,0,-1,lz4");
+    }
+
+    #[test]
+    fn stat_io_parser() {
+        assert_eq!(
+            stat_io("[mq-deadline] none\n", "bbr\n", "reno cubic bbr\n"),
+            "mq-deadline|mq-deadline · none|bbr|reno · cubic · bbr");
+        assert_eq!(stat_io("none [bfq] kyber", "cubic", ""),
+                   "bfq|none · bfq · kyber|cubic|");
+        assert_eq!(stat_io("", "", ""), "|||");
+        assert_eq!(stat_io("rusak!! [x]", "a b", "ok!!"),
+                   "x|x||");
+        // token_list membuang token rusak, active_token menolaknya.
+        assert_eq!(stat_io("[none]", "bbr2", "bbr2 reno"),
+                   "none|none|bbr2|bbr2 · reno");
+    }
+
+    #[test]
+    fn stat_net_parser() {
+        let dev = "Inter-|   Receive                                                |  Transmit\n\
+             face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n\
+                lo: 123456 100 0 0 0 0 0 0 123456 100 0 0 0 0 0 0\n\
+             wlan0: 1000000 900 0 0 0 0 0 0 200000 800 0 0 0 0 0 0\n\
+              rmnet0: 500000 400 0 0 0 0 0 0 100000 300 0 0 0 0 0 0\n";
+        assert_eq!(stat_net(dev), [1500000, 300000, 2]);
+        assert_eq!(stat_net(""), [-1, -1, 0]);
+        assert_eq!(stat_net("rusak tanpa titik dua\nlo: 1 2 3\n"),
+                   [-1, -1, 0]);
+        // Baris rusak dilewati, yang valid tetap dihitung.
+        let dev = "wlan0: abc 1 0 0 0 0 0 0 5 1 0 0 0 0 0 0\n\
+                   wlan1: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0\n";
+        assert_eq!(stat_net(dev), [10, 20, 1]);
+    }
+
+    #[test]
+    fn stats_advanced_backup() {
+        let out = validate_backup(
+            "# Mora Launcher backup\nstatsAdvanced=b:true\n");
+        assert!(out.contains("statsAdvanced=b:true"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\nstatsAdvanced=i:1\n")
+            .starts_with("ERR:"));
+        // Backup lama tanpa kunci ini tetap diterima.
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }
 }

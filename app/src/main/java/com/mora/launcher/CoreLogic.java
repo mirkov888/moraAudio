@@ -558,6 +558,10 @@ final class CoreLogic {
             {"wallpaperIntervalH", "i", "24"},
             {"wallpaperLastMs", "s", "0"},
             {"wallpaperLastUri", "s", ""},
+            // N2 (v1.83): kartu sistem lanjutan Statistik,
+            // default mati; backup lama tanpa kunci ini tetap
+            // bisa direstore (kembali ke default mati).
+            {"statsAdvanced", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

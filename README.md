@@ -1,3 +1,18 @@
+## v1.83
+
+- N2 kartu sistem lanjutan Statistik (toggle Settings >
+  Statistik > "Kartu sistem lanjutan", default mati; mati =
+  halaman identik sebelumnya): ZRAM (ukuran, algoritma,
+  pemakaian swap, rasio kompres), I/O scheduler penyimpanan
+  utama, TCP congestion control, kecepatan jaringan
+  unduh/unggah real-time. Baca saja tanpa root/izin baru,
+  update ikut statsTick 1 detik hanya saat halaman terbuka,
+  tanpa service/timer background; node yang tidak bisa
+  dibaca tampil "tidak tersedia". Parsing di Rust
+  (stat_zram/stat_io/stat_net) + fallback Java + test
+  keduanya; pref statsAdvanced ikut backup (backup lama
+  tetap bisa direstore).
+
 ## v1.82
 
 - Patch audit v1.81: header drawer reset saat hasil pencarian kosong, guard generasi handleWatch + restoreBounds bubble, minimize cepat yang gagal memulihkan UI + toast.
