@@ -434,3 +434,14 @@ cache view/ukuran) kini milik WidgetController. Perilaku 100%
 sama, tidak ada fitur/preferensi baru, backup lama tetap bisa
 direstore, widget tetap tidak ikut backup. MainActivity
 9.330 -> 8.378 baris. Belum diuji di HP.
+
+v1.44: Fase 0.2 langkah 4, refactor DrawerController (branch
+mora-launcher-fitur). BuildUi drawer, tab kategori + gelembung
+kategori, baris saran, drag drawer mengikuti jari, dan pencarian
+(skor pintar, Smart Search, saran web, kontak/file lokal)
+dipindah utuh dari MainActivity ke DrawerController.java lewat
+interface Host; state drawer (terbuka/drag/settle, tab aktif,
+kotak pencarian, token saran/lokal, executor pencarian) kini
+milik DrawerController. Perilaku 100% sama, tidak ada
+fitur/preferensi baru, backup lama tetap bisa direstore.
+MainActivity 8.378 -> 7.043 baris. Belum diuji di HP.

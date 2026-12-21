@@ -108,7 +108,7 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity
         implements BackupManager.Host, SettingsScreens.Host,
-        WidgetController.Host {
+        WidgetController.Host, DrawerController.Host {
 
     static class AppEntry {
         String label, pkg, cls;
@@ -187,6 +187,7 @@ public class MainActivity extends Activity
     private BackupManager backupManager;
     private SettingsScreens settingsScreens;
     private WidgetController widgetController;
+    private DrawerController drawerController;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
     // v1.38: cache ikon dibatasi byte (24MB), bukan jumlah entri.
@@ -213,41 +214,19 @@ public class MainActivity extends Activity
     private AppEntry externalDragEntry;
     private LinearLayout undoBar;
     private Runnable undoDismissRunnable;
-    private float lastDrawerProgress = -1f;
-    private LinearLayout home, drawer, dockRow, suggestionsRow;
+    private LinearLayout home, dockRow;
     private LinearLayout pageDots;
-    private HorizontalScrollView categoryBubblesScroll;
-    private LinearLayout categoryBubblesRow;
     private int homePage = 0; // 0 = halaman 1, 1 = halaman 2
     private boolean pageAnimating = false;
     private FrameLayout folderOverlay;
     private boolean folderOpen = false;
     private String openFolderId = null;
-    private ScrollView drawerScroll;
-    private LinearLayout webSuggestBox;
-    private LinearLayout localSearchBox;
-    private int localSearchToken = 0;
-    private final Runnable localSearchRunnable = this::fetchLocalSearch;
-    private final ExecutorService searchExecutor =
-            Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "mora-search");
-                t.setDaemon(true);
-                return t;
-            });
-    private TextView emptySearchLabel;
-    private int suggestToken = 0;
-    private final Runnable suggestRunnable = this::fetchWebSuggestions;
-    private TextView allAppsLabel;
-    private HorizontalScrollView drawerTabsScroll;
-    private LinearLayout drawerTabsRow;
-    private int drawerTab = 0;
     private boolean multiActive = false;
     private boolean multiFired = false;
     private float multiSpan0 = 0f;
     private float multiCentroidY0 = 0f;
     private LinearLayout webSearchBar;
     private ImageView webSearchIcon;
-    private GridView drawerGrid;
     private FrameLayout homeCanvas;
     private View dragView;
     private AppEntry dragEntry;
@@ -276,31 +255,19 @@ public class MainActivity extends Activity
     private long cachedFreeGb = -1L;
     private long lastClockDataMs = 0L;
     private long lastGlanceMs = 0L;
-    private EditText searchBox;
     private AppAdapter drawerAdapter;
-    private boolean drawerOpen = false;
     private int statusInset = 0;
     private int navInset = 0;
     private int imeInset = 0;
     private BroadcastReceiver pkgReceiver;
-    private boolean filterDirty = true;
     private boolean refreshScheduled = false;
     private boolean iconRefreshScheduled = false;
     private float downX, downY;
     private boolean swipeHandled = false;
-    // Drag drawer mengikuti jari (ala Lawnchair): posisi, kecepatan,
-    // dan titik mulai drag untuk hitung progress 0..1.
-    private boolean drawerDragging = false;
-    private boolean drawerDragWasOpen = false;
-    private boolean drawerSettling = false;
-    private int drawerAnimGen = 0;
-    private float dragStartDy = 0f;
-    private float dragBaseTranslation = 0f;
     private float lastTouchY = 0f;
     private long lastTouchTime = 0L;
     private float velocityY = 0f; // px per ms, negatif = ke atas
     private List<String> frequentCache = null;
-    private boolean drawerDirty = true;
     // Halaman statistik (geser kiri dari beranda)
     private LinearLayout statsPage, statsContent;
     private boolean statsOpen = false;
@@ -322,8 +289,8 @@ public class MainActivity extends Activity
     private boolean clearCacheRunning = false;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable = () -> {
-        if (swipeHandled || drawerDragging || statsDragging
-                || drawerOpen || statsOpen || homeMenuOpen || folderOpen) return;
+        if (swipeHandled || drawerController.isDragging() || statsDragging
+                || drawerController.isOpen() || statsOpen || homeMenuOpen || folderOpen) return;
         longPressFired = true;
         if (home != null) home.performHapticFeedback(
                 android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -342,7 +309,7 @@ public class MainActivity extends Activity
     });
     private final Runnable tickRunnable = this::tickClockInternal;
     // v1.33: widget cuaca, blur wallpaper, icon pack eksternal.
-    private GradientDrawable drawerBgRef, statsBgRef;
+    private GradientDrawable statsBgRef;
     private int appliedBlurRadius = -1;
     private volatile boolean weatherLoading = false;
     private volatile String weatherError = null;
@@ -364,7 +331,7 @@ public class MainActivity extends Activity
     private int homeColsInternal() { return prefs.getInt("cols", 5); }
     private int homeIconDp() { return prefs.getInt("iconDp", 56); }
     private boolean showLabelsInternal() { return prefs.getBoolean("labels", true); }
-    private boolean drawerAsGrid() { return prefs.getBoolean("drawerGrid", true); }
+    private boolean drawerAsGrid() { return prefs.getBoolean("drawerController.grid()", true); }
     private int drawerColumnCount() { return prefs.getInt("drawerCols", 4); }
     private int drawerIconSizeDp() { return prefs.getInt("drawerIconDp", 62); }
     private int ambientColor = 0;
@@ -395,8 +362,8 @@ public class MainActivity extends Activity
                 ambientColor = next;
                 if (home != null) {
                     updatePageDotsInternal();
-                    buildDrawerTabs();
-                    buildCategoryBubblesInternal();
+                    drawerController.buildDrawerTabs();
+                    drawerController.buildCategoryBubbles();
                     refreshBadgeViews();
                 }
             }
@@ -421,6 +388,7 @@ public class MainActivity extends Activity
         backupManager = new BackupManager(this);
         settingsScreens = new SettingsScreens(this);
         widgetController = new WidgetController(this);
+        drawerController = new DrawerController(this);
         backupManager.sanitizePrefs();
         cleanupRemovedRecentData();
         migrateV123();
@@ -429,7 +397,7 @@ public class MainActivity extends Activity
         applyRefreshRateInternal();
         buildUi();
         refreshAmbientColorInternal();
-        buildCategoryBubblesInternal();
+        drawerController.buildCategoryBubbles();
         applyGlanceVisibilityInternal();
         applyDockSearchVisibilityInternal();
         updateSurfaceTranslucency();
@@ -807,7 +775,7 @@ public class MainActivity extends Activity
             home.setPadding(dpInternal(18), statusInset + dpInternal(44), dpInternal(18),
                     bottom + dpInternal(14));
         }
-        if (drawer != null) {
+        if (drawerController.drawerView() != null) {
             // Background teal tetap penuh sampai bawah (di belakang
             // gesture bar), area scroll berhenti di atasnya. Tambahan
             // 28dp + fallback gesture 24dp: inset gesture bar di
@@ -815,7 +783,7 @@ public class MainActivity extends Activity
             // paling bawah kepotong di tepi layar (v1.20).
             int gesture = imeInset > 0 ? bottom
                     : Math.max(bottom, dpInternal(20));
-            drawer.setPadding(dpInternal(14), statusInset + dpInternal(10), dpInternal(14),
+            drawerController.drawerView().setPadding(dpInternal(14), statusInset + dpInternal(10), dpInternal(14),
                     gesture + dpInternal(20));
         }
         if (statsContent != null) {
@@ -922,7 +890,7 @@ public class MainActivity extends Activity
         glanceView.setContentDescription("Widget jam dan cuaca Mora");
         glanceView.setOnClickListener(v -> {
             if (prefInternal("widgetWeather", true)
-                    && !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                    && !drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 requestWeatherPermission();
             } else if (prefInternal("widgetWeather", true)
                     && (weatherError != null || weatherStale())) {
@@ -944,7 +912,7 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sp.topMargin = dpInternal(14);
         home.addView(searchPill, sp);
-        searchPill.setOnClickListener(v -> openDrawerInternal(true));
+        searchPill.setOnClickListener(v -> drawerController.openDrawer(true));
 
         // Canvas posisi bebas: ikon beranda bisa di-drag ke mana pun
         // (tekan lama lalu geser), posisi tersimpan per aplikasi.
@@ -956,19 +924,7 @@ public class MainActivity extends Activity
         fp.topMargin = dpInternal(10);
         home.addView(homeCanvas, fp);
 
-        // Gelembung kategori ala Smart Launcher (opsional, default
-        // mati): ketuk membuka drawer langsung di tab kategori itu.
-        categoryBubblesScroll = new HorizontalScrollView(this);
-        categoryBubblesScroll.setHorizontalScrollBarEnabled(false);
-        categoryBubblesScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        categoryBubblesRow = new LinearLayout(this);
-        categoryBubblesRow.setOrientation(LinearLayout.HORIZONTAL);
-        categoryBubblesRow.setGravity(Gravity.CENTER);
-        categoryBubblesRow.setPadding(dpInternal(2), dpInternal(4), dpInternal(2), dpInternal(2));
-        categoryBubblesScroll.addView(categoryBubblesRow);
-        home.addView(categoryBubblesScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        drawerController.attachCategoryBubbles(home);
 
         // Indikator halaman 1/2: ketuk titik untuk pindah halaman.
         pageDots = new LinearLayout(this);
@@ -1031,167 +987,7 @@ public class MainActivity extends Activity
         root.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        drawer = new LinearLayout(this);
-        drawer.setOrientation(LinearLayout.VERTICAL);
-        drawer.setPadding(dpInternal(14), dpInternal(10), dpInternal(14), dpInternal(36));
-        GradientDrawable drawerBg = new GradientDrawable();
-        drawerBgRef = drawerBg;
-        drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
-        drawerBg.setCornerRadii(new float[]{dpInternal(28), dpInternal(28), dpInternal(28), dpInternal(28), 0, 0, 0, 0});
-        drawer.setBackground(drawerBg);
-        drawer.setVisibility(View.GONE);
-
-        View handle = new View(this);
-        GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(Color.argb(220, 255, 255, 255));
-        handleBg.setCornerRadius(dpInternal(3));
-        handle.setBackground(handleBg);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dpInternal(38), dpInternal(4));
-        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = dpInternal(10);
-        drawer.addView(handle, handleLp);
-
-        FrameLayout searchWrap = new FrameLayout(this);
-        searchBox = new EditText(this);
-        searchBox.setHint("Search web and more");
-        // Sebesar search bar Lawnchair: pill 64dp, teks 18sp.
-        searchBox.setTextSize(18);
-        searchBox.setMinHeight(dpInternal(64));
-        searchBox.setGravity(Gravity.CENTER_VERTICAL);
-        searchBox.setTextColor(Color.WHITE);
-        searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
-        GradientDrawable searchBg = new GradientDrawable();
-        searchBg.setColor(Color.rgb(43, 47, 49));
-        searchBg.setCornerRadius(dpInternal(999));
-        searchBox.setBackground(searchBg);
-        searchBox.setPadding(dpInternal(62), dpInternal(14), dpInternal(22), dpInternal(14));
-        searchBox.setSingleLine(true);
-        searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH
-                | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        searchBox.setSelectAllOnFocus(true);
-        searchBox.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilterInternal(); }
-            public void afterTextChanged(Editable s) { }
-        });
-        searchBox.setOnEditorActionListener((v, actionId, event) -> {
-            String q = searchBox.getText().toString().trim();
-            if (!filtered.isEmpty()) launch(filtered.get(0), v);
-            else if (!q.isEmpty()) openWebQuery(q);
-            return true;
-        });
-        searchWrap.addView(searchBox, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(64)));
-        ImageView searchIcon = new ImageView(this);
-        searchIcon.setImageResource(android.R.drawable.ic_menu_search);
-        searchIcon.setColorFilter(Color.rgb(143, 216, 232));
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dpInternal(28), dpInternal(28));
-        iconLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
-        iconLp.leftMargin = dpInternal(22);
-        searchWrap.addView(searchIcon, iconLp);
-        drawer.addView(searchWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Satu area scroll di bawah search bar: saran + "All apps" + grid
-        // ikut scroll bersama, jadi potongan (cut) ada tepat di bawah
-        // search bar seperti Lawnchair, bukan di "All apps".
-        drawerScroll = new ScrollView(this);
-        drawerScroll.setVerticalScrollBarEnabled(false);
-        drawerScroll.setHorizontalScrollBarEnabled(false);
-        drawerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        drawerScroll.setFillViewport(false);
-        drawerScroll.setSmoothScrollingEnabled(true);
-        LinearLayout drawerContent = new LinearLayout(this);
-        drawerContent.setOrientation(LinearLayout.VERTICAL);
-        // Padding bawah besar: baris terakhir harus bisa scroll
-        // sampai utuh di atas gesture bar, tidak kepotong (v1.20).
-        drawerContent.setPadding(0, dpInternal(18), 0, dpInternal(28));
-        drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        drawer.addView(drawerScroll, scrollLp);
-
-        // v1.35: tab kategori drawer ala Nova (Semua/Sering/Sosial/
-        // Media/Game/Sistem/Lainnya), chip bisa digeser horizontal.
-        drawerTabsScroll = new HorizontalScrollView(this);
-        drawerTabsScroll.setHorizontalScrollBarEnabled(false);
-        drawerTabsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        drawerTabsRow = new LinearLayout(this);
-        drawerTabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        drawerTabsRow.setPadding(dpInternal(2), dpInternal(2), dpInternal(2), dpInternal(6));
-        drawerTabsScroll.addView(drawerTabsRow);
-        drawerContent.addView(drawerTabsScroll,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-        buildDrawerTabs();
-
-        suggestionsRow = new LinearLayout(this);
-        suggestionsRow.setOrientation(LinearLayout.HORIZONTAL);
-        suggestionsRow.setGravity(Gravity.CENTER);
-        drawerContent.addView(suggestionsRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        allAppsLabel = makeText("All apps", 15, Color.WHITE, false);
-        allAppsLabel.setShadowLayer(0, 0, 0, 0);
-        allAppsLabel.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        allLp.topMargin = dpInternal(16);
-        allLp.bottomMargin = dpInternal(4);
-        drawerContent.addView(allAppsLabel, allLp);
-
-        emptySearchLabel = makeText("", 15, Color.argb(210, 220, 240, 242), false);
-        emptySearchLabel.setShadowLayer(0, 0, 0, 0);
-        emptySearchLabel.setGravity(Gravity.CENTER);
-        emptySearchLabel.setVisibility(View.GONE);
-        LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        emptyLp.topMargin = dpInternal(18);
-        emptyLp.bottomMargin = dpInternal(6);
-        drawerContent.addView(emptySearchLabel, emptyLp);
-
-        localSearchBox = new LinearLayout(this);
-        localSearchBox.setOrientation(LinearLayout.VERTICAL);
-        localSearchBox.setVisibility(View.GONE);
-        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lsLp.topMargin = dpInternal(6);
-        drawerContent.addView(localSearchBox, lsLp);
-
-        webSuggestBox = new LinearLayout(this);
-        webSuggestBox.setOrientation(LinearLayout.VERTICAL);
-        webSuggestBox.setVisibility(View.GONE);
-        LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wsLp.topMargin = dpInternal(6);
-        drawerContent.addView(webSuggestBox, wsLp);
-
-        drawerGrid = new GridView(this);
-        drawerGrid.setNumColumns(4);
-        drawerGrid.setVerticalSpacing(dpInternal(26));
-        drawerGrid.setHorizontalSpacing(dpInternal(4));
-        drawerGrid.setSelector(android.R.color.transparent);
-        drawerGrid.setFastScrollEnabled(false);
-        drawerGrid.setVerticalScrollBarEnabled(false);
-        drawerGrid.setHorizontalScrollBarEnabled(false);
-        drawerGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        drawerGrid.setNestedScrollingEnabled(false);
-        drawerAdapter = new AppAdapter(filtered, false, 62);
-        drawerGrid.setAdapter(drawerAdapter);
-        LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dgp.topMargin = dpInternal(8);
-        drawerContent.addView(drawerGrid, dgp);
-
-        root.addView(drawer, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerController.attachDrawer(root);
 
         // Swipe drawer/notifikasi ditangani di dispatchTouchEvent supaya
         // tetap jalan walau swipe mulai di atas grid/dock (sebelumnya
@@ -1200,7 +996,7 @@ public class MainActivity extends Activity
                 new GestureDetector.SimpleOnGestureListener() {
                     @Override public boolean onDown(MotionEvent e) { return true; }
                     @Override public boolean onDoubleTap(MotionEvent e) {
-                        if (!drawerOpen && prefInternal("gestureDoubleTap", true)) { performGestureAction(prefs.getString("gestureDoubleTapAction", "sleep")); return true; }
+                        if (!drawerController.isOpen() && prefInternal("gestureDoubleTap", true)) { performGestureAction(prefs.getString("gestureDoubleTapAction", "sleep")); return true; }
                         return false;
                     }
                 });
@@ -1773,7 +1569,7 @@ public class MainActivity extends Activity
 
     private void applyStatsProgress() {
         float p = statsProgress();
-        if (home != null && !drawerOpen) {
+        if (home != null && !drawerController.isOpen()) {
             float scale = 1f - 0.04f * p;
             home.setScaleX(scale);
             home.setScaleY(scale);
@@ -1832,7 +1628,7 @@ public class MainActivity extends Activity
             statsPage.setVisibility(View.GONE);
             statsPage.setTranslationX(0f);
             handler.removeCallbacks(statsRunnable);
-            if (home != null && !drawerOpen) {
+            if (home != null && !drawerController.isOpen()) {
                 home.setScaleX(1f);
                 home.setScaleY(1f);
                 home.setAlpha(1f);
@@ -2456,7 +2252,7 @@ public class MainActivity extends Activity
         // wakeup lebih jarang daripada delay tetap 20 detik yang
         // bisa terlambat ~20 detik. Ditick ulang saat ditutup
         // (finishSettle/closeSettings/finishStatsSettle).
-        boolean homeVisible = !drawerOpen && !settingsScreens.isOpen() && !statsOpen;
+        boolean homeVisible = !drawerController.isOpen() && !settingsScreens.isOpen() && !statsOpen;
         long delay;
         if (appliedClockStyle == 5 && homeVisible) {
             delay = Math.max(50L, 1000L - calendar.get(Calendar.MILLISECOND));
@@ -2496,7 +2292,7 @@ public class MainActivity extends Activity
         } catch (Exception ignored) { }
         if (!first) sb.append("\n");
         sb.append(prefInternal("widgetWeather", true)
-                && !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                && !drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
                 ? "Ketuk untuk izinkan lokasi cuaca · tekan lama pengaturan"
                 : "Ketuk untuk pengaturan launcher");
         return sb.toString();
@@ -2519,7 +2315,7 @@ public class MainActivity extends Activity
         int code = prefs.getInt("weatherCode", -1);
         String city = prefs.getString("weatherCity", "");
         boolean hasData = !Float.isNaN(temp) && code >= 0;
-        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        if (!drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             return hasData
                     ? weatherGlyph(code) + " " + Math.round(temp) + "° "
                             + weatherLabel(code)
@@ -2585,7 +2381,7 @@ public class MainActivity extends Activity
 
     private void maybeRefreshWeather() {
         if (!prefInternal("widgetWeather", true)) return;
-        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) return;
+        if (!drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) return;
         if (weatherStale()) refreshWeatherInternal(false);
     }
 
@@ -2600,7 +2396,7 @@ public class MainActivity extends Activity
 
     private void refreshWeatherInternal(boolean force) {
         if (!prefInternal("widgetWeather", true) || weatherLoading) return;
-        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        if (!drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             requestWeatherPermission();
             return;
         }
@@ -2773,8 +2569,8 @@ public class MainActivity extends Activity
     private void updateSurfaceTranslucency() {
         int alpha = wallpaperBlurMode() != 0 && isCrossBlurEnabled()
                 ? 232 : 255;
-        if (drawerBgRef != null) {
-            drawerBgRef.setColor(Color.argb(alpha, 19, 47, 53));
+        if (drawerController.drawerBackground() != null) {
+            drawerController.drawerBackground().setColor(Color.argb(alpha, 19, 47, 53));
         }
         if (statsBgRef != null) {
             statsBgRef.setColor(Color.argb(alpha, 19, 47, 53));
@@ -2788,7 +2584,7 @@ public class MainActivity extends Activity
     private void updateWallpaperBlur() {
         if (Build.VERSION.SDK_INT < 31) return;
         int mode = wallpaperBlurMode();
-        boolean surfaceOpen = drawerOpen || drawerDragging || statsOpen
+        boolean surfaceOpen = drawerController.isOpen() || drawerController.isDragging() || statsOpen
                 || statsDragging || settingsScreens.isOpen() || homeMenuOpen
                 || appMenuOpen || folderOpen;
         int radius = mode == 0 ? 0
@@ -2816,7 +2612,7 @@ public class MainActivity extends Activity
 
     private String currentWeatherStatusLabel() {
         if (!prefInternal("widgetWeather", true)) return "Widget cuaca mati";
-        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        if (!drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             return "Belum izin lokasi · ketuk untuk izinkan";
         }
         if (weatherLoading) return "Memuat cuaca…";
@@ -3097,8 +2893,8 @@ public class MainActivity extends Activity
                 allApps.addAll(loaded);
                 migrateIdentityKeys(loaded);
                 ensureDefaultsInternal();
-                filterDirty = true;
-                applyFilterInternal();
+                drawerController.markFilterDirty();
+                drawerController.applyFilter();
                 refreshHomeViews();
             });
             // Panaskan cache ikon semua aplikasi di background supaya
@@ -3283,7 +3079,7 @@ public class MainActivity extends Activity
         if (editor != null) editor.apply();
     }
 
-    private List<AppEntry> entriesFor(Set<String> keys) {
+    @Override public List<AppEntry> entriesFor(Set<String> keys) {
         List<AppEntry> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (String token : keys) {
@@ -3322,7 +3118,7 @@ public class MainActivity extends Activity
     }
 
     // ---------- Aplikasi sering dipakai ----------
-    private java.util.Map<String, Integer> launchCounts() {
+    @Override public java.util.Map<String, Integer> launchCounts() {
         java.util.Map<String, Integer> map = new java.util.HashMap<>();
         String raw = prefs.getString("launchCounts", "");
         if (raw != null && !raw.isEmpty()) {
@@ -3340,7 +3136,7 @@ public class MainActivity extends Activity
 
     private void recordLaunch(String key) {
         frequentCache = null;
-        drawerDirty = true;
+        drawerController.markDirty();
         java.util.Map<String, Integer> map = launchCounts();
         Integer cur = map.get(key);
         map.put(key, (cur == null ? 0 : cur) + 1);
@@ -3353,7 +3149,7 @@ public class MainActivity extends Activity
     }
 
     /** Ikon paling sering dibuka (min. 2x), urut tersering. */
-    private List<String> frequentKeys(int limit) {
+    @Override public List<String> frequentKeys(int limit) {
         if (frequentCache != null) {
             return frequentCache.size() <= limit ? frequentCache
                     : frequentCache.subList(0, limit);
@@ -3376,16 +3172,16 @@ public class MainActivity extends Activity
     }
 
     private void refreshHomeViews() {
-        drawerDirty = true;
-        if (!drawerOpen) {
-            buildDrawerTabs();
-            buildCategoryBubblesInternal();
+        drawerController.markDirty();
+        if (!drawerController.isOpen()) {
+            drawerController.buildDrawerTabs();
+            drawerController.buildCategoryBubbles();
         }
         updatePageDotsInternal();
         updateFennecIcon();
         rebuildHomeCanvasInternal();
         refreshDockViews();
-        refreshSuggestions();
+        drawerController.refreshSuggestions();
     }
 
     // ---------- Posisi bebas beranda (drag & drop) ----------
@@ -4080,7 +3876,7 @@ public class MainActivity extends Activity
             empty.setGravity(Gravity.CENTER);
             empty.setBackground(glassInternal(80, 24));
             empty.setPadding(dpInternal(22), dpInternal(24), dpInternal(22), dpInternal(24));
-            empty.setOnClickListener(v -> openDrawerInternal(false));
+            empty.setOnClickListener(v -> drawerController.openDrawer(false));
             FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4618,8 +4414,8 @@ public class MainActivity extends Activity
         if (action == null) action = "none";
         switch (action) {
             case "sleep": doubleTapSleep(); break;
-            case "drawer": openDrawerInternal(false); break;
-            case "search": openDrawerInternal(true); break;
+            case "drawer": drawerController.openDrawer(false); break;
+            case "search": drawerController.openDrawer(true); break;
             case "notifications": expandNotifications(); break;
             case "settings": settingsScreens.openSettings(); break;
             case "stats": openStats(); break;
@@ -4643,96 +4439,6 @@ public class MainActivity extends Activity
     }
 
 
-    // ---------- Pencarian pintar ----------
-    private String normalizeSearch(String s) {
-        String nativeNorm = NativeCore.normalize(s);
-        if (nativeNorm != null) return nativeNorm;
-        String n = java.text.Normalizer.normalize(s == null ? "" : s,
-                java.text.Normalizer.Form.NFD);
-        return n.replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
-    }
-
-    private boolean isSubsequence(String q, String target) {
-        int i = 0;
-        for (int j = 0; j < target.length() && i < q.length(); j++) {
-            if (target.charAt(j) == q.charAt(i)) i++;
-        }
-        return i == q.length();
-    }
-
-    private int searchScore(AppEntry e, String q,
-                            java.util.Map<String, Integer> counts,
-                            Set<String> pinned, Set<String> dock) {
-        int nativeScore = NativeCore.searchScore(e.label, e.pkg, q,
-                counts.getOrDefault(e.key, 0),
-                pinned.contains(e.key), dock.contains(e.key));
-        if (nativeScore != Integer.MIN_VALUE) return nativeScore;
-        String label = normalizeSearch(e.label);
-        String pkg = normalizeSearch(e.pkg);
-        String compact = label.replaceAll("[^a-z0-9]", "");
-        int score = -1;
-        if (label.equals(q)) score = 1000;
-        else if (label.startsWith(q)) score = 900;
-        else {
-            for (String word : label.split("[^a-z0-9]+")) {
-                if (word.startsWith(q)) { score = Math.max(score, 800); break; }
-            }
-            StringBuilder initials = new StringBuilder();
-            for (String word : label.split("[^a-z0-9]+")) {
-                if (!word.isEmpty()) initials.append(word.charAt(0));
-            }
-            if (initials.toString().startsWith(q)) score = Math.max(score, 750);
-            if (label.contains(q)) score = Math.max(score, 650);
-            if (compact.contains(q.replace(" ", ""))) score = Math.max(score, 600);
-            if (q.length() >= 2 && isSubsequence(q.replace(" ", ""), compact)) {
-                score = Math.max(score, 450);
-            }
-            if (pkg.contains(q)) score = Math.max(score, 350);
-        }
-        // Alias yang sering diketik.
-        String[][] aliases = {
-                {"wa", "whatsapp"}, {"ig", "instagram"}, {"tt", "tiktok"},
-                {"yt", "youtube"}, {"fb", "facebook"}, {"tele", "telegram"},
-                {"tele", "nagram"}, {"x", "twitter"}, {"browser", "fennec"},
-                {"kamera", "camera"}, {"pengaturan", "settings"},
-                {"galeri", "gallery"}, {"musik", "music"},
-                {"file", "files"}, {"jam", "clock"}, {"kalender", "calendar"}};
-        for (String[] a : aliases) {
-            if (q.equals(a[0]) && (label.contains(a[1]) || pkg.contains(a[1]))) {
-                score = Math.max(score, 850);
-            }
-        }
-        if (score < 0) return -1;
-        score += Math.min(60, counts.getOrDefault(e.key, 0) * 4);
-        if (pinned.contains(e.key)) score += 25;
-        if (dock.contains(e.key)) score += 20;
-        return score;
-    }
-
-    /** Baris saran drawer: aplikasi tersering dulu, lalu pin/dock. */
-    private void refreshSuggestions() {
-        if (suggestionsRow == null) return;
-        suggestionsRow.removeAllViews();
-        Set<String> hidden = csvSetInternal("hidden");
-        List<AppEntry> picks = new ArrayList<>();
-        Set<String> used = new HashSet<>();
-        List<AppEntry> pool = new ArrayList<>(
-                entriesFor(new LinkedHashSet<>(frequentKeys(8))));
-        pool.addAll(entriesFor(csvSetInternal("pinned")));
-        pool.addAll(entriesFor(csvSetInternal("pinned2")));
-        pool.addAll(entriesFor(csvSetInternal("dock")));
-        pool.addAll(allApps);
-        for (AppEntry e : pool) {
-            if (hidden.contains(e.key) || !used.add(e.key)) continue;
-            picks.add(e);
-            if (picks.size() >= 4) break;
-        }
-        for (AppEntry e : picks) {
-            suggestionsRow.addView(makeIconCell(e, drawerIconSizeDp()),
-                    new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        }
-    }
 
     /**
      * Dock efektif: mulai dari pin manual, lalu aplikasi tersering
@@ -4795,18 +4501,18 @@ public class MainActivity extends Activity
     }
 
     private void refreshAdapterViews() {
-        if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        drawerController.notifyAdapter();
         refreshHomeViews();
     }
 
     /** Update badge/ring saja, tanpa rebuild dock/saran (120fps). */
     private void refreshBadgeViews() {
-        if (drawerOpen) {
+        if (drawerController.isOpen()) {
             // Invalidate sel terlihat saja: notifyDataSetChanged saat
             // scroll drawer = rebind semua sel = jank.
-            if (drawerGrid != null) {
-                for (int i = 0; i < drawerGrid.getChildCount(); i++) {
-                    View child = drawerGrid.getChildAt(i);
+            if (drawerController.grid() != null) {
+                for (int i = 0; i < drawerController.grid().getChildCount(); i++) {
+                    View child = drawerController.grid().getChildAt(i);
                     if (child instanceof IconCellView) {
                         IconCellView ic = (IconCellView) child;
                         if (ic.entry != null) {
@@ -4820,9 +4526,9 @@ public class MainActivity extends Activity
             rebuildHomeCanvasInternal();
         }
         rebindDockInPlace();
-        if (suggestionsRow != null) {
-            for (int i = 0; i < suggestionsRow.getChildCount(); i++) {
-                suggestionsRow.getChildAt(i).invalidate();
+        if (drawerController.suggestionsRow() != null) {
+            for (int i = 0; i < drawerController.suggestionsRow().getChildCount(); i++) {
+                drawerController.suggestionsRow().getChildAt(i).invalidate();
             }
         }
     }
@@ -4838,282 +4544,16 @@ public class MainActivity extends Activity
         }
     }
 
-    private void applyFilterInternal() {
-        if (!filterDirty && drawerAdapter != null) return;
-        filterDirty = false;
-        String q = normalizeSearch(searchBox == null ? ""
-                : searchBox.getText().toString());
-        Set<String> hidden = csvSetInternal("hidden");
-        filtered.clear();
-        if (q.isEmpty()) {
-            int tab = prefInternal("drawerTabs", true) ? drawerTab : 0;
-            java.util.Map<String, Integer> counts = launchCounts();
-            for (AppEntry e : allApps) {
-                if (hidden.contains(e.key)) continue;
-                if (tab == 1) {
-                    if (counts.getOrDefault(e.key, 0) > 0) filtered.add(e);
-                } else if (tab == 0 || drawerCategory(e) == tab) {
-                    filtered.add(e);
-                }
-            }
-            if (tab >= 1) {
-                // Urutan pintar ala Smart Launcher: yang sering
-                // dipakai naik dulu di dalam kategori.
-                Collections.sort(filtered, (a, b) -> {
-                    int byCount = counts.getOrDefault(b.key, 0)
-                            - counts.getOrDefault(a.key, 0);
-                    return byCount != 0 ? byCount
-                            : a.label.compareToIgnoreCase(b.label);
-                });
-            }
-        } else if (prefInternal("smartSearch", true)) {
-            // Pencarian pintar: awalan kata, inisial, fuzzy subsequence,
-            // alias (wa/ig/tt/yt), lalu aplikasi tersering/pin naik.
-            java.util.Map<String, Integer> counts = launchCounts();
-            Set<String> pinned = csvSetInternal("pinned");
-            pinned.addAll(csvSetInternal("pinned2"));
-            Set<String> dock = csvSetInternal("dock");
-            List<AppEntry> scored = new ArrayList<>();
-            java.util.Map<String, Integer> scores = new java.util.HashMap<>();
-            for (AppEntry e : allApps) {
-                if (hidden.contains(e.key)) continue;
-                int score = searchScore(e, q, counts, pinned, dock);
-                if (score >= 0) {
-                    scored.add(e);
-                    scores.put(e.key, score);
-                }
-            }
-            Collections.sort(scored, (a, b) -> {
-                int byScore = scores.getOrDefault(b.key, 0)
-                        - scores.getOrDefault(a.key, 0);
-                return byScore != 0 ? byScore
-                        : a.label.compareToIgnoreCase(b.label);
-            });
-            filtered.addAll(scored);
-        } else {
-            for (AppEntry e : allApps) {
-                if (hidden.contains(e.key)) continue;
-                if (normalizeSearch(e.label).contains(q)
-                        || normalizeSearch(e.pkg).contains(q)) filtered.add(e);
-            }
-        }
-        if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
-        updateDrawerGridHeight();
-        if (suggestionsRow != null) {
-            boolean searching = !q.isEmpty();
-            boolean tabAll = !prefInternal("drawerTabs", true) || drawerTab == 0;
-            suggestionsRow.setVisibility(!searching && tabAll
-                    && prefInternal("suggestions", true)
-                    ? View.VISIBLE : View.GONE);
-            allAppsLabel.setVisibility(searching ? View.GONE : View.VISIBLE);
-            if (!searching) {
-                allAppsLabel.setText(tabAll ? "All apps"
-                        : drawerTabName(drawerTab) + " · "
-                                + filtered.size() + " aplikasi");
-            }
-        }
-        if (drawerTabsScroll != null) {
-            drawerTabsScroll.setVisibility(q.isEmpty()
-                    && prefInternal("drawerTabs", true)
-                    ? View.VISIBLE : View.GONE);
-        }
-        if (emptySearchLabel != null) {
-            boolean empty = filtered.isEmpty()
-                    && (!q.isEmpty() || drawerTab != 0);
-            emptySearchLabel.setVisibility(empty ? View.VISIBLE : View.GONE);
-            if (empty) {
-                emptySearchLabel.setText(!q.isEmpty()
-                        ? "Tidak ada aplikasi untuk \"" + q + "\""
-                        : drawerTab == 1
-                                ? "Belum ada aplikasi yang sering dipakai"
-                                : "Tidak ada aplikasi di tab "
-                                        + drawerTabName(drawerTab));
-            }
-        }
-        updateWebSuggestions();
-    }
-
-    // ---------- Drawer search: web suggestions + keyboard ----------
-    private void showKeyboard() {
-        if (searchBox == null) return;
-        searchBox.requestFocus();
-        handler.postDelayed(() -> {
-            InputMethodManager imm = (InputMethodManager)
-                    getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null && drawerOpen) {
-                imm.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT);
-            }
-        }, prefInternal("drawerAnim", true) ? 180 : 0);
-    }
-
-    private boolean searchActive() {
-        return searchBox != null && (searchBox.hasFocus()
-                || !searchBox.getText().toString().trim().isEmpty());
-    }
-
-    /** Batalkan pencarian: keyboard turun, query bersih, drawer tetap terbuka. */
-    private void cancelSearch() {
-        hideKeyboard();
-        if (searchBox != null && !searchBox.getText().toString().isEmpty()) {
-            searchBox.setText("");
-        }
-        filterDirty = true;
-        applyFilterInternal();
-        if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
-    }
-
-    private void hideKeyboard() {
-        handler.removeCallbacks(suggestRunnable);
-        suggestToken++;
-        handler.removeCallbacks(localSearchRunnable);
-        localSearchToken++;
-        if (localSearchBox != null) {
-            localSearchBox.setVisibility(View.GONE);
-            localSearchBox.removeAllViews();
-        }
-        if (searchBox == null) return;
-        InputMethodManager imm = (InputMethodManager)
-                getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
-        }
-        searchBox.clearFocus();
-    }
-
-    private String searchQueryUrl(String q) {
-        String base = prefs.getString("searchUrl", "https://duckduckgo.com/");
-        String enc = Uri.encode(q);
-        if (base.contains("google")) return "https://www.google.com/search?q=" + enc;
-        if (base.contains("bing")) return "https://www.bing.com/search?q=" + enc;
-        return "https://duckduckgo.com/?q=" + enc;
-    }
-
-    private void openWebQuery(String q) {
-        String fennec = "org.mozilla.fennec_fdroid";
-        Intent[] tries = new Intent[3];
-        tries[0] = new Intent(Intent.ACTION_WEB_SEARCH);
-        tries[0].setPackage(fennec);
-        tries[0].putExtra(android.app.SearchManager.QUERY, q);
-        tries[1] = new Intent(Intent.ACTION_VIEW, Uri.parse(searchQueryUrl(q)));
-        tries[1].setPackage(fennec);
-        tries[2] = new Intent(Intent.ACTION_VIEW, Uri.parse(searchQueryUrl(q)));
-        for (Intent intent : tries) {
-            try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(intent);
-                hideKeyboard();
-                closeDrawer();
-                return;
-            } catch (Exception ignored) { }
-        }
-        Toast.makeText(this, "Tidak bisa membuka pencarian web",
-                Toast.LENGTH_SHORT).show();
-    }
-
-    private View suggestionRow(String label, boolean exact) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dpInternal(14), dpInternal(11), dpInternal(14), dpInternal(11));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(120, 10, 30, 36));
-        bg.setCornerRadius(dpInternal(16));
-        row.setBackground(bg);
-        TextView icon = makeText(exact ? "⌕" : "↗", 17,
-                Color.rgb(143, 216, 232), true);
-        icon.setShadowLayer(0, 0, 0, 0);
-        row.addView(icon, new LinearLayout.LayoutParams(dpInternal(30),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView t = makeText(label, 15, Color.WHITE, exact);
-        t.setShadowLayer(0, 0, 0, 0);
-        t.setMaxLines(1);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        row.addView(t, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        return row;
-    }
-
-    private void renderSuggestions(String query, List<String> suggestions) {
-        if (webSuggestBox == null) return;
-        webSuggestBox.removeAllViews();
-        if (query.isEmpty() || !drawerOpen) {
-            webSuggestBox.setVisibility(View.GONE);
-            return;
-        }
-        webSuggestBox.setVisibility(View.VISIBLE);
-        View exact = suggestionRow("Cari \"" + query + "\" di web", true);
-        exact.setOnClickListener(v -> openWebQuery(query));
-        webSuggestBox.addView(exact, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        int shown = 0;
-        for (String sug : suggestions) {
-            if (sug == null || sug.equalsIgnoreCase(query) || shown >= 4) continue;
-            final String term = sug;
-            View row = suggestionRow(term, false);
-            row.setOnClickListener(v -> openWebQuery(term));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dpInternal(6);
-            webSuggestBox.addView(row, lp);
-            shown++;
-        }
-    }
-
-    private void updateWebSuggestions() {
-        if (webSuggestBox == null || searchBox == null) return;
-        String q = searchBox.getText().toString().trim();
-        handler.removeCallbacks(suggestRunnable);
-        suggestToken++;
-        if (q.isEmpty() || !drawerOpen) {
-            webSuggestBox.setVisibility(View.GONE);
-            webSuggestBox.removeAllViews();
-            handler.removeCallbacks(localSearchRunnable);
-            localSearchToken++;
-            if (localSearchBox != null) {
-                localSearchBox.setVisibility(View.GONE);
-                localSearchBox.removeAllViews();
-            }
-            return;
-        }
-        // Baris "cari di web" langsung tampil; saran menyusul dari jaringan.
-        renderSuggestions(q, Collections.emptyList());
-        updateLocalSearch(q);
-        if (prefInternal("webSuggestions", true) && q.length() >= 2) {
-            handler.postDelayed(suggestRunnable, 250);
-        }
-    }
-
-
-    // ---------- Pencarian kontak + file (v1.28) ----------
-    private boolean hasPermission(String perm) {
-        return checkSelfPermission(perm)
-                == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void requestSearchPermissions(boolean contacts) {
-        if (contacts) {
-            requestPermissions(
-                    new String[]{Manifest.permission.READ_CONTACTS}, 1281);
-        } else {
-            requestPermissions(new String[]{
-                    Manifest.permission.READ_MEDIA_IMAGES,
-                    Manifest.permission.READ_MEDIA_VIDEO,
-                    Manifest.permission.READ_MEDIA_AUDIO}, 1282);
-        }
-    }
-
     @Override public void onRequestPermissionsResult(int requestCode,
             String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions,
                 grantResults);
         if (requestCode == 1281 || requestCode == 1282) {
-            filterDirty = true;
-            applyFilterInternal();
+            drawerController.markFilterDirty();
+            drawerController.applyFilter();
         }
         if (requestCode == 1331) {
-            if (hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            if (drawerController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 refreshWeatherInternal(true);
             } else {
                 toast("Cuaca butuh izin lokasi kasar");
@@ -5123,305 +4563,6 @@ public class MainActivity extends Activity
                 settingsScreens.showSettingsCategory("glance");
             }
         }
-    }
-
-    private void updateLocalSearch(String q) {
-        handler.removeCallbacks(localSearchRunnable);
-        localSearchToken++;
-        if (localSearchBox == null) return;
-        boolean wantContacts = prefInternal("searchContacts", true);
-        boolean wantFiles = prefInternal("searchFiles", true);
-        if (q.length() < 2 || (!wantContacts && !wantFiles
-                && smartSearchResult(q) == null)) {
-            localSearchBox.setVisibility(View.GONE);
-            localSearchBox.removeAllViews();
-            return;
-        }
-        renderLocalSearch(q, null, null);
-        handler.postDelayed(localSearchRunnable, 250);
-    }
-
-    private View localRow(String glyph, String title, String subtitle) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dpInternal(14), dpInternal(10), dpInternal(14), dpInternal(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(120, 10, 30, 36));
-        bg.setCornerRadius(dpInternal(16));
-        row.setBackground(bg);
-        TextView icon = makeText(glyph, 16, Color.rgb(143, 216, 232), true);
-        icon.setShadowLayer(0, 0, 0, 0);
-        icon.setGravity(Gravity.CENTER);
-        row.addView(icon, new LinearLayout.LayoutParams(dpInternal(30),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView t = makeText(title, 15, Color.WHITE, false);
-        t.setShadowLayer(0, 0, 0, 0);
-        t.setMaxLines(1);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        texts.addView(t);
-        if (subtitle != null && !subtitle.isEmpty()) {
-            TextView st = makeText(subtitle, 12,
-                    Color.argb(180, 220, 240, 242), false);
-            st.setShadowLayer(0, 0, 0, 0);
-            st.setMaxLines(1);
-            st.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            texts.addView(st);
-        }
-        LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        textsLp.leftMargin = dpInternal(6);
-        row.addView(texts, textsLp);
-        return row;
-    }
-
-    private void addLocalRow(View row) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (localSearchBox.getChildCount() > 0) lp.topMargin = dpInternal(6);
-        localSearchBox.addView(row, lp);
-    }
-
-    /** contacts/files null = masih memuat / belum izin. */
-    private void renderLocalSearch(String q,
-            List<String[]> contacts, List<String[]> files) {
-        if (localSearchBox == null) return;
-        localSearchBox.removeAllViews();
-        boolean any = false;
-        String smart = smartSearchResult(q);
-        if (smart != null) {
-            View row = localRow("=", smart,
-                    "Smart Search · ketuk untuk menyalin hasil");
-            row.setOnClickListener(v -> {
-                android.content.ClipboardManager cm =
-                        (android.content.ClipboardManager)
-                                getSystemService(CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(android.content.ClipData
-                            .newPlainText("Mora Smart Search", smart));
-                    toast("Hasil disalin: " + smart);
-                }
-            });
-            addLocalRow(row);
-            any = true;
-        }
-        if (prefInternal("searchContacts", true)) {
-            if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
-                View row = localRow("◎", "Izinkan kontak",
-                        "Supaya kontak ikut muncul di pencarian");
-                row.setOnClickListener(v -> requestSearchPermissions(true));
-                addLocalRow(row);
-                any = true;
-            } else if (contacts != null) {
-                for (String[] c : contacts) {
-                    final String id = c[0];
-                    View row = localRow("◎", c[1], c[2]);
-                    row.setOnClickListener(v -> {
-                        try {
-                            Uri uri = ContentUris.withAppendedId(
-                                    ContactsContract.Contacts.CONTENT_URI,
-                                    Long.parseLong(id));
-                            startActivity(new Intent(Intent.ACTION_VIEW, uri)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                            hideKeyboard();
-                            closeDrawer();
-                        } catch (Exception ex) {
-                            toast("Tidak bisa membuka kontak");
-                        }
-                    });
-                    addLocalRow(row);
-                    any = true;
-                }
-            }
-        }
-        if (prefInternal("searchFiles", true)) {
-            boolean mediaOk = hasPermission(Manifest.permission.READ_MEDIA_IMAGES)
-                    || hasPermission(Manifest.permission.READ_MEDIA_VIDEO)
-                    || hasPermission(Manifest.permission.READ_MEDIA_AUDIO);
-            if (!mediaOk) {
-                View row = localRow("▤", "Izinkan file",
-                        "Supaya foto, video, audio & unduhan ikut dicari");
-                row.setOnClickListener(v -> requestSearchPermissions(false));
-                addLocalRow(row);
-                any = true;
-            } else if (files != null) {
-                for (String[] f : files) {
-                    final String uriStr = f[0];
-                    final String mime = f[3];
-                    View row = localRow("▤", f[1], f[2]);
-                    row.setOnClickListener(v -> {
-                        try {
-                            Intent intent = new Intent(Intent.ACTION_VIEW);
-                            intent.setDataAndType(Uri.parse(uriStr),
-                                    mime == null || mime.isEmpty()
-                                            ? "*/*" : mime);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            startActivity(intent);
-                            hideKeyboard();
-                            closeDrawer();
-                        } catch (Exception ex) {
-                            toast("Tidak ada aplikasi untuk file ini");
-                        }
-                    });
-                    addLocalRow(row);
-                    any = true;
-                }
-            }
-        }
-        localSearchBox.setVisibility(any ? View.VISIBLE : View.GONE);
-    }
-
-    private static String likeArg(String q) {
-        return "%" + q.replace("\\", "\\\\").replace("%", "\\%")
-                .replace("_", "\\_") + "%";
-    }
-
-    private void fetchLocalSearch() {
-        final String q = searchBox == null ? ""
-                : searchBox.getText().toString().trim();
-        if (q.length() < 2 || !drawerOpen) return;
-        final int token = ++localSearchToken;
-        searchExecutor.execute(() -> {
-            List<String[]> contacts = new ArrayList<>();
-            List<String[]> files = new ArrayList<>();
-            if (prefInternal("searchContacts", true)
-                    && hasPermission(Manifest.permission.READ_CONTACTS)) {
-                Uri phoneUri = ContactsContract.CommonDataKinds.Phone
-                        .CONTENT_URI.buildUpon().appendQueryParameter(
-                                ContactsContract.LIMIT_PARAM_KEY, "20")
-                        .build();
-                try (Cursor cur = getContentResolver().query(
-                        phoneUri,
-                        new String[]{
-                                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
-                                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                                ContactsContract.CommonDataKinds.Phone.NUMBER},
-                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                                + " LIKE ? ESCAPE '\\'",
-                        new String[]{likeArg(q)},
-                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                                + " ASC")) {
-                    Set<String> seen = new HashSet<>();
-                    while (cur != null && cur.moveToNext()
-                            && contacts.size() < 5) {
-                        String id = cur.getString(0);
-                        if (id == null || !seen.add(id)) continue;
-                        contacts.add(new String[]{id,
-                                cur.getString(1), cur.getString(2)});
-                    }
-                } catch (Exception ignored) { }
-            }
-            if (prefInternal("searchFiles", true)) {
-                Uri[] collections = {
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI};
-                String[] kinds = {"Foto", "Video", "Audio", "Unduhan"};
-                Set<String> seenFiles = new HashSet<>();
-                for (int i = 0; i < collections.length
-                        && files.size() < 6; i++) {
-                    // LIMIT di sortOrder ditolak MediaProvider Android 11+
-                    // ("Invalid token LIMIT", targetSdk 34) dan dulu
-                    // tertelan catch, jadi hasil file selalu kosong.
-                    android.os.Bundle args = new android.os.Bundle();
-                    args.putString(
-                            android.content.ContentResolver
-                                    .QUERY_ARG_SQL_SELECTION,
-                            MediaStore.MediaColumns.DISPLAY_NAME
-                                    + " LIKE ? ESCAPE '\\'");
-                    args.putStringArray(
-                            android.content.ContentResolver
-                                    .QUERY_ARG_SQL_SELECTION_ARGS,
-                            new String[]{likeArg(q)});
-                    args.putStringArray(
-                            android.content.ContentResolver
-                                    .QUERY_ARG_SORT_COLUMNS,
-                            new String[]{MediaStore.MediaColumns
-                                    .DATE_MODIFIED});
-                    args.putInt(android.content.ContentResolver
-                                    .QUERY_ARG_SORT_DIRECTION,
-                            android.content.ContentResolver
-                                    .QUERY_SORT_DIRECTION_DESCENDING);
-                    args.putInt(android.content.ContentResolver
-                            .QUERY_ARG_LIMIT, 6);
-                    try (Cursor cur = getContentResolver().query(
-                            collections[i],
-                            new String[]{MediaStore.MediaColumns._ID,
-                                    MediaStore.MediaColumns.DISPLAY_NAME,
-                                    MediaStore.MediaColumns.SIZE,
-                                    MediaStore.MediaColumns.MIME_TYPE},
-                            args, null)) {
-                        while (cur != null && cur.moveToNext()
-                                && files.size() < 6) {
-                            long size = cur.getLong(2);
-                            if (!seenFiles.add(cur.getString(1)
-                                    + "|" + size)) continue;
-                            String sub = kinds[i] + " · "
-                                    + (size >= 1048576
-                                            ? String.format(Locale.US,
-                                                    "%.1f MB", size / 1048576f)
-                                            : Math.max(1, size / 1024) + " KB");
-                            files.add(new String[]{
-                                    ContentUris.withAppendedId(
-                                            collections[i],
-                                            cur.getLong(0)).toString(),
-                                    cur.getString(1), sub, cur.getString(3)});
-                        }
-                    } catch (Exception ignored) { }
-                }
-            }
-            handler.post(() -> {
-                if (token == localSearchToken && drawerOpen
-                        && q.equals(searchBox.getText().toString().trim())) {
-                    renderLocalSearch(q, contacts, files);
-                }
-            });
-        });
-    }
-
-    private void fetchWebSuggestions() {
-        final String q = searchBox == null ? ""
-                : searchBox.getText().toString().trim();
-        if (q.length() < 2 || !drawerOpen) return;
-        final int token = ++suggestToken;
-        iconExecutor.execute(() -> {
-            List<String> out = new ArrayList<>();
-            try {
-                java.net.URL url = new java.net.URL(
-                        "https://duckduckgo.com/ac/?type=list&q=" + Uri.encode(q));
-                java.net.HttpURLConnection conn =
-                        (java.net.HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(2500);
-                conn.setReadTimeout(2500);
-                conn.setRequestProperty("User-Agent", "MoraLauncher/1.8");
-                StringBuilder sb = new StringBuilder();
-                try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(conn.getInputStream(),
-                                java.nio.charset.StandardCharsets.UTF_8))) {
-                    char[] buf = new char[2048];
-                    int n;
-                    while ((n = reader.read(buf)) > 0) sb.append(buf, 0, n);
-                }
-                org.json.JSONArray root = new org.json.JSONArray(sb.toString());
-                if (root.length() > 1) {
-                    org.json.JSONArray arr = root.getJSONArray(1);
-                    for (int i = 0; i < arr.length() && out.size() < 5; i++) {
-                        out.add(arr.optString(i));
-                    }
-                }
-            } catch (Exception ignored) { }
-            handler.post(() -> {
-                if (token == suggestToken && drawerOpen
-                        && q.equals(searchBox.getText().toString().trim())) {
-                    renderSuggestions(q, out);
-                }
-            });
-        });
     }
 
     /**
@@ -5469,7 +4610,7 @@ public class MainActivity extends Activity
         placeholderIcon = null;
         synchronized (pendingIcons) { pendingIcons.clear(); }
         rebuildHomeCanvasInternal();
-        if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
+        drawerController.notifyAdapter();
         refreshHomeViews(); // dock + saran + ikon Fennec
     }
 
@@ -5484,306 +4625,6 @@ public class MainActivity extends Activity
     // kunci desktop + gaya badge + gestur cubit/dua jari (Nova).
     // Konsep saja: tidak ada kode Lawnchair/Nova yang disalin.
 
-    private static final String[] DRAWER_TABS = {
-            "Semua", "Sering", "Sosial", "Media", "Game", "Sistem",
-            "Lainnya"};
-
-    private String drawerTabName(int tab) {
-        return DRAWER_TABS[Math.max(0, Math.min(DRAWER_TABS.length - 1, tab))];
-    }
-
-    private void buildDrawerTabs() {
-        if (drawerTabsRow == null) return;
-        drawerTabsRow.removeAllViews();
-        // v1.38: hitung semua tab dalam satu pass. Sebelumnya loop
-        // per tab mem-parse csvSet + launchCounts 7x dan memindai
-        // semua aplikasi 7x tiap refreshHome di sweet2.
-        int[] tabCounts = new int[DRAWER_TABS.length];
-        if (!allApps.isEmpty()) {
-            Set<String> hidden = csvSetInternal("hidden");
-            java.util.Map<String, Integer> counts = launchCounts();
-            for (AppEntry e : allApps) {
-                if (hidden.contains(e.key)) continue;
-                tabCounts[0]++;
-                if (counts.getOrDefault(e.key, 0) > 0) tabCounts[1]++;
-                int cat = drawerCategory(e);
-                if (cat >= 2 && cat < tabCounts.length) tabCounts[cat]++;
-            }
-        }
-        for (int i = 0; i < DRAWER_TABS.length; i++) {
-            final int tab = i;
-            int count = tabCounts[i];
-            TextView chip = makeText(DRAWER_TABS[i]
-                    + (allApps.isEmpty() ? "" : " " + count),
-                    14, Color.WHITE, tab == drawerTab);
-            chip.setShadowLayer(0, 0, 0, 0);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dpInternal(16), dpInternal(9), dpInternal(16), dpInternal(9));
-            chip.setMinHeight(dpInternal(44));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dpInternal(999));
-            bg.setColor(tab == drawerTab ? currentAccentColor()
-                    : Color.argb(48, 255, 255, 255));
-            chip.setBackground(bg);
-            chip.setContentDescription("Tab drawer " + DRAWER_TABS[i]);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dpInternal(8);
-            chip.setOnClickListener(v -> {
-                if (drawerTab == tab) return;
-                drawerTab = tab;
-                buildDrawerTabs();
-                filterDirty = true;
-                applyFilterInternal();
-                if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
-            });
-            drawerTabsRow.addView(chip, lp);
-        }
-    }
-
-    private static boolean hasAny(String hay, String... needles) {
-        for (String n : needles) if (hay.contains(n)) return true;
-        return false;
-    }
-
-    /** Kategori tab drawer: ApplicationInfo.category dulu, lalu
-     *  kata kunci paket/label, aplikasi sistem, sisanya Lainnya. */
-    private int drawerCategory(AppEntry e) {
-        // v1.38: kategori di-cache per entri; pkg/label tidak
-        // berubah selama entri hidup, jadi tidak perlu concat +
-        // lowercase + puluhan hasAny tiap refresh/search.
-        if (e.drawerCat >= 0) return e.drawerCat;
-        int cat = computeDrawerCategory(e);
-        e.drawerCat = cat;
-        return cat;
-    }
-
-    private int computeDrawerCategory(AppEntry e) {
-        String hay = (e.pkg + " " + e.label).toLowerCase(Locale.ROOT);
-        if (e.category == 0 || hasAny(hay, "game", "chess", "pokedaisy",
-                "sgame", "tencent.ig", "roblox", "minecraft", "genshin",
-                "pubg", "mobilelegends", "freefire", "com.fct.")) return 4;
-        if (e.category == 4 || hasAny(hay, "whatsapp", "telegram",
-                "nagram", "instagram", "facebook", "katana", "twitter",
-                "discord", "signal", "messenger", "trill", "tiktok",
-                "reddit", "snapchat", "wechat", "com.tencent.mm",
-                "fedilab", "mastodon", "threads", "line.android")) return 2;
-        if (e.category == 1 || e.category == 2 || e.category == 3
-                || e.category == 5 || hasAny(hay, "youtube", "newpipe",
-                "spotify", "music", "camera", "aperture", "gallery",
-                "photos", "aves", "video", "player", "netflix", "twitch",
-                "vlc", "podcast", "audio", "equalizer", "maxmpz")) return 3;
-        if (e.system) return 5;
-        return 6;
-    }
-
-
-    private void buildCategoryBubblesInternal() {
-        if (categoryBubblesRow == null || categoryBubblesScroll == null) {
-            return;
-        }
-        boolean show = prefInternal("smartBubbles", false) && !allApps.isEmpty();
-        categoryBubblesScroll.setVisibility(show ? View.VISIBLE : View.GONE);
-        categoryBubblesRow.removeAllViews();
-        if (!show) return;
-        Set<String> hidden = csvSetInternal("hidden");
-        String[] glyphs = {"", "", "◐", "▸", "✦", "⚙", "▦"};
-        // v1.38: satu pass untuk semua kategori (sebelumnya 5x).
-        int[] catCounts = new int[DRAWER_TABS.length];
-        for (AppEntry e : allApps) {
-            if (hidden.contains(e.key)) continue;
-            int cat = drawerCategory(e);
-            if (cat >= 2 && cat < catCounts.length) catCounts[cat]++;
-        }
-        for (int tab = 2; tab <= 6; tab++) {
-            int count = catCounts[tab];
-            if (count == 0) continue;
-            final int target = tab;
-            TextView chip = makeText(glyphs[tab] + " " + DRAWER_TABS[tab]
-                    + " " + count, 14, Color.WHITE, false);
-            chip.setShadowLayer(0, 0, 0, 0);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dpInternal(16), dpInternal(9), dpInternal(16), dpInternal(9));
-            chip.setMinHeight(dpInternal(44));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dpInternal(999));
-            bg.setColor(Color.argb(90, 10, 30, 36));
-            bg.setStroke(dpInternal(1), currentAccentColor());
-            chip.setBackground(bg);
-            chip.setContentDescription("Kategori " + DRAWER_TABS[tab]);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dpInternal(8);
-            chip.setOnClickListener(v -> {
-                drawerTab = target;
-                buildDrawerTabs();
-                filterDirty = true;
-                openDrawerInternal(false);
-            });
-            categoryBubblesRow.addView(chip, lp);
-        }
-    }
-
-    // Smart Search ala Smart Launcher: kalkulator + konverter
-    // satuan langsung di pencarian drawer, ketuk hasil untuk salin.
-    private String smartSearchResult(String raw) {
-        if (!prefInternal("smartCalc", true) || raw == null) return null;
-        String q = raw.trim().toLowerCase(Locale.ROOT);
-        if (q.length() < 3) return null;
-        String converted = convertUnits(q);
-        if (converted != null) return converted;
-        if (!q.matches("[0-9+\\-*/x×÷%^()., ]+")) return null;
-        if (!q.matches(".*[0-9].*") || !q.matches(".*[+\\-*/x×÷%^].*")) {
-            return null;
-        }
-        try {
-            String expr = q.replace(',', '.').replace('×', '*')
-                    .replace('÷', '/').replace('x', '*').replace(" ", "");
-            int[] pos = {0};
-            double value = parseExpr(expr, pos);
-            if (pos[0] != expr.length() || Double.isNaN(value)
-                    || Double.isInfinite(value)) return null;
-            return formatSmartNumber(value);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private static String formatSmartNumber(double v) {
-        if (Math.abs(v - Math.rint(v)) < 1e-9 && Math.abs(v) < 1e15) {
-            return String.format(Locale.US, "%,.0f", v).replace(',', '.');
-        }
-        String out = String.format(Locale.US, "%.6f", v);
-        out = out.replaceAll("0+$", "").replaceAll("\\.$", "");
-        return out.replace('.', ',');
-    }
-
-    private double parseExpr(String s, int[] pos) {
-        double v = parseTerm(s, pos);
-        while (pos[0] < s.length()
-                && (s.charAt(pos[0]) == '+' || s.charAt(pos[0]) == '-')) {
-            char op = s.charAt(pos[0]++);
-            double rhs = parseTerm(s, pos);
-            v = op == '+' ? v + rhs : v - rhs;
-        }
-        return v;
-    }
-
-    private double parseTerm(String s, int[] pos) {
-        double v = parseFactor(s, pos);
-        while (pos[0] < s.length()
-                && (s.charAt(pos[0]) == '*' || s.charAt(pos[0]) == '/')) {
-            char op = s.charAt(pos[0]++);
-            double rhs = parseFactor(s, pos);
-            v = op == '*' ? v * rhs : v / rhs;
-        }
-        return v;
-    }
-
-    private double parseFactor(String s, int[] pos) {
-        double v = parsePrimary(s, pos);
-        if (pos[0] < s.length() && s.charAt(pos[0]) == '^') {
-            pos[0]++;
-            v = Math.pow(v, parseFactor(s, pos));
-        }
-        return v;
-    }
-
-    private double parsePrimary(String s, int[] pos) {
-        if (pos[0] >= s.length()) throw new IllegalArgumentException();
-        char c = s.charAt(pos[0]);
-        double v;
-        if (c == '(') {
-            pos[0]++;
-            v = parseExpr(s, pos);
-            if (pos[0] >= s.length() || s.charAt(pos[0]) != ')') {
-                throw new IllegalArgumentException();
-            }
-            pos[0]++;
-        } else if (c == '-') {
-            pos[0]++;
-            v = -parsePrimary(s, pos);
-        } else if (c == '+') {
-            pos[0]++;
-            v = parsePrimary(s, pos);
-        } else {
-            int start = pos[0];
-            while (pos[0] < s.length()
-                    && (Character.isDigit(s.charAt(pos[0]))
-                            || s.charAt(pos[0]) == '.')) pos[0]++;
-            if (start == pos[0]) throw new IllegalArgumentException();
-            v = Double.parseDouble(s.substring(start, pos[0]));
-        }
-        if (pos[0] < s.length() && s.charAt(pos[0]) == '%') {
-            pos[0]++;
-            v /= 100.0;
-        }
-        return v;
-    }
-
-    private String convertUnits(String q) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "^(-?[0-9]+(?:[.,][0-9]+)?)\\s*([a-z°/]+)\\s*"
-                        + "(?:ke|to|->|=)\\s*([a-z°/]+)$").matcher(q);
-        if (!m.matches()) return null;
-        double value = Double.parseDouble(m.group(1).replace(',', '.'));
-        String from = m.group(2), to = m.group(3);
-        // Suhu khusus (bukan skala linear sederhana).
-        if (isTempUnit(from) && isTempUnit(to)) {
-            double celsius = from.startsWith("f") ? (value - 32) * 5.0 / 9.0
-                    : from.startsWith("k") ? value - 273.15 : value;
-            double out = to.startsWith("f") ? celsius * 9.0 / 5.0 + 32
-                    : to.startsWith("k") ? celsius + 273.15 : celsius;
-            return formatSmartNumber(out) + " " + to;
-        }
-        java.util.Map<String, Double> units = new java.util.HashMap<>();
-        // Panjang (meter), berat (gram), data (byte), kecepatan (km/jam)
-        units.put("mm", 0.001); units.put("cm", 0.01);
-        units.put("m", 1.0); units.put("km", 1000.0);
-        units.put("inci", 0.0254); units.put("inch", 0.0254);
-        units.put("in", 0.0254); units.put("kaki", 0.3048);
-        units.put("ft", 0.3048); units.put("yard", 0.9144);
-        units.put("mil", 1609.344); units.put("mi", 1609.344);
-        units.put("mg", 0.001); units.put("g", 1.0);
-        units.put("kg", 1000.0); units.put("ton", 1_000_000.0);
-        units.put("pon", 453.592); units.put("lb", 453.592);
-        units.put("ons", 100.0);
-        units.put("b", 1.0); units.put("kb", 1024.0);
-        units.put("mb", 1024.0 * 1024); units.put("gb", 1024.0 * 1024 * 1024);
-        units.put("tb", 1024.0 * 1024 * 1024 * 1024);
-        units.put("kmh", 1.0); units.put("mph", 1.609344);
-        Double f = units.get(from), t = units.get(to);
-        if (f == null || t == null) return null;
-        // Hanya konversi dalam jenis yang sama (panjang/berat/
-        // data/kecepatan); meter ke kg ditolak, bukan hasil ngawur.
-        if (!unitGroup(from).equals(unitGroup(to))) return null;
-        return formatSmartNumber(value * f / t) + " " + to;
-    }
-
-    private static String unitGroup(String u) {
-        switch (u) {
-            case "mm": case "cm": case "m": case "km": case "inci":
-            case "inch": case "in": case "kaki": case "ft":
-            case "yard": case "mil": case "mi":
-                return "panjang";
-            case "mg": case "g": case "kg": case "ton": case "pon":
-            case "lb": case "ons":
-                return "berat";
-            case "b": case "kb": case "mb": case "gb": case "tb":
-                return "data";
-            case "kmh": case "mph":
-                return "kecepatan";
-            default:
-                return "?";
-        }
-    }
-
-    private static boolean isTempUnit(String u) {
-        return u.equals("c") || u.equals("°c") || u.equals("f")
-                || u.equals("°f") || u.equals("k");
-    }
 
     private boolean lockDesktopInternal() { return prefInternal("lockDesktop", false); }
 
@@ -5944,15 +4785,15 @@ public class MainActivity extends Activity
             iconRefreshScheduled = false;
             // Hanya permukaan yang terlihat; yang lain bind ulang
             // saat ditampilkan lagi (finishSettle/openDrawer).
-            if (drawerOpen) {
-                if (drawerGrid != null) {
-                    for (int i = 0; i < drawerGrid.getChildCount(); i++) {
-                        drawerGrid.getChildAt(i).invalidate();
+            if (drawerController.isOpen()) {
+                if (drawerController.grid() != null) {
+                    for (int i = 0; i < drawerController.grid().getChildCount(); i++) {
+                        drawerController.grid().getChildAt(i).invalidate();
                     }
                 }
-                if (suggestionsRow != null) {
-                    for (int i = 0; i < suggestionsRow.getChildCount(); i++) {
-                        suggestionsRow.getChildAt(i).invalidate();
+                if (drawerController.suggestionsRow() != null) {
+                    for (int i = 0; i < drawerController.suggestionsRow().getChildCount(); i++) {
+                        drawerController.suggestionsRow().getChildAt(i).invalidate();
                     }
                 }
             } else {
@@ -6073,7 +4914,7 @@ public class MainActivity extends Activity
         }
     }
 
-    private View makeIconCell(AppEntry e, int sizeDp) {
+    @Override public View makeIconCell(AppEntry e, int sizeDp) {
         IconCellView cell = new IconCellView(this);
         cell.bind(e, sizeDp);
         cell.setOnClickListener(v -> launch(e, v));
@@ -6081,32 +4922,6 @@ public class MainActivity extends Activity
         return cell;
     }
 
-    /** Tinggi grid drawer = isi penuh; yang scroll ScrollView di luarnya. */
-    private void updateDrawerGridHeight() {
-        if (drawerGrid == null) return;
-        int cols = Math.max(1, drawerColumnCount());
-        int rows = (filtered.size() + cols - 1) / cols;
-        int cellH = drawerIconSizeDp() + (prefInternal("drawerLabels", false) ? 34 : 12);
-        // Hitung dalam px, bukan dp: dpInternal(74)+dpInternal(26) membulat ke atas
-        // per baris, sedangkan dpInternal(rows*100) tidak, selisihnya menumpuk
-        // ~10dp di 28 baris dan baris terakhir ter-clip GridView
-        // (penyebab ikon bawah kepotong yang tersisa). +10dp aman.
-        ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
-        int heightPx = rows == 0 ? 0
-                : rows * dpInternal(cellH) + (rows - 1) * dpInternal(26) + dpInternal(10);
-        if (lp.height != heightPx) {
-            lp.height = heightPx;
-            drawerGrid.setLayoutParams(lp);
-        }
-    }
-
-    private void applyDrawerLayoutInternal() {
-        drawerGrid.setNumColumns(drawerColumnCount());
-        drawerAdapter.iconSizeDp = drawerIconSizeDp();
-        drawerAdapter.notifyDataSetChanged();
-        updateDrawerGridHeight();
-        refreshSuggestions();
-    }
 
     private static class Holder {
         AppEntry entry;
@@ -6264,7 +5079,7 @@ public class MainActivity extends Activity
         }
     }
 
-    private void launch(AppEntry e, View from) {
+    @Override public void launch(AppEntry e, View from) {
         try {
             Intent intent = new Intent(Intent.ACTION_MAIN);
             intent.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -6278,7 +5093,7 @@ public class MainActivity extends Activity
             }
             startActivity(intent, opts);
             recordLaunch(e.key);
-            closeDrawer();
+            drawerController.closeDrawer();
         } catch (Exception ex) {
             Toast.makeText(this, "Tidak bisa membuka " + e.label, Toast.LENGTH_SHORT).show();
         }
@@ -6588,8 +5403,8 @@ public class MainActivity extends Activity
                 }
             }
             recordLaunch(launchKey);
-            hideKeyboard();
-            closeDrawer();
+            drawerController.hideKeyboard();
+            drawerController.closeDrawer();
         } catch (Exception ex) {
             toast("Shortcut tidak bisa dibuka");
         }
@@ -6671,8 +5486,8 @@ public class MainActivity extends Activity
                 if (hidden.contains(e.key)) hidden.remove(e.key);
                 else hidden.add(e.key);
                 putCsv("hidden", hidden);
-                filterDirty = true;
-                applyFilterInternal();
+                drawerController.markFilterDirty();
+                drawerController.applyFilter();
                 refreshHomeViews();
                 toast(hidden.contains(e.key)
                         ? e.label + " disembunyikan"
@@ -6875,8 +5690,8 @@ public class MainActivity extends Activity
         dragEntry = e;
         dragCancelAction = () -> finishExternalDrag(rawX, rawY, false);
         externalHoverZone = 0;
-        closeDrawer();
-        hideKeyboard();
+        drawerController.closeDrawer();
+        drawerController.hideKeyboard();
 
         externalDragOverlay = new FrameLayout(this);
         externalDragOverlay.setAlpha(0f);
@@ -7407,7 +6222,7 @@ public class MainActivity extends Activity
                             Toast.LENGTH_SHORT).show();
                 }
                 break;
-            case 1: openDrawerInternal(false); break;
+            case 1: drawerController.openDrawer(false); break;
             case 2: settingsScreens.chooseIconPack(); break;
             case 3: setFreeDrag(!freeDrag()); break;
             case 4: settingsScreens.chooseClockStyle(); break;
@@ -7452,8 +6267,8 @@ public class MainActivity extends Activity
                         if (checked[i]) next.add(entries.get(i).key);
                     }
                     putCsv("hidden", next);
-                    filterDirty = true;
-                    applyFilterInternal();
+                    drawerController.markFilterDirty();
+                    drawerController.applyFilter();
                     refreshHomeViews();
                     toast(next.size() + " aplikasi disembunyikan");
                     if (settingsScreens.isOpen() && "drawer".equals(settingsScreens.category())) {
@@ -7463,8 +6278,8 @@ public class MainActivity extends Activity
                 .setNegativeButton("Batal", null)
                 .setNeutralButton("Tampilkan semua", (d, w) -> {
                     putCsv("hidden", new LinkedHashSet<>());
-                    filterDirty = true;
-                    applyFilterInternal();
+                    drawerController.markFilterDirty();
+                    drawerController.applyFilter();
                     refreshHomeViews();
                     toast("Semua aplikasi ditampilkan");
                 })
@@ -7504,11 +6319,11 @@ public class MainActivity extends Activity
         // bila daftar aplikasi belum termuat, loadAppsAsync
         // memigrasi saat daftar tiba.
         migrateIdentityKeys(allApps);
-        drawerTab = 0;
+        drawerController.resetTab();
         refreshAmbientColorInternal();
-        buildDrawerTabs();
-        buildCategoryBubblesInternal();
-        filterDirty = true;
+        drawerController.buildDrawerTabs();
+        drawerController.buildCategoryBubbles();
+        drawerController.markFilterDirty();
         homePage = 0;
         if (folderOpen) closeFolder(false);
         updatePageDotsInternal();
@@ -7559,7 +6374,7 @@ public class MainActivity extends Activity
     @Override public void setAmbientColor(int c) { ambientColor = c; }
     @Override public String gestureActionLabel(String a) { return labelForGestureAction(a); }
     @Override public String weatherStatusLabel() { return currentWeatherStatusLabel(); }
-    @Override public boolean hasPerm(String perm) { return hasPermission(perm); }
+    @Override public boolean hasPerm(String perm) { return drawerController.hasPermission(perm); }
     @Override public Set<String> csvSet(String key) { return csvSetInternal(key); }
     @Override public int allAppsSize() { return allApps.size(); }
     @Override public int currentHomePage() { return homePage; }
@@ -7580,7 +6395,7 @@ public class MainActivity extends Activity
     @Override public void applyRefreshRate() { applyRefreshRateInternal(); }
     @Override public void loadAppsAsync() { loadAppsAsyncInternal(); }
     @Override public void refreshAmbientColor() { refreshAmbientColorInternal(); }
-    @Override public void buildCategoryBubbles() { buildCategoryBubblesInternal(); }
+    @Override public void buildCategoryBubbles() { drawerController.buildCategoryBubbles(); }
     @Override public void rebuildHomeCanvas() { rebuildHomeCanvasInternal(); }
     @Override public void setHomePage(int page, boolean animate) { setHomePageInternal(page, animate); }
     @Override public void createFolderDialog(AppEntry include, int page) { showCreateFolderDialog(include, page); }
@@ -7589,17 +6404,17 @@ public class MainActivity extends Activity
     @Override public void resetHomePage() { homePage = 0; }
     @Override public void deleteAllWidgets() { widgetController.deleteAllWidgets(); }
     @Override public void setSnapAnimate(boolean on) { snapAnimate = on; }
-    @Override public void markFilterDirty() { filterDirty = true; }
-    @Override public void applyFilter() { applyFilterInternal(); }
-    @Override public void applyDrawerLayout() { applyDrawerLayoutInternal(); }
+    @Override public void markFilterDirty() { drawerController.markFilterDirty(); }
+    @Override public void applyFilter() { drawerController.applyFilter(); }
+    @Override public void applyDrawerLayout() { drawerController.applyDrawerLayout(); }
     @Override public void applyGlanceVisibility() { applyGlanceVisibilityInternal(); }
     @Override public void applyDockSearchVisibility() { applyDockSearchVisibilityInternal(); }
     @Override public void tickClock() { tickClockInternal(); }
     @Override public void requestWeatherPerm() { requestWeatherPermission(); }
     @Override public void refreshWeather(boolean force) { refreshWeatherInternal(force); }
     @Override public void refreshGlanceNow() { refreshGlanceNowInternal(); }
-    @Override public void requestSearchPerms(boolean contacts) { requestSearchPermissions(contacts); }
-    @Override public void openDrawer(boolean focusSearch) { openDrawerInternal(focusSearch); }
+    @Override public void requestSearchPerms(boolean contacts) { drawerController.requestSearchPermissions(contacts); }
+    @Override public void openDrawer(boolean focusSearch) { drawerController.openDrawer(focusSearch); }
     @Override public void showWidgetPicker(int page) { widgetController.showPicker(page); }
     @Override public void showWidgetMenu(WidgetController.WidgetItem item) { widgetController.showMenu(item); }
     @Override public void folderMenu(String folderId) { showFolderMenu(folderId); }
@@ -7628,6 +6443,24 @@ public class MainActivity extends Activity
         for (Folder f : loadFolders()) if (f.page == page) n++;
         return n;
     }
+
+    // DrawerController.Host (Fase 0.2 langkah 4); activity/prefs/
+    // handler/dp/text/toast/accentColor/drawerCols/drawerIconDp/
+    // csvSet/pref/iconExecutor/settingsScreens/tickClock/
+    // refreshWallpaperBlur/rebuildHomeCanvas/refreshWeather/
+    // refreshGlanceNow di atas juga memenuhi interface ini.
+    @Override public List<AppEntry> allApps() { return allApps; }
+    @Override public List<AppEntry> filtered() { return filtered; }
+    @Override public BaseAdapter createDrawerAdapter(List<AppEntry> items) {
+        drawerAdapter = new AppAdapter(items, false, 62);
+        return drawerAdapter;
+    }
+    @Override public void configureDrawerAdapter(int iconSizeDp) {
+        if (drawerAdapter != null) drawerAdapter.iconSizeDp = iconSizeDp;
+    }
+    @Override public LinearLayout homeView() { return home; }
+    @Override public boolean isHomeMenuOpen() { return homeMenuOpen; }
+    @Override public void rebindDock() { rebindDockInPlace(); }
 
 
 
@@ -7658,172 +6491,6 @@ public class MainActivity extends Activity
     }
 
 
-    private int drawerTravel() {
-        int h = home != null && home.getHeight() > 0 ? home.getHeight()
-                : getResources().getDisplayMetrics().heightPixels;
-        return h;
-    }
-
-    /** Progress drawer 0 (tertutup) .. 1 (terbuka penuh). */
-    private float drawerProgress() {
-        int travel = Math.max(1, drawerTravel());
-        float p = 1f - drawer.getTranslationY() / travel;
-        return Math.max(0f, Math.min(1f, p));
-    }
-
-    /** Efek Lawnchair selama drawer bergerak: home mengecil + memudar. */
-    private void applyDrawerProgress() {
-        float p = drawerProgress();
-        if (Math.abs(p - lastDrawerProgress) < 0.0015f) return;
-        lastDrawerProgress = p;
-        if (home != null) {
-            float scale = 1f - 0.035f * p;
-            home.setScaleX(scale);
-            home.setScaleY(scale);
-            home.setAlpha(1f - 0.18f * p);
-        }
-        // Tanpa alpha drawer: layer besar full-screen mahal di 120Hz.
-        updateWallpaperBlur();
-    }
-
-    private void prepareDrawerOpen() {
-        // Rebuild saran/layout hanya bila data berubah, supaya frame
-        // pertama animasi/drag tidak hitch di 120Hz.
-        if (drawerDirty) {
-            applyDrawerLayoutInternal();
-            drawerDirty = false;
-        }
-        suggestionsRow.setVisibility(prefInternal("suggestions", true)
-                && (!prefInternal("drawerTabs", true) || drawerTab == 0)
-                && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
-        applyFilterInternal();
-        if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
-        drawer.setVisibility(View.VISIBLE);
-        if (home != null) home.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-    }
-
-    /**
-     * Settle drawer ke terbuka/tertutup seperti Lawnchair: durasi
-     * mengikuti sisa jarak + kecepatan lemparan jari, kurva emphasized
-     * (cepat di awal, melambat halus di akhir), transform GPU saja.
-     */
-    private void settleDrawer(boolean open, float velocity) {
-        drawerDragging = false;
-        drawerOpen = open;
-        final int gen = ++drawerAnimGen;
-        drawerSettling = true;
-        float target = open ? 0f : drawerTravel();
-        float distance = Math.abs(target - drawer.getTranslationY());
-        if (!prefInternal("drawerAnim", true) || distance < 1f) {
-            drawer.animate().cancel();
-            drawer.setTranslationY(target);
-            applyDrawerProgress();
-            drawerSettling = false;
-            finishSettle(open);
-            return;
-        }
-        float speed = Math.max(1.4f, Math.abs(velocity)); // px/ms
-        long duration = (long) Math.max(150,
-                Math.min(320, distance / speed));
-        drawer.animate().cancel();
-        if (home != null) home.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        drawer.animate().translationY(target)
-                .setDuration(duration)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
-                .setUpdateListener(a -> applyDrawerProgress())
-                .withEndAction(() -> {
-                    if (gen == drawerAnimGen && !drawerDragging) {
-                        drawerSettling = false;
-                        finishSettle(open);
-                    }
-                })
-                .start();
-    }
-
-    private void finishSettle(boolean open) {
-        drawerOpen = open;
-        updateWallpaperBlur();
-        lastDrawerProgress = -1f;
-        if (home != null && !homeMenuOpen) home.setLayerType(View.LAYER_TYPE_NONE, null);
-        if (open) {
-            drawer.setTranslationY(0f);
-            drawer.setAlpha(1f);
-            applyDrawerProgress();
-        } else {
-            drawer.setVisibility(View.GONE);
-            drawer.setTranslationY(0f);
-            drawer.setAlpha(1f);
-            if (home != null) {
-                home.setScaleX(1f);
-                home.setScaleY(1f);
-                home.setAlpha(1f);
-            }
-            if (!searchBox.getText().toString().isEmpty()) searchBox.setText("");
-            rebuildHomeCanvasInternal();
-            rebindDockInPlace();
-            tickClockInternal();
-        }
-    }
-
-    private void openDrawerInternal(boolean focusSearch) {
-        updateWallpaperBlur();
-        if (drawerOpen && !drawerDragging && !drawerSettling) return;
-        boolean wasGone = drawer.getVisibility() != View.VISIBLE;
-        drawerOpen = true;
-        updateWallpaperBlur();
-        if (wasGone) prepareDrawerOpen();
-        if (prefInternal("drawerAnim", true)) {
-            if (wasGone) drawer.setTranslationY(drawerTravel());
-            applyDrawerProgress();
-            settleDrawer(true, 3.2f);
-        } else {
-            drawer.setTranslationY(0f);
-            applyDrawerProgress();
-            finishSettle(true);
-        }
-        if (focusSearch) showKeyboard();
-    }
-
-    private void closeDrawer() {
-        if (drawer.getVisibility() != View.VISIBLE) {
-            drawerOpen = false;
-            drawerDragging = false;
-            return;
-        }
-        hideKeyboard();
-        if (webSuggestBox != null) webSuggestBox.setVisibility(View.GONE);
-        if (localSearchBox != null) localSearchBox.setVisibility(View.GONE);
-        settleDrawer(false, 3.6f);
-    }
-
-    /** Mulai drag drawer mengikuti jari dari posisi saat ini. */
-    private void beginDrawerDrag(float dy) {
-        drawerAnimGen++;
-        drawerSettling = false;
-        drawer.animate().cancel();
-        drawerDragWasOpen = drawer.getVisibility() == View.VISIBLE
-                && drawerProgress() > 0.85f;
-        if (drawer.getVisibility() != View.VISIBLE) {
-            prepareDrawerOpen();
-            drawer.setTranslationY(drawerTravel());
-        }
-        drawerOpen = true;
-        drawerDragging = true;
-        dragStartDy = dy;
-        dragBaseTranslation = drawer.getTranslationY();
-        applyDrawerProgress();
-    }
-
-    private void dragDrawerTo(float dy) {
-        float t = dragBaseTranslation + (dy - dragStartDy);
-        t = Math.max(0f, Math.min(drawerTravel(), t));
-        drawer.setTranslationY(t);
-        applyDrawerProgress();
-    }
-
-    private boolean drawerAtTop() {
-        return drawerScroll == null || drawerScroll.getScrollY() <= 0;
-    }
 
     /**
      * Swipe vertikal dideteksi di level Activity, jadi jalan dari mana pun
@@ -7840,8 +6507,8 @@ public class MainActivity extends Activity
         }
         // Baris saran hanya ada di drawer: koordinat lamanya jangan
         // memblokir tekan lama beranda saat drawer tertutup.
-        ViewGroup[] groups = drawerOpen
-                ? new ViewGroup[]{homeCanvas, dockRow, suggestionsRow}
+        ViewGroup[] groups = drawerController.isOpen()
+                ? new ViewGroup[]{homeCanvas, dockRow, drawerController.suggestionsRow()}
                 : new ViewGroup[]{homeCanvas, dockRow};
         for (ViewGroup g : groups) {
             if (g == null || g.getVisibility() != View.VISIBLE) continue;
@@ -7881,10 +6548,10 @@ public class MainActivity extends Activity
                 if (statsDragging) {
                     settleStats(statsProgress() > 0.35f, 2.2f);
                 }
-                if (drawerDragging) {
-                    settleDrawer(drawerProgress() > 0.35f, 2.2f);
+                if (drawerController.isDragging()) {
+                    drawerController.settleDrawer(drawerController.drawerProgress() > 0.35f, 2.2f);
                 }
-                widgetController.setTouchActive(!drawerOpen && !statsOpen
+                widgetController.setTouchActive(!drawerController.isOpen() && !statsOpen
                         && widgetController.hitsWidget(ev));
                 downX = ev.getX();
                 downY = ev.getY();
@@ -7897,10 +6564,10 @@ public class MainActivity extends Activity
                 longPressFired = false;
                 handler.removeCallbacks(longPressRunnable);
                 // Input tanpa buffering: drag terasa 1:1 di 120Hz.
-                if (drawerOpen && drawer != null) drawer.requestUnbufferedDispatch(ev);
+                if (drawerController.isOpen() && drawerController.drawerView() != null) drawerController.drawerView().requestUnbufferedDispatch(ev);
                 else if (statsOpen && statsPage != null) statsPage.requestUnbufferedDispatch(ev);
                 else if (home != null) home.requestUnbufferedDispatch(ev);
-                if (!drawerOpen && !statsOpen && !settingsScreens.isOpen() && prefInternal("gestureLongPress", true)
+                if (!drawerController.isOpen() && !statsOpen && !settingsScreens.isOpen() && prefInternal("gestureLongPress", true)
                         && !hitsAppCell(ev)) {
                     handler.postDelayed(longPressRunnable,
                             prefs.getInt("longPressMs", 450));
@@ -7960,8 +6627,8 @@ public class MainActivity extends Activity
                     dragStatsTo(dx);
                     return true;
                 }
-                if (drawerDragging) {
-                    dragDrawerTo(dy);
+                if (drawerController.isDragging()) {
+                    drawerController.dragDrawerTo(dy);
                     return true;
                 }
                 if (swipeHandled) return true;
@@ -7969,7 +6636,7 @@ public class MainActivity extends Activity
                 // geser kanan di statistik = kembali, mengikuti jari.
                 boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
                 // Halaman 2 -> geser kanan kembali halaman 1.
-                if (horizontal && !drawerOpen && !statsOpen
+                if (horizontal && !drawerController.isOpen() && !statsOpen
                         && homePage == 1 && dx > dpInternal(56)) {
                     setHomePageInternal(0, true);
                     swipeHandled = true;
@@ -7978,7 +6645,7 @@ public class MainActivity extends Activity
                 }
                 // Halaman 1 -> geser kiri halaman 2 dulu; dari
                 // halaman 2 geser kiri lagi baru Statistik.
-                if (horizontal && !drawerOpen && !statsOpen
+                if (horizontal && !drawerController.isOpen() && !statsOpen
                         && homePage == 0 && dx < -dpInternal(56)
                         && "stats".equals(prefs.getString(
                                 "gestureSwipeLeftAction", "stats"))) {
@@ -7989,7 +6656,7 @@ public class MainActivity extends Activity
                 }
                 // Geser kanan dari beranda: aksi pilihan user
                 // (default pencarian aplikasi).
-                if (horizontal && !drawerOpen && !statsOpen && dx > dpInternal(56)
+                if (horizontal && !drawerController.isOpen() && !statsOpen && dx > dpInternal(56)
                         && prefInternal("gestureSwipeRight", true)) {
                     performGestureAction(prefs.getString(
                             "gestureSwipeRightAction", "none"));
@@ -7998,7 +6665,7 @@ public class MainActivity extends Activity
                     return true;
                 }
                 // Geser kiri selain Statistik: tunggu ambang, lalu aksi.
-                if (horizontal && !drawerOpen && !statsOpen && dx < -dpInternal(56)
+                if (horizontal && !drawerController.isOpen() && !statsOpen && dx < -dpInternal(56)
                         && !"stats".equals(prefs.getString(
                                 "gestureSwipeLeftAction", "stats"))) {
                     performGestureAction(prefs.getString(
@@ -8007,7 +6674,7 @@ public class MainActivity extends Activity
                     sendCancel(ev);
                     return true;
                 }
-                if (horizontal && !drawerOpen && prefInternal("drawerAnim", true)) {
+                if (horizontal && !drawerController.isOpen() && prefInternal("drawerAnim", true)) {
                     if (!statsOpen && homePage == 1 && dx < -dpInternal(10)
                             && "stats".equals(prefs.getString(
                                     "gestureSwipeLeftAction", "stats"))) {
@@ -8025,7 +6692,7 @@ public class MainActivity extends Activity
                         return true;
                     }
                 }
-                if (horizontal && !drawerOpen && !prefInternal("drawerAnim", true)
+                if (horizontal && !drawerController.isOpen() && !prefInternal("drawerAnim", true)
                         && Math.abs(dx) > dpInternal(56)) {
                     if (!statsOpen && dx < 0) {
                         if (homePage == 0 && "stats".equals(prefs.getString(
@@ -8044,18 +6711,18 @@ public class MainActivity extends Activity
                 if (!vertical) break;
                 // Buka drawer: drag mengikuti jari sejak slop kecil,
                 // seperti Lawnchair, bukan menunggu ambang besar.
-                if (!drawerOpen && !statsOpen && dy < -dpInternal(10)
+                if (!drawerController.isOpen() && !statsOpen && dy < -dpInternal(10)
                         && prefInternal("gestureSwipeUp", true)
                         && prefInternal("drawerAnim", true)) {
-                    beginDrawerDrag(dy);
-                    dragDrawerTo(dy);
+                    drawerController.beginDrawerDrag(dy);
+                    drawerController.dragDrawerTo(dy);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
                 }
-                if (!drawerOpen && !statsOpen && dy < -dpInternal(48)
+                if (!drawerController.isOpen() && !statsOpen && dy < -dpInternal(48)
                         && prefInternal("gestureSwipeUp", true)) {
-                    openDrawerInternal(false);
+                    drawerController.openDrawer(false);
                     swipeHandled = true;
                     sendCancel(ev);
                     return true;
@@ -8063,24 +6730,24 @@ public class MainActivity extends Activity
                 // Tutup drawer: tarik ke bawah saat di paling atas.
                 // Tarikan kecil lalu lepas = kembali terbuka (settle),
                 // jadi tidak sensitif seperti keluhan sebelumnya.
-                if (drawerOpen && dy > dpInternal(10) && drawerAtTop()
+                if (drawerController.isOpen() && dy > dpInternal(10) && drawerController.drawerAtTop()
                         && prefInternal("drawerAnim", true)) {
-                    if (searchActive()) {
+                    if (drawerController.searchActive()) {
                         if (dy > dpInternal(24)) {
-                            cancelSearch();
+                            drawerController.cancelSearch();
                             swipeHandled = true;
                             sendCancel(ev);
                             return true;
                         }
                     } else {
-                        beginDrawerDrag(dy);
-                        dragDrawerTo(dy);
+                        drawerController.beginDrawerDrag(dy);
+                        drawerController.dragDrawerTo(dy);
                         swipeHandled = true;
                         sendCancel(ev);
                         return true;
                     }
                 }
-                if (!drawerOpen && !statsOpen && dy > dpInternal(48)
+                if (!drawerController.isOpen() && !statsOpen && dy > dpInternal(48)
                         && prefInternal("gestureSwipeDown", true)
                         && downY < home.getHeight() * 0.4f) {
                     expandNotifications();
@@ -8094,7 +6761,7 @@ public class MainActivity extends Activity
                 if (widgetController.isTouchActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
                 handler.removeCallbacks(longPressRunnable);
-                if (!drawerOpen && !statsOpen
+                if (!drawerController.isOpen() && !statsOpen
                         && ev.getPointerCount() >= 2) {
                     // Gestur cubit / dua jari ala Nova di beranda.
                     multiActive = true;
@@ -8111,9 +6778,9 @@ public class MainActivity extends Activity
                     swipeHandled = false;
                     return true;
                 }
-                if (drawerDragging) {
-                    settleDrawer(drawerProgress()
-                            > (drawerDragWasOpen ? 0.65f : 0.28f), 2.2f);
+                if (drawerController.isDragging()) {
+                    drawerController.settleDrawer(drawerController.drawerProgress()
+                            > (drawerController.dragWasOpen() ? 0.65f : 0.28f), 2.2f);
                     swipeHandled = false;
                     return true;
                 }
@@ -8158,21 +6825,19 @@ public class MainActivity extends Activity
                     longPressFired = false;
                     return true;
                 }
-                if (drawerDragging) {
+                if (drawerController.isDragging()) {
                     // Keputusan dari kecepatan lemparan + progress,
                     // sama seperti fling Lawnchair.
                     boolean open;
                     if (velocityY < -0.35f) open = true;
                     else if (velocityY > 0.35f) open = false;
-                    else open = drawerProgress()
-                            > (drawerDragWasOpen ? 0.65f : 0.28f);
+                    else open = drawerController.drawerProgress()
+                            > (drawerController.dragWasOpen() ? 0.65f : 0.28f);
                     if (!open) {
-                        hideKeyboard();
-                        if (webSuggestBox != null) {
-                            webSuggestBox.setVisibility(View.GONE);
-                        }
+                        drawerController.hideKeyboard();
+                        drawerController.hideWebSuggestions();
                     }
-                    settleDrawer(open, Math.abs(velocityY) + 1.2f);
+                    drawerController.settleDrawer(open, Math.abs(velocityY) + 1.2f);
                     swipeHandled = false;
                     longPressFired = false;
                     return true;
@@ -8306,11 +6971,11 @@ public class MainActivity extends Activity
         refreshAmbientColorInternal();
         maybeRefreshWeather();
         tickClockInternal();
-        if (!allApps.isEmpty() && !drawerOpen) {
+        if (!allApps.isEmpty() && !drawerController.isOpen()) {
             refreshBadgeViews();
             if (prefInternal("dockAuto", true)) {
                 refreshDockViews();
-                refreshSuggestions();
+                drawerController.refreshSuggestions();
             }
         }
     }
@@ -8327,7 +6992,7 @@ public class MainActivity extends Activity
             rebuildHomeCanvasInternal();
         }
         closeStats();
-        closeDrawer();
+        drawerController.closeDrawer();
         // Tekan Home dari drawer/statistik: segarkan jam sekarang,
         // jangan tunggu tick terjadwal (detik Mono bisa basi).
         // Settle async juga tick di finishSettle/finishStatsSettle;
@@ -8344,8 +7009,8 @@ public class MainActivity extends Activity
             if (settingsScreens.category() != null) settingsScreens.showSettingsList();
             else settingsScreens.closeSettings();
         } else if (statsOpen) closeStats();
-        else if (drawerOpen && searchActive()) cancelSearch();
-        else if (drawerOpen) closeDrawer();
+        else if (drawerController.isOpen() && drawerController.searchActive()) drawerController.cancelSearch();
+        else if (drawerController.isOpen()) drawerController.closeDrawer();
         else if (homePage == 1) setHomePageInternal(0, true);
     }
 
