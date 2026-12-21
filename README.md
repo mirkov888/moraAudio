@@ -555,3 +555,29 @@ tanpa file itu jatuh ke tema global. Hanya cache ikon
 aplikasi yang berubah yang dibuang (iconVersion per entri,
 cache 24MB tetap). Kunci desktop mengunci dialog Ubah.
 Belum diuji di HP.
+
+v1.52: Fase 1.3, pin shortcut ke beranda (branch
+mora-launcher-fitur). Di menu tekan lama aplikasi, baris
+shortcut kini punya tombol pin (＋/✓) dan tekan lama baris
+membuka dialog yang sama: pin ke halaman 1 atau 2, atau
+pindah/hapus bila sudah terpin (asumsi penyederhanaan: menu
+pin, bukan seret dari menu). Permintaan pin dari aplikasi
+lain (ACTION_CONFIRM_PIN_SHORTCUT) ditangani dengan dialog
+konfirmasi pilih halaman; Batal tidak accept dan tidak
+menyimpan apa pun. Sel shortcut di beranda memakai ikon
+shortcut + badge kecil ikon aplikasi asal, ketuk menjalankan,
+tekan lama menu Buka/Pindah halaman/Hapus, tekan lama +
+geser drag bebas dengan zona Remove saja. Shortcut yang
+tidak lagi valid (aplikasi dicopot/shortcut dihapus/nonaktif)
+tampil redup dengan label tersimpan dan tetap bisa dihapus;
+bila Mora bukan launcher bawaan, menu aplikasi menampilkan
+catatan jujur dan ketuk sel memberi toast yang sama. Data di
+pref pinnedShortcuts (id lokal, paket, id shortcut + label
+base64url, halaman) ikut backup dengan whitelist Java + Rust
+dan test di kedua sisi; posisi bebas memakai homePos/homePos2
+token shortcut_<id>, backup lama tanpa pinnedShortcuts tetap
+bisa direstore. Pin/hapus/restore menyinkronkan set terpin ke
+sistem (LauncherApps.pinShortcuts) supaya shortcut dinamis
+tidak hilang. Kunci desktop mengunci pin/pindah/hapus.
+Reset beranda ikut menghapus shortcut terpin. Belum diuji
+di HP.

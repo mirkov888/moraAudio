@@ -436,7 +436,8 @@ final class SettingsScreens {
                     host.prefs().edit().remove("appWidgets")
                             .remove("pinned").remove("pinned2")
                             .remove("dock").remove("homePos")
-                            .remove("homePos2").remove("folders").apply();
+                            .remove("homePos2").remove("folders")
+                            .remove("pinnedShortcuts").apply();
                     host.resetHomePage();
                     host.updatePageDots();
                     host.ensureDefaults(); host.refreshHome(); host.toast("Beranda direset");
@@ -711,7 +712,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.51 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.52 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

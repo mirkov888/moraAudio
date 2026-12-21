@@ -410,6 +410,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("ambientAccent", 'b'), ("smartBubbles", 'b'), ("smartCalc", 'b'),
     ("drawerScrubber", 'b'), ("drawerScrubberSide", 'i'),
     ("appCustom", 's'),
+    ("pinnedShortcuts", 's'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -476,10 +477,18 @@ fn valid_app_key_token(t: &str) -> bool {
 /// decode manual supaya validator Rust sama ketatnya dengan Java
 /// (UTF-8 valid, maks 40 karakter, tanpa karakter kontrol).
 fn decode_custom_label(encoded: &str) -> Option<String> {
+    decode_b64_text(encoded, 40, 160, true)
+}
+
+/// Teks base64url tanpa padding (label custom + shortcut terpin):
+/// UTF-8 valid, batas karakter/byte, tanpa karakter kontrol.
+fn decode_b64_text(encoded: &str, max_chars: usize,
+        max_bytes: usize, allow_empty: bool) -> Option<String> {
     if encoded.is_empty() {
-        return Some(String::new());
+        return if allow_empty { Some(String::new()) } else { None };
     }
-    if encoded.len() > 220 || encoded.len() % 4 == 1 {
+    if encoded.len() > (max_bytes + 2) / 3 * 4 + 4
+            || encoded.len() % 4 == 1 {
         return None;
     }
     let val = |c: u8| -> Option<u32> {
@@ -521,11 +530,11 @@ fn decode_custom_label(encoded: &str) -> Option<String> {
         }
         _ => return None,
     }
-    if out.len() > 160 {
+    if out.len() > max_bytes {
         return None;
     }
     let label = String::from_utf8(out).ok()?;
-    if label.is_empty() || label.chars().count() > 40
+    if label.is_empty() || label.chars().count() > max_chars
             || label.chars().any(|c| c.is_control()) {
         return None;
     }
@@ -563,6 +572,45 @@ fn validate_app_custom(value: &str) -> Option<String> {
         }
         decode_custom_label(f[2])?;
         if f[1].is_empty() && f[2].is_empty() {
+            return None;
+        }
+    }
+    Some(value.to_string())
+}
+
+/// Format sama dengan CoreLogic.validatePinnedShortcuts di Java:
+/// record ';', field idLokal|pkg|shortcutIdB64|labelB64|halaman.
+/// Posisi bebas ikut homePos/homePos2 (token shortcut_<id>).
+fn validate_pinned_shortcuts(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return Some(value.to_string());
+    }
+    let records: Vec<&str> = value.split(';').collect();
+    if records.len() > 128 {
+        return None;
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut shortcuts = std::collections::HashSet::new();
+    for rec in records {
+        let f: Vec<&str> = rec.split('|').collect();
+        if f.len() != 5 {
+            return None;
+        }
+        if f[0].is_empty() || f[0].chars().count() > 32
+                || !f[0].chars().all(|c| c.is_ascii_alphanumeric()
+                    || c == '_')
+                || !ids.insert(f[0]) {
+            return None;
+        }
+        if !valid_pkg_token(f[1]) {
+            return None;
+        }
+        let shortcut_id = decode_b64_text(f[2], 256, 1024, false)?;
+        if !shortcuts.insert(format!("{}\0{}", f[1], shortcut_id)) {
+            return None;
+        }
+        decode_b64_text(f[3], 80, 320, false)?;
+        if f[4] != "0" && f[4] != "1" {
             return None;
         }
     }
@@ -663,6 +711,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
             Some(value.to_string())
         }
         "appCustom" => validate_app_custom(value),
+        "pinnedShortcuts" => validate_pinned_shortcuts(value),
         "iconPackPkg" => {
             if value.is_empty() || valid_pkg_token(value) {
                 Some(value.to_string())
@@ -981,6 +1030,29 @@ mod tests {
             .starts_with("ERR:nilai tidak valid"));
         assert!(validate_backup(
             "# Mora Launcher backup\nappCustom=s:com.example/com.example.Main#0|||\n")
+            .starts_with("ERR:nilai tidak valid"));
+        // v1.52: shortcut terpin. "chat_123"=Y2hhdF8xMjM,
+        // "Chat Ibu"=Q2hhdCBJYnU, posisi ikut homePos.
+        let v152 = "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|0;s2|com.example.camera|c2VsZmll|S2FtZXJhIHNlbGZpZQ|1\nhomePos=s:shortcut_s1=10:20\nhomePos2=s:shortcut_s2=30:40\n";
+        let out152 = validate_backup(v152);
+        assert!(out152.starts_with("OK\n"), "{}", out152);
+        assert!(out152.contains("pinnedShortcuts=s:s1|com.whatsapp"),
+                "{}", out152);
+        // Dobel pkg+id, halaman rusak, id/label rusak ditolak.
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|0;s2|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|1\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM|Q2hhdCBJYnU|2\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinnedShortcuts=s:s1|bad-pkg!|Y2hhdF8xMjM|Q2hhdCBJYnU|0\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|!!!|Q2hhdCBJYnU|0\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM||0\n")
             .starts_with("ERR:nilai tidak valid"));
     }
 

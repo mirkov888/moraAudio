@@ -105,6 +105,7 @@ final class CoreLogic {
             {"drawerScrubber", "b", "false"},
             {"drawerScrubberSide", "i", "0"},
             {"appCustom", "s", ""},
+            {"pinnedShortcuts", "s", ""},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -212,6 +213,8 @@ final class CoreLogic {
             }
             case "appCustom":
                 return validateAppCustom(value);
+            case "pinnedShortcuts":
+                return validatePinnedShortcuts(value);
             case "iconPackPkg":
                 return value.isEmpty() || validPkgToken(value)
                         ? value : null;
@@ -269,16 +272,33 @@ final class CoreLogic {
     }
 
     private static String encodeCustomLabel(String label) {
-        if (label == null || label.isEmpty()) return "";
+        return encodeText(label);
+    }
+
+    /** Teks bebas -> base64url tanpa padding (aman satu baris). */
+    static String encodeText(String text) {
+        if (text == null || text.isEmpty()) return "";
         return java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(label.getBytes(
+                .encodeToString(text.getBytes(
                         java.nio.charset.StandardCharsets.UTF_8));
     }
 
     /** Label terdekode, atau null bila base64/UTF-8 tidak valid. */
     static String decodeCustomLabel(String encoded) {
-        if (encoded == null || encoded.isEmpty()) return "";
-        if (encoded.length() > 220 || encoded.length() % 4 == 1) return null;
+        return decodeText(encoded, 40, 160, true);
+    }
+
+    /**
+     * Teks base64url terdekode, atau null bila tidak valid.
+     * allowEmpty: string kosong sah (label custom kosong).
+     */
+    static String decodeText(String encoded, int maxChars,
+            int maxBytes, boolean allowEmpty) {
+        if (encoded == null) return null;
+        if (encoded.isEmpty()) return allowEmpty ? "" : null;
+        // Batas encoded dari batas byte: 4 char per 3 byte + sisa.
+        if (encoded.length() > (maxBytes + 2) / 3 * 4 + 4
+                || encoded.length() % 4 == 1) return null;
         for (int i = 0; i < encoded.length(); i++) {
             char c = encoded.charAt(i);
             boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -289,13 +309,13 @@ final class CoreLogic {
             String padded = encoded;
             while (padded.length() % 4 != 0) padded += "=";
             byte[] bytes = java.util.Base64.getUrlDecoder().decode(padded);
-            if (bytes.length > 160) return null;
+            if (bytes.length > maxBytes) return null;
             String label = new String(bytes,
                     java.nio.charset.StandardCharsets.UTF_8);
             // Tolak UTF-8 rusak (replacement char hasil decode paksa
             // hanya bila memang tidak ter-encode ulang sama).
-            if (!encodeCustomLabel(label).equals(encoded)) return null;
-            if (label.isEmpty() || label.length() > 40) return null;
+            if (!encodeText(label).equals(encoded)) return null;
+            if (label.isEmpty() || label.length() > maxChars) return null;
             for (int i = 0; i < label.length(); i++) {
                 if (Character.isISOControl(label.charAt(i))) return null;
             }
@@ -375,6 +395,122 @@ final class CoreLogic {
                                 sanitizeCustomLabel(c.label)))
                         .append('|')
                         .append("pack".equals(c.source) ? c.pack : "");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Shortcut terpin di beranda (Fase 1.3, v1.52). */
+    static final class PinnedShortcut {
+        final String id;         // id lokal sel, mis. s3f9k2
+        final String pkg;
+        final String shortcutId; // id dari aplikasi asal
+        String label;            // label tampil tersimpan (fallback)
+        int page;                // 0 atau 1
+        PinnedShortcut(String id, String pkg, String shortcutId,
+                String label, int page) {
+            this.id = id;
+            this.pkg = pkg;
+            this.shortcutId = shortcutId;
+            this.label = label == null ? "" : label;
+            this.page = page == 1 ? 1 : 0;
+        }
+        /** Token posisi di homePos/homePos2. */
+        String posKey() { return "shortcut_" + id; }
+    }
+
+    /** Label shortcut aman: satu baris, maks 80 karakter. */
+    static String sanitizeShortcutLabel(String raw) {
+        if (raw == null) return "";
+        String clean = raw.replaceAll("\\s+", " ").trim();
+        if (clean.length() > 80) {
+            clean = clean.substring(0, 80);
+            if (Character.isHighSurrogate(clean.charAt(clean.length() - 1))) {
+                clean = clean.substring(0, clean.length() - 1);
+            }
+            clean = clean.trim();
+        }
+        return clean;
+    }
+
+    /**
+     * Format pinnedShortcuts: record dipisah ';', tiap record
+     * idLokal|pkg|shortcutIdBase64Url|labelBase64Url|halaman.
+     * Id shortcut + label di-encode karena bebas (spasi/simbol/
+     * Unicode). Posisi bebas memakai homePos/homePos2 dengan
+     * token shortcut_<idLokal>, ikut backup yang sudah ada.
+     * Satu shortcut (pkg+id) hanya boleh terpin sekali.
+     */
+    static String validatePinnedShortcuts(String value) {
+        if (value == null) return null;
+        if (value.isEmpty()) return value;
+        String[] records = value.split(";", -1);
+        if (records.length > 128) return null;
+        Set<String> ids = new HashSet<>();
+        Set<String> shortcuts = new HashSet<>();
+        for (String rec : records) {
+            String[] f = rec.split("\\|", -1);
+            if (f.length != 5) return null;
+            if (!f[0].matches("[A-Za-z0-9_]{1,32}")
+                    || !ids.add(f[0])) return null;
+            if (!validPkgToken(f[1])) return null;
+            String shortcutId = decodeText(f[2], 256, 1024, false);
+            if (shortcutId == null
+                    || !shortcuts.add(f[1] + "\0" + shortcutId)) return null;
+            if (decodeText(f[3], 80, 320, false) == null) return null;
+            if (!"0".equals(f[4]) && !"1".equals(f[4])) return null;
+        }
+        return value;
+    }
+
+    /** Parse pinnedShortcuts; record rusak/dobel dilewati. */
+    static List<PinnedShortcut> parsePinnedShortcuts(String raw) {
+        List<PinnedShortcut> out = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) return out;
+        Set<String> ids = new HashSet<>();
+        Set<String> shortcuts = new HashSet<>();
+        for (String rec : raw.split(";", -1)) {
+            if (out.size() >= 128) break;
+            String[] f = rec.split("\\|", -1);
+            if (f.length != 5) continue;
+            if (!f[0].matches("[A-Za-z0-9_]{1,32}")
+                    || !ids.add(f[0])) continue;
+            if (!validPkgToken(f[1])) continue;
+            String shortcutId = decodeText(f[2], 256, 1024, false);
+            String label = decodeText(f[3], 80, 320, false);
+            if (shortcutId == null || label == null
+                    || !shortcuts.add(f[1] + "\0" + shortcutId)) continue;
+            if (!"0".equals(f[4]) && !"1".equals(f[4])) continue;
+            out.add(new PinnedShortcut(f[0], f[1], shortcutId,
+                    label, "1".equals(f[4]) ? 1 : 0));
+        }
+        return out;
+    }
+
+    static String encodePinnedShortcuts(List<PinnedShortcut> list) {
+        StringBuilder sb = new StringBuilder();
+        Set<String> ids = new HashSet<>();
+        Set<String> shortcuts = new HashSet<>();
+        if (list != null) {
+            for (PinnedShortcut pin : list) {
+                if (pin == null || pin.id == null
+                        || !pin.id.matches("[A-Za-z0-9_]{1,32}")
+                        || !ids.add(pin.id)
+                        || !validPkgToken(pin.pkg)
+                        || pin.shortcutId == null
+                        || pin.shortcutId.isEmpty()
+                        || pin.shortcutId.length() > 256
+                        || !shortcuts.add(pin.pkg + "\0" + pin.shortcutId)) {
+                    continue;
+                }
+                String label = sanitizeShortcutLabel(pin.label);
+                if (label.isEmpty()) label = pin.shortcutId;
+                if (sb.length() > 0) sb.append(';');
+                sb.append(pin.id).append('|').append(pin.pkg).append('|')
+                        .append(encodeText(pin.shortcutId)).append('|')
+                        .append(encodeText(sanitizeShortcutLabel(label)))
+                        .append('|').append(pin.page == 1 ? 1 : 0);
+                if (ids.size() >= 128) break;
             }
         }
         return sb.toString();

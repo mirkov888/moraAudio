@@ -333,6 +333,12 @@ public class MainActivity extends Activity
     private String appCustomRaw = null;
     private java.util.Map<String, CoreLogic.AppCustom> appCustomCache = null;
     private static final int REQ_CUSTOM_GALLERY = 43;
+    // Cache resolve shortcut terpin (v1.52): rebuild canvas saat
+    // badge berubah tidak query LauncherApps per sel terus;
+    // segar lagi maks 60 detik / saat paket berubah.
+    private final java.util.Map<String, ShortcutInfo>
+            shortcutResolveCache = new java.util.HashMap<>();
+    private long shortcutResolveAt = 0L;
 
     private int homeColsInternal() { return prefs.getInt("cols", 5); }
     private int homeIconDp() { return prefs.getInt("iconDp", 56); }
@@ -424,6 +430,9 @@ public class MainActivity extends Activity
         };
         tickClockInternal();
         showOpeningIntroIfFirstLaunch();
+        // Permintaan pin shortcut dari aplikasi lain (Fase 1.3):
+        // dialog konfirmasi di atas beranda/intro.
+        handlePinShortcutIntent(getIntent());
     }
 
     /**
@@ -3379,6 +3388,20 @@ public class MainActivity extends Activity
                 sb.toString()).apply();
     }
 
+    private void removeHomePosition(int page, String key) {
+        java.util.Map<String, float[]> map = homePositions(page);
+        if (map.remove(key) == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, float[]> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e.getKey()).append('=')
+                    .append(String.format(Locale.US, "%.1f:%.1f",
+                            e.getValue()[0], e.getValue()[1]));
+        }
+        prefs.edit().putString(page == 1 ? "homePos2" : "homePos",
+                sb.toString()).apply();
+    }
+
     private boolean freeDrag() { return prefInternal("freePos", true); }
 
     private String freeDragLabel() {
@@ -3998,10 +4021,14 @@ public class MainActivity extends Activity
             for (int i = 0; i < homeCanvas.getChildCount(); i++) {
                 View child = homeCanvas.getChildAt(i);
                 Object tag = child.getTag();
+                FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams)
+                        child.getLayoutParams();
                 if (tag instanceof Holder && ((Holder) tag).entry != null) {
-                    FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams)
-                            child.getLayoutParams();
                     oldPos.put(((Holder) tag).entry.key,
+                            new int[]{olp.leftMargin, olp.topMargin});
+                } else if (tag instanceof String) {
+                    // Sel shortcut terpin: tag = token posisinya.
+                    oldPos.put((String) tag,
                             new int[]{olp.leftMargin, olp.topMargin});
                 }
             }
@@ -4016,11 +4043,16 @@ public class MainActivity extends Activity
         for (Folder f : loadFolders()) {
             if (f.page == homePage) pageFolders.add(f);
         }
+        List<CoreLogic.PinnedShortcut> pageShortcuts = new ArrayList<>();
+        for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+            if (pin.page == homePage) pageShortcuts.add(pin);
+        }
         List<WidgetController.WidgetItem> pageWidgets = new ArrayList<>();
         for (WidgetController.WidgetItem w : widgetController.loadItems()) {
             if (w.page == homePage) pageWidgets.add(w);
         }
-        int totalItems = pinned.size() + pageFolders.size();
+        int totalItems = pinned.size() + pageFolders.size()
+                + pageShortcuts.size();
         if (totalItems == 0 && pageWidgets.isEmpty() && homePage == 1) {
             TextView empty = makeText("Halaman 2 kosong\n\n"
                     + "Tekan lama aplikasi lalu Pin ke halaman 2,\n"
@@ -4117,6 +4149,45 @@ public class MainActivity extends Activity
             lp.topMargin = y;
             if (free) nudgeIfStacked(cell, lp);
             homeCanvas.addView(cell, lp);
+        }
+        // Shortcut terpin sesudah folder di grid halaman ini;
+        // posisi bebas dari homePos token shortcut_<id>.
+        for (int si = 0; si < pageShortcuts.size(); si++) {
+            CoreLogic.PinnedShortcut pin = pageShortcuts.get(si);
+            int i = pinned.size() + pageFolders.size() + si;
+            View cell = makeShortcutCell(pin);
+            float[] saved = pos.get(pin.posKey());
+            int x, y;
+            if (saved != null) {
+                x = Math.round(saved[0] / 1000f * canvasW);
+                y = Math.round(saved[1] / 1000f * canvasH);
+            } else {
+                int col = i % cols;
+                int row = i / cols;
+                int rowItems = Math.min(cols, totalItems - row * cols);
+                int rowStart = (canvasW - rowItems * slotW) / 2;
+                x = rowStart + col * slotW + (slotW - cellW) / 2;
+                y = row * (cellH + dpInternal(12));
+            }
+            x = Math.max(0, Math.min(x, Math.max(0, canvasW - cellW)));
+            y = Math.max(0, Math.min(y, Math.max(0, canvasH - cellH)));
+            FrameLayout.LayoutParams lp =
+                    new FrameLayout.LayoutParams(cellW, cellH);
+            lp.leftMargin = x;
+            lp.topMargin = y;
+            if (free) nudgeIfStacked(cell, lp);
+            homeCanvas.addView(cell, lp);
+            int[] old = oldPos.get(pin.posKey());
+            if (snapAnimate && old != null
+                    && (old[0] != lp.leftMargin || old[1] != lp.topMargin)) {
+                cell.setTranslationX(old[0] - lp.leftMargin);
+                cell.setTranslationY(old[1] - lp.topMargin);
+                cell.animate().translationX(0f).translationY(0f)
+                        .setDuration(280)
+                        .setInterpolator(new PathInterpolator(
+                                0.05f, 0.7f, 0.1f, 1f))
+                        .start();
+            }
         }
         // Widget Android asli di atas ikon/folder supaya ketuknya
         // tidak tertutup; posisi bebas per halaman, di-clamp canvas.
@@ -4230,7 +4301,11 @@ public class MainActivity extends Activity
 
     /** Overlay drag ala video: grid titik + zona Lepas/Copot di atas,
      *  masuk fade + slide, transform GPU saja (120fps). */
-    private void showDragOverlay() {
+    private void showDragOverlay() { showDragOverlay(true); }
+
+    /** withUninstall=false untuk shortcut terpin: zona Copot
+     *  aplikasi tidak relevan, hanya zona Remove. */
+    private void showDragOverlay(boolean withUninstall) {
         if (rootView == null || dragOverlay != null) return;
         dragHoverZone = 0;
         dragOverlay = new FrameLayout(this);
@@ -4254,13 +4329,18 @@ public class MainActivity extends Activity
         zones.setOrientation(LinearLayout.HORIZONTAL);
         zones.setGravity(Gravity.CENTER);
         dragRemoveZone = dragZone("✕  Remove");
-        dragUninstallZone = dragZone("🗑  Uninstall");
         LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        zlp.rightMargin = dpInternal(10);
-        zones.addView(dragRemoveZone, zlp);
-        zones.addView(dragUninstallZone, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (withUninstall) {
+            dragUninstallZone = dragZone("🗑  Uninstall");
+            zlp.rightMargin = dpInternal(10);
+            zones.addView(dragRemoveZone, zlp);
+            zones.addView(dragUninstallZone, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else {
+            dragUninstallZone = null;
+            zones.addView(dragRemoveZone, zlp);
+        }
         FrameLayout.LayoutParams zonesLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -5394,6 +5474,19 @@ public class MainActivity extends Activity
         menu.setElevation(dpInternal(12));
         int menuW = dpInternal(238);
         int shortcutRows = 0;
+        if (!hasShortcutHostPermission()) {
+            // Jujur: shortcut hanya tersedia untuk launcher bawaan.
+            TextView note = makeText(
+                    "Shortcut tidak tersedia · Mora bukan launcher bawaan",
+                    13, Color.argb(200, 255, 255, 255), false);
+            note.setShadowLayer(0, 0, 0, 0);
+            note.setGravity(Gravity.CENTER_VERTICAL);
+            note.setPadding(dpInternal(16), 0, dpInternal(16), 0);
+            note.setMaxLines(2);
+            menu.addView(note, new LinearLayout.LayoutParams(
+                    menuW, dpInternal(48)));
+            shortcutRows++;
+        }
         for (ShortcutInfo sc : shortcuts) {
             if (shortcutRows >= 4) break;
             CharSequence labelCs = sc.getShortLabel();
@@ -5423,9 +5516,35 @@ public class MainActivity extends Activity
             slabelLp.leftMargin = dpInternal(10);
             srow.addView(slabel, slabelLp);
             final ShortcutInfo fsc = sc;
+            // Tombol pin di ujung baris + tekan lama baris sama-sama
+            // membuka dialog Pin ke beranda (Fase 1.3). Asumsi
+            // penyederhanaan: menu pin, bukan seret dari menu.
+            boolean alreadyPinned = findPinnedShortcut(
+                    fsc.getPackage(), fsc.getId()) != null;
+            TextView pinBtn = makeText(alreadyPinned ? "✓" : "＋", 17,
+                    Color.argb(230, 255, 255, 255), true);
+            pinBtn.setShadowLayer(0, 0, 0, 0);
+            pinBtn.setGravity(Gravity.CENTER);
+            pinBtn.setContentDescription(alreadyPinned
+                    ? "Shortcut sudah dipin" : "Pin shortcut ke beranda");
+            pinBtn.setPadding(dpInternal(8), dpInternal(8),
+                    dpInternal(2), dpInternal(8));
+            pinBtn.setOnClickListener(v -> {
+                closeAppMenu();
+                handler.postDelayed(
+                        () -> showPinShortcutDialog(fsc, e.label), 90);
+            });
+            srow.addView(pinBtn, new LinearLayout.LayoutParams(
+                    dpInternal(40), ViewGroup.LayoutParams.WRAP_CONTENT));
             srow.setOnClickListener(v -> {
                 closeAppMenu();
                 handler.postDelayed(() -> startShortcut(fsc), 90);
+            });
+            srow.setOnLongClickListener(v -> {
+                closeAppMenu();
+                handler.postDelayed(
+                        () -> showPinShortcutDialog(fsc, e.label), 90);
+                return true;
             });
             if (shortcutRows > 0) {
                 View div = new View(this);
@@ -5861,6 +5980,614 @@ public class MainActivity extends Activity
         } catch (Exception e) {
             return bmp;
         }
+    }
+
+    // ---------- Fase 1.3 (v1.52): pin shortcut ke beranda ----------
+    // Data di pref pinnedShortcuts (format CoreLogic, ikut backup
+    // Java + Rust). Posisi bebas memakai homePos/homePos2 token
+    // shortcut_<id>. Shortcut hanya tersedia bila Mora Launcher
+    // adalah launcher bawaan (izin host LauncherApps); keadaan itu
+    // ditampilkan jujur di menu aplikasi dan sel yang tidak valid
+    // tampil redup tapi tetap bisa dihapus.
+
+    private boolean hasShortcutHostPermission() {
+        try {
+            LauncherApps la = (LauncherApps)
+                    getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            return la != null && la.hasShortcutHostPermission();
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private List<CoreLogic.PinnedShortcut> loadPinnedShortcuts() {
+        return CoreLogic.parsePinnedShortcuts(
+                prefs.getString("pinnedShortcuts", ""));
+    }
+
+    private void savePinnedShortcuts(
+            List<CoreLogic.PinnedShortcut> list) {
+        prefs.edit().putString("pinnedShortcuts",
+                CoreLogic.encodePinnedShortcuts(list)).apply();
+    }
+
+    private CoreLogic.PinnedShortcut findPinnedShortcut(
+            String pkg, String shortcutId) {
+        if (pkg == null || shortcutId == null) return null;
+        for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+            if (pin.pkg.equals(pkg)
+                    && pin.shortcutId.equals(shortcutId)) return pin;
+        }
+        return null;
+    }
+
+    private String shortcutLabel(ShortcutInfo sc) {
+        CharSequence label = sc.getShortLabel();
+        if (label == null || label.length() == 0) {
+            label = sc.getLongLabel();
+        }
+        String clean = CoreLogic.sanitizeShortcutLabel(
+                label == null ? "" : label.toString());
+        return clean.isEmpty() ? sc.getId() : clean;
+    }
+
+    /** ShortcutInfo live untuk pin ini, atau null bila aplikasi
+     *  dicopot / shortcut dihapus / bukan launcher bawaan. */
+    private ShortcutInfo resolvePinnedShortcut(
+            CoreLogic.PinnedShortcut pin) {
+        long now = System.currentTimeMillis();
+        if (now - shortcutResolveAt > 60_000L) {
+            shortcutResolveCache.clear();
+            shortcutResolveAt = now;
+        }
+        if (shortcutResolveCache.containsKey(pin.id)) {
+            return shortcutResolveCache.get(pin.id);
+        }
+        ShortcutInfo found = null;
+        for (ShortcutInfo sc : appShortcuts(pin.pkg)) {
+            if (pin.shortcutId.equals(sc.getId())) {
+                found = sc;
+                break;
+            }
+        }
+        shortcutResolveCache.put(pin.id, found);
+        return found;
+    }
+
+    /**
+     * Daftarkan daftar pin paket ini ke sistem (pinShortcuts
+     * mengganti set terpin paket itu): shortcut dinamis yang
+     * dipin tidak hilang saat aplikasi berhenti menerbitkannya,
+     * dan pin yang dihapus ikut dilepas. Gagal = diam, data
+     * lokal tetap sumber kebenaran tampilan.
+     */
+    private void syncSystemPinnedShortcuts(String pkg) {
+        try {
+            LauncherApps la = (LauncherApps)
+                    getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            if (la == null || !la.hasShortcutHostPermission()) return;
+            List<String> ids = new ArrayList<>();
+            for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+                if (pin.pkg.equals(pkg)) ids.add(pin.shortcutId);
+            }
+            la.pinShortcuts(pkg, ids,
+                    android.os.Process.myUserHandle());
+        } catch (Exception ignored) { }
+    }
+
+    private void syncAllPinnedShortcuts() {
+        Set<String> pkgs = new HashSet<>();
+        for (CoreLogic.PinnedShortcut pin : loadPinnedShortcuts()) {
+            pkgs.add(pin.pkg);
+        }
+        for (String pkg : pkgs) syncSystemPinnedShortcuts(pkg);
+    }
+
+    /** Dialog pin dari menu shortcut (tombol ＋ / tekan lama). */
+    private void showPinShortcutDialog(ShortcutInfo sc, String appLabel) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        String label = shortcutLabel(sc);
+        CoreLogic.PinnedShortcut existing =
+                findPinnedShortcut(sc.getPackage(), sc.getId());
+        if (existing != null) {
+            new AlertDialog.Builder(this)
+                    .setTitle(label)
+                    .setMessage("Sudah dipin di halaman "
+                            + (existing.page + 1) + " beranda.")
+                    .setPositiveButton("Pindah ke halaman "
+                            + (2 - existing.page), (d, w) ->
+                            movePinnedShortcut(existing, 1 - existing.page))
+                    .setNeutralButton("Hapus dari beranda", (d, w) ->
+                            removePinnedShortcut(existing))
+                    .setNegativeButton("Batal", null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pin shortcut ke beranda")
+                .setMessage(label + (appLabel == null || appLabel.isEmpty()
+                        ? "" : " · " + appLabel))
+                .setPositiveButton("Halaman 1",
+                        (d, w) -> pinShortcut(sc, 0))
+                .setNeutralButton("Halaman 2",
+                        (d, w) -> pinShortcut(sc, 1))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void pinShortcut(ShortcutInfo sc, int page) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        List<CoreLogic.PinnedShortcut> list = loadPinnedShortcuts();
+        for (CoreLogic.PinnedShortcut pin : list) {
+            if (pin.pkg.equals(sc.getPackage())
+                    && pin.shortcutId.equals(sc.getId())) {
+                movePinnedShortcut(pin, page);
+                return;
+            }
+        }
+        if (list.size() >= 128) {
+            toast("Shortcut terpin sudah mencapai batas 128");
+            return;
+        }
+        Set<String> usedIds = new HashSet<>();
+        for (CoreLogic.PinnedShortcut pin : list) usedIds.add(pin.id);
+        String localId = "s" + Long.toString(
+                System.currentTimeMillis(), 36);
+        int suffix = 0;
+        while (usedIds.contains(localId)) {
+            localId = "s" + Long.toString(
+                    System.currentTimeMillis(), 36) + (++suffix);
+        }
+        CoreLogic.PinnedShortcut pin = new CoreLogic.PinnedShortcut(
+                localId, sc.getPackage(), sc.getId(),
+                shortcutLabel(sc), page);
+        list.add(pin);
+        savePinnedShortcuts(list);
+        syncSystemPinnedShortcuts(pin.pkg);
+        drawerController.closeDrawer();
+        if (homePage != page) setHomePageInternal(page, true);
+        else refreshHomeViews();
+        toast(pin.label + " dipin ke halaman " + (page + 1));
+    }
+
+    private void movePinnedShortcut(
+            CoreLogic.PinnedShortcut target, int page) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        List<CoreLogic.PinnedShortcut> list = loadPinnedShortcuts();
+        for (CoreLogic.PinnedShortcut pin : list) {
+            if (pin.id.equals(target.id)) {
+                pin.page = page == 1 ? 1 : 0;
+                savePinnedShortcuts(list);
+                if (homePage != pin.page) {
+                    setHomePageInternal(pin.page, true);
+                } else {
+                    refreshHomeViews();
+                }
+                toast(pin.label + " dipindah ke halaman "
+                        + (pin.page + 1));
+                return;
+            }
+        }
+    }
+
+    private void removePinnedShortcut(
+            CoreLogic.PinnedShortcut target) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        List<CoreLogic.PinnedShortcut> list = loadPinnedShortcuts();
+        CoreLogic.PinnedShortcut removed = null;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i).id.equals(target.id)) {
+                removed = list.remove(i);
+            }
+        }
+        if (removed == null) return;
+        savePinnedShortcuts(list);
+        removeHomePosition(removed.page, removed.posKey());
+        iconCache.remove("shortcut_" + removed.id);
+        shortcutResolveCache.remove(removed.id);
+        syncSystemPinnedShortcuts(removed.pkg);
+        refreshHomeViews();
+        toast(removed.label + " dihapus dari beranda");
+    }
+
+    /**
+     * Permintaan pin dari aplikasi lain
+     * (ACTION_CONFIRM_PIN_SHORTCUT): dialog konfirmasi memilih
+     * halaman; Batal = tidak accept, tidak ada yang tersimpan.
+     * Mengembalikan true bila intent ini permintaan pin shortcut.
+     */
+    private boolean handlePinShortcutIntent(Intent intent) {
+        if (intent == null || !LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT
+                .equals(intent.getAction())) return false;
+        try {
+            LauncherApps la = (LauncherApps)
+                    getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            LauncherApps.PinItemRequest request = la == null ? null
+                    : la.getPinItemRequest(intent);
+            if (request == null || !request.isValid()
+                    || request.getRequestType()
+                            != LauncherApps.PinItemRequest
+                                    .REQUEST_TYPE_SHORTCUT
+                    || request.getShortcutInfo() == null) {
+                toast("Permintaan pin shortcut tidak valid");
+                return true;
+            }
+            ShortcutInfo sc = request.getShortcutInfo();
+            String label = shortcutLabel(sc);
+            String appLabel = sc.getPackage();
+            for (AppEntry e : allApps) {
+                if (e.pkg.equals(sc.getPackage())) {
+                    appLabel = e.origLabel;
+                    break;
+                }
+            }
+            if (lockDesktopInternal()) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Pin shortcut ke beranda")
+                        .setMessage(label + " · " + appLabel
+                                + "\n\nDesktop terkunci, buka kunci "
+                                + "dulu untuk menambah shortcut.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                return true;
+            }
+            CoreLogic.PinnedShortcut existing = findPinnedShortcut(
+                    sc.getPackage(), sc.getId());
+            if (existing != null) {
+                new AlertDialog.Builder(this)
+                        .setTitle(label)
+                        .setMessage("Sudah dipin di halaman "
+                                + (existing.page + 1) + " beranda.")
+                        .setPositiveButton("OK", (d, w) -> {
+                            try { request.accept(); }
+                            catch (Exception ignored) { }
+                        })
+                        .show();
+                return true;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Pin shortcut ke beranda?")
+                    .setMessage(label + " · " + appLabel)
+                    .setPositiveButton("Halaman 1", (d, w) ->
+                            acceptPinRequest(request, sc, 0))
+                    .setNeutralButton("Halaman 2", (d, w) ->
+                            acceptPinRequest(request, sc, 1))
+                    .setNegativeButton("Batal", null)
+                    .show();
+            return true;
+        } catch (Exception ex) {
+            toast("Permintaan pin shortcut tidak bisa diproses");
+            return true;
+        }
+    }
+
+    private void acceptPinRequest(
+            LauncherApps.PinItemRequest request, ShortcutInfo sc,
+            int page) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        boolean accepted = false;
+        try {
+            accepted = request.accept();
+        } catch (Exception ignored) { }
+        if (!accepted) {
+            toast("Pin shortcut ditolak sistem");
+            return;
+        }
+        pinShortcut(sc, page);
+    }
+
+    /** Ikon shortcut: cache 24MB yang sama, muat background. */
+    private Bitmap shortcutIconFor(CoreLogic.PinnedShortcut pin,
+            ShortcutInfo sc) {
+        String cacheKey = "shortcut_" + pin.id;
+        Bitmap bmp = iconCache.get(cacheKey);
+        if (bmp != null) return bmp;
+        if (sc != null && pendingIcons.add(cacheKey)) {
+            final int gen = iconGen;
+            iconExecutor.execute(() -> {
+                Bitmap loaded = null;
+                try {
+                    LauncherApps la = (LauncherApps) getSystemService(
+                            Context.LAUNCHER_APPS_SERVICE);
+                    Drawable d = la == null ? null
+                            : la.getShortcutIconDrawable(sc, 0);
+                    if (d != null) loaded = shapedIcon(makeCircular(d));
+                } catch (Exception ignored) { }
+                final Bitmap result = loaded;
+                handler.post(() -> {
+                    pendingIcons.remove(cacheKey);
+                    if (gen != iconGen || result == null) return;
+                    iconCache.put(cacheKey, result);
+                    scheduleIconRefresh();
+                });
+            });
+        }
+        if (placeholderIcon == null) {
+            placeholderIcon = shapedIcon(
+                    monoIconsEnabled() && currentIconPackPkg().isEmpty()
+                            ? MonoIcons.render("", "")
+                            : makeCircular(getDrawable(
+                                    android.R.drawable.sym_def_app_icon)));
+        }
+        return placeholderIcon;
+    }
+
+    /** Sel shortcut terpin: ikon shortcut + badge aplikasi asal. */
+    private View makeShortcutCell(CoreLogic.PinnedShortcut pin) {
+        ShortcutInfo sc = resolvePinnedShortcut(pin);
+        boolean valid = sc != null && sc.isEnabled();
+        String label = sc != null ? shortcutLabel(sc) : pin.label;
+
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dpInternal(2), dpInternal(6),
+                dpInternal(2), dpInternal(6));
+        cell.setTag(pin.posKey());
+        cell.setContentDescription("Shortcut " + label
+                + (valid ? "" : ", tidak tersedia"));
+
+        FrameLayout wrap = new FrameLayout(this);
+        int box = dpInternal(homeIconDp());
+        ImageView icon = new ImageView(this);
+        icon.setImageBitmap(shortcutIconFor(pin, sc));
+        if (!valid) icon.setAlpha(0.45f);
+        FrameLayout.LayoutParams ilp =
+                new FrameLayout.LayoutParams(box, box);
+        ilp.gravity = Gravity.CENTER;
+        wrap.addView(icon, ilp);
+        // Badge kecil aplikasi asal di pojok bawah ikon.
+        AppEntry origin = null;
+        for (AppEntry e : allApps) {
+            if (e.pkg.equals(pin.pkg)) { origin = e; break; }
+        }
+        ImageView badge = new ImageView(this);
+        badge.setImageBitmap(origin != null
+                ? iconFor(origin) : shortcutIconFor(pin, null));
+        if (!valid) badge.setAlpha(0.45f);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(Color.WHITE);
+        badgeBg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
+        badge.setBackground(badgeBg);
+        badge.setPadding(dpInternal(2), dpInternal(2),
+                dpInternal(2), dpInternal(2));
+        int badgeSize = dpInternal(22);
+        FrameLayout.LayoutParams blp =
+                new FrameLayout.LayoutParams(badgeSize, badgeSize);
+        blp.gravity = Gravity.BOTTOM | Gravity.END;
+        wrap.addView(badge, blp);
+        cell.addView(wrap, new LinearLayout.LayoutParams(box, box));
+
+        if (showLabelsInternal()) {
+            TextView text = makeText(label, 11, Color.WHITE, false);
+            text.setShadowLayer(0, 0, 0, 0);
+            text.setGravity(Gravity.CENTER);
+            text.setMaxLines(1);
+            text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            if (!valid) text.setAlpha(0.6f);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            llp.topMargin = dpInternal(3);
+            cell.addView(text, llp);
+        }
+        attachShortcutDrag(cell, pin, sc, valid);
+        return cell;
+    }
+
+    private void showPinnedShortcutMenu(
+            CoreLogic.PinnedShortcut pin, ShortcutInfo sc,
+            boolean valid) {
+        String label = sc != null ? shortcutLabel(sc) : pin.label;
+        List<String> items = new ArrayList<>();
+        if (valid) items.add("Buka shortcut");
+        items.add("Pindah ke halaman " + (2 - pin.page));
+        items.add("Hapus dari beranda");
+        new AlertDialog.Builder(this)
+                .setTitle(label)
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    String picked = items.get(which);
+                    if ("Buka shortcut".equals(picked)) {
+                        startShortcut(sc);
+                    } else if (picked.startsWith("Pindah")) {
+                        movePinnedShortcut(pin, 1 - pin.page);
+                    } else {
+                        removePinnedShortcut(pin);
+                    }
+                })
+                .show();
+    }
+
+    /**
+     * Sentuh sel shortcut: ketuk = jalankan, tekan lama tanpa
+     * geser = menu (Hapus/Pindah halaman), tekan lama + geser =
+     * drag bebas (zona Remove saja, tanpa Copot aplikasi).
+     * Pola sama dengan attachHomeDrag, state drag bersama supaya
+     * gestur beranda tidak ikut jalan selama drag.
+     */
+    private void attachShortcutDrag(View cell,
+            CoreLogic.PinnedShortcut pin, ShortcutInfo sc,
+            boolean valid) {
+        final int dragPage = homePage;
+        final float[] downRaw = new float[2];
+        final boolean[] dragStarted = {false};
+        final boolean[] longPressed = {false};
+        final boolean[] swallowUp = {false};
+        final int[] origMargin = new int[2];
+        final Runnable cancelDrag = () -> {
+            if (!dragStarted[0]) return;
+            dragStarted[0] = false;
+            swallowUp[0] = true;
+            draggingIcon = false;
+            dragView = null;
+            dragCancelAction = null;
+            hideDragOverlay();
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) cell.getLayoutParams();
+            lp.leftMargin = origMargin[0];
+            lp.topMargin = origMargin[1];
+            cell.setLayoutParams(lp);
+            cell.setElevation(0f);
+            cell.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(170)
+                    .setInterpolator(new PathInterpolator(
+                            0.05f, 0.7f, 0.1f, 1f))
+                    .withEndAction(() -> cell.setLayerType(
+                            View.LAYER_TYPE_NONE, null))
+                    .start();
+        };
+        final Runnable startDrag = () -> {
+            if (cell.getParent() == null || draggingIcon) return;
+            longPressed[0] = true;
+            if (lockDesktopInternal() || !prefInternal("freePos", true)) {
+                cell.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.LONG_PRESS);
+                return;
+            }
+            dragStarted[0] = true;
+            draggingIcon = true;
+            dragView = cell;
+            dragCancelAction = cancelDrag;
+            cell.bringToFront();
+            cell.setElevation(dpInternal(12));
+            cell.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            cell.animate().scaleX(1.15f).scaleY(1.15f).setDuration(170)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(1.6f)).start();
+            showDragOverlay(false);
+            cell.performHapticFeedback(
+                    android.view.HapticFeedbackConstants.LONG_PRESS);
+            if (homeCanvas != null && homeCanvas.getParent() != null) {
+                homeCanvas.getParent()
+                        .requestDisallowInterceptTouchEvent(true);
+            }
+        };
+        cell.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (draggingIcon) return true;
+                    downRaw[0] = ev.getRawX();
+                    downRaw[1] = ev.getRawY();
+                    dragStarted[0] = false;
+                    longPressed[0] = false;
+                    swallowUp[0] = false;
+                    FrameLayout.LayoutParams lp0 =
+                            (FrameLayout.LayoutParams)
+                                    cell.getLayoutParams();
+                    origMargin[0] = lp0.leftMargin;
+                    origMargin[1] = lp0.topMargin;
+                    dragOffX = ev.getRawX() - lp0.leftMargin;
+                    dragOffY = ev.getRawY() - lp0.topMargin;
+                    handler.postDelayed(startDrag, 420);
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (swallowUp[0]) { swallowUp[0] = false; return true; }
+                    if (dragStarted[0]) cancelDrag.run();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float moved = Math.max(
+                            Math.abs(ev.getRawX() - downRaw[0]),
+                            Math.abs(ev.getRawY() - downRaw[1]));
+                    if (!dragStarted[0] && moved > dpInternal(10)) {
+                        handler.removeCallbacks(startDrag);
+                    }
+                    if (dragStarted[0] && homeCanvas != null) {
+                        FrameLayout.LayoutParams lp =
+                                (FrameLayout.LayoutParams)
+                                        cell.getLayoutParams();
+                        int maxX = Math.max(0,
+                                homeCanvas.getWidth() - lp.width);
+                        int maxY = Math.max(0,
+                                homeCanvas.getHeight() - lp.height);
+                        int nx = Math.max(0, Math.min(maxX,
+                                Math.round(ev.getRawX() - dragOffX)));
+                        int ny = Math.max(0, Math.min(maxY,
+                                Math.round(ev.getRawY() - dragOffY)));
+                        lp.leftMargin = magnetSnap(nx,
+                                homeCanvas.getWidth(), lp.width, true);
+                        lp.topMargin = magnetSnap(ny,
+                                homeCanvas.getHeight(), lp.height, false);
+                        cell.setLayoutParams(lp);
+                        updateDragHover(ev.getRawX(), ev.getRawY(), cell);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handler.removeCallbacks(startDrag);
+                    if (swallowUp[0]) { swallowUp[0] = false; return true; }
+                    float totalMoved = Math.max(
+                            Math.abs(ev.getRawX() - downRaw[0]),
+                            Math.abs(ev.getRawY() - downRaw[1]));
+                    if (dragStarted[0]) {
+                        int dropZone = ev.getActionMasked()
+                                != MotionEvent.ACTION_UP ? 0
+                                : zoneHit(dragRemoveZone,
+                                        ev.getRawX(), ev.getRawY()) ? 1 : 0;
+                        draggingIcon = false;
+                        dragView = null;
+                        dragCancelAction = null;
+                        hideDragOverlay();
+                        cell.setElevation(0f);
+                        cell.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(170)
+                                .setInterpolator(new PathInterpolator(
+                                        0.05f, 0.7f, 0.1f, 1f))
+                                .withEndAction(() -> cell.setLayerType(
+                                        View.LAYER_TYPE_NONE, null))
+                                .start();
+                        if (dropZone == 1) {
+                            cell.animate().alpha(0f).scaleX(0.6f)
+                                    .scaleY(0.6f).setDuration(180)
+                                    .withEndAction(() ->
+                                            removePinnedShortcut(pin))
+                                    .start();
+                        } else {
+                            FrameLayout.LayoutParams lp =
+                                    (FrameLayout.LayoutParams)
+                                            cell.getLayoutParams();
+                            if (totalMoved >= dpInternal(12)) {
+                                nudgeIfStacked(cell, lp);
+                                cell.setLayoutParams(lp);
+                            }
+                            if (homeCanvas != null
+                                    && homeCanvas.getWidth() > 0
+                                    && homeCanvas.getHeight() > 0) {
+                                saveHomePosition(dragPage, pin.posKey(),
+                                        lp.leftMargin * 1000f
+                                                / homeCanvas.getWidth(),
+                                        lp.topMargin * 1000f
+                                                / homeCanvas.getHeight());
+                            }
+                            if (totalMoved < dpInternal(12)
+                                    && ev.getActionMasked()
+                                            == MotionEvent.ACTION_UP) {
+                                showPinnedShortcutMenu(pin, sc, valid);
+                            }
+                        }
+                    } else if (ev.getActionMasked()
+                            == MotionEvent.ACTION_UP
+                            && totalMoved < dpInternal(12)) {
+                        if (longPressed[0]) {
+                            showPinnedShortcutMenu(pin, sc, valid);
+                        } else if (valid && sc != null) {
+                            startShortcut(sc);
+                        } else if (!hasShortcutHostPermission()) {
+                            toast("Shortcut tidak tersedia · Mora "
+                                    + "bukan launcher bawaan");
+                        } else {
+                            toast("Shortcut tidak lagi tersedia · "
+                                    + "tekan lama untuk menghapus");
+                        }
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        cell.setOnClickListener(null);
+        cell.setOnLongClickListener(null);
     }
 
     private List<ShortcutInfo> appShortcuts(String pkg) {
@@ -6818,6 +7545,11 @@ public class MainActivity extends Activity
         // memigrasi saat daftar tiba.
         migrateIdentityKeys(allApps);
         refreshCustomFromPrefs();
+        // Shortcut terpin hasil restore: daftarkan lagi ke sistem
+        // supaya shortcut dinamis tidak hilang (background).
+        shortcutResolveCache.clear();
+        shortcutResolveAt = 0L;
+        iconExecutor.execute(this::syncAllPinnedShortcuts);
         drawerController.resetTab();
         refreshAmbientColorInternal();
         drawerController.buildDrawerTabs();
@@ -7067,6 +7799,8 @@ public class MainActivity extends Activity
                     toast("Icon pack dicopot, kembali ke tema ikon");
                 }
                 iconCache.evictAll();
+                shortcutResolveCache.clear();
+                shortcutResolveAt = 0L;
                 loadAppsAsyncInternal();
             }
         };
@@ -7115,6 +7849,8 @@ public class MainActivity extends Activity
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
+        if (handlePinShortcutIntent(intent)) return;
         if (introOpen) finishOpeningIntro(true);
         if (appMenuOpen) closeAppMenu();
         if (homeMenuOpen) closeHomeMenu();
