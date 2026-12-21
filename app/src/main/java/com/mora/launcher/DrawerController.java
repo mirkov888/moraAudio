@@ -158,7 +158,6 @@ final class DrawerController {
     private LinearLayout bulkBar;
     private TextView bulkCountLabel;
     private TextView bulkCopotBtn, bulkHideBtn, bulkFolderBtn;
-    private TextView selectManyBtn;
 
     DrawerController(Host host) {
         this.host = host;
@@ -208,9 +207,13 @@ final class DrawerController {
         return b;
     }
 
-    private void enterBulkMode() {
+    /** Masuk mode pilih banyak dari tekan lama aplikasi (v1.69):
+     *  aplikasi itu langsung tertandai. Tombol permanen di drawer
+     *  dihapus atas permintaan user. */
+    void enterBulkMode(MainActivity.AppEntry initial) {
         bulkMode = true;
         bulkSelected.clear();
+        if (initial != null) bulkSelected.add(initial.key);
         hideKeyboard();
         // Baris hasil lokal/web bisa meluncurkan aplikasi lain:
         // sembunyikan selama menandai, grid tetap bisa dicari.
@@ -262,9 +265,6 @@ final class DrawerController {
         if (bulkCopotBtn != null) bulkCopotBtn.setAlpha(alpha);
         if (bulkHideBtn != null) bulkHideBtn.setAlpha(alpha);
         if (bulkFolderBtn != null) bulkFolderBtn.setAlpha(alpha);
-        if (selectManyBtn != null) {
-            selectManyBtn.setText(bulkMode ? "Selesai" : "Pilih banyak");
-        }
     }
 
     private void bulkAction(int which) {
@@ -473,44 +473,18 @@ final class DrawerController {
         drawerContent.addView(suggestionsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Baris "All apps" + tombol menu drawer "Pilih banyak"
-        // (T.3): label tetap di tengah, tombol pill di kanan.
-        FrameLayout allRow = new FrameLayout(host.activity());
+        // Baris "All apps" saja di tengah (v1.69): Pilih banyak
+        // tidak lagi tampil permanen, masuknya lewat tekan lama
+        // suatu aplikasi > Pilih banyak.
         allAppsLabel = host.text("All apps", 15, Color.WHITE, false);
         allAppsLabel.setShadowLayer(0, 0, 0, 0);
         allAppsLabel.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams allLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        allLp.gravity = Gravity.CENTER;
-        allRow.addView(allAppsLabel, allLp);
-        selectManyBtn = host.text("Pilih banyak", 13, Color.WHITE, true);
-        selectManyBtn.setShadowLayer(0, 0, 0, 0);
-        selectManyBtn.setGravity(Gravity.CENTER);
-        selectManyBtn.setMinHeight(host.dp(44));
-        selectManyBtn.setPadding(host.dp(14), host.dp(8),
-                host.dp(14), host.dp(8));
-        GradientDrawable selectBg = new GradientDrawable();
-        selectBg.setCornerRadius(host.dp(999));
-        selectBg.setColor(Color.argb(48, 255, 255, 255));
-        selectManyBtn.setBackground(selectBg);
-        selectManyBtn.setContentDescription(
-                "Pilih banyak aplikasi di drawer");
-        FrameLayout.LayoutParams selectLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        selectLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-        allRow.addView(selectManyBtn, selectLp);
-        selectManyBtn.setOnClickListener(v -> {
-            if (bulkMode) exitBulkMode();
-            else enterBulkMode();
-        });
         LinearLayout.LayoutParams allRowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         allRowLp.topMargin = host.dp(10);
         allRowLp.bottomMargin = host.dp(4);
-        drawerContent.addView(allRow, allRowLp);
+        drawerContent.addView(allAppsLabel, allRowLp);
 
         emptySearchLabel = host.text("", 15, Color.argb(210, 220, 240, 242), false);
         emptySearchLabel.setShadowLayer(0, 0, 0, 0);

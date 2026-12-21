@@ -4293,6 +4293,15 @@ public class MainActivity extends Activity
         if (sig.equals(pageDots.getTag())) return;
         pageDots.setTag(sig);
         pageDots.removeAllViews();
+        // Spacer tak terlihat selebar tombol + di kiri (v1.69):
+        // titik tetap persis di tengah layar, + tidak menggesernya.
+        if (showPlus) {
+            View spacer = new View(this);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    dpInternal(30), dpInternal(24));
+            spacer.setLayoutParams(slp);
+            pageDots.addView(spacer);
+        }
         for (int i = 0; i < count; i++) {
             final int page = i;
             View dot = new View(this);
@@ -4313,6 +4322,10 @@ public class MainActivity extends Activity
             dot.setScaleY(i == homePage ? 1.35f : 1f);
             dot.setContentDescription("Halaman " + (i + 1));
             dot.setOnClickListener(v -> setHomePageInternal(page, true));
+            dot.setOnLongClickListener(v -> {
+                showPageDotsMenu();
+                return true;
+            });
             pageDots.addView(dot);
         }
         if (showPlus) {
@@ -4330,10 +4343,62 @@ public class MainActivity extends Activity
                     setHomePageInternal(count, true);
                 }
             });
+            plus.setOnLongClickListener(v -> {
+                showPageDotsMenu();
+                return true;
+            });
             pageDots.addView(plus);
         }
         pageDots.setContentDescription(
                 "Halaman beranda " + (homePage + 1) + " dari " + count);
+    }
+
+    /** Menu tekan lama titik/+ halaman (v1.69): cara jelas
+     *  mengurangi halaman kosong dari beranda. */
+    private void showPageDotsMenu() {
+        int count = homePagesInternal();
+        boolean lastEmpty = pageItemCount(count - 1) == 0;
+        String[] items = {
+                "Tambah halaman",
+                lastEmpty && count > 2
+                        ? "Hapus halaman terakhir (kosong)"
+                        : "Hapus halaman terakhir",
+                "Jumlah halaman: " + count
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Halaman beranda")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        if (count >= 8) toast("Maksimal 8 halaman");
+                        else if (setHomePageCountInternal(count + 1)) {
+                            setHomePageInternal(count, true);
+                        }
+                    } else if (which == 1) {
+                        removeLastEmptyPage();
+                    } else {
+                        toast("Atur juga di Settings > Home screen");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    /** Kurangi satu halaman: hanya halaman terakhir dan hanya
+     *  bila kosong, data tidak pernah dibuang diam-diam. */
+    private void removeLastEmptyPage() {
+        int count = homePagesInternal();
+        if (count <= 2) {
+            toast("Minimal 2 halaman");
+            return;
+        }
+        if (pageItemCount(count - 1) > 0) {
+            toast("Halaman " + count + " masih ada isinya, "
+                    + "kosongkan dulu");
+            return;
+        }
+        if (setHomePageCountInternal(count - 1)) {
+            setHomePageInternal(count - 2, true);
+        }
     }
 
     private void setHomePageInternal(int page, boolean animate) {
@@ -5658,6 +5723,12 @@ public class MainActivity extends Activity
         int totalItems = pinned.size() + pageFolders.size()
                 + pageShortcuts.size();
         if (totalItems == 0 && pageWidgets.isEmpty() && homePage > 0) {
+            LinearLayout emptyCard = new LinearLayout(this);
+            emptyCard.setOrientation(LinearLayout.VERTICAL);
+            emptyCard.setGravity(Gravity.CENTER);
+            emptyCard.setBackground(glassInternal(80, 24));
+            emptyCard.setPadding(dpInternal(22), dpInternal(24),
+                    dpInternal(22), dpInternal(24));
             TextView empty = makeText("Halaman " + (homePage + 1)
                     + " kosong\n\n"
                     + "Tekan lama aplikasi lalu Pin ke halaman "
@@ -5666,16 +5737,56 @@ public class MainActivity extends Activity
                     + "Ketuk di sini untuk membuka daftar aplikasi.",
                     15, Color.argb(225, 255, 255, 255), false);
             empty.setGravity(Gravity.CENTER);
-            empty.setBackground(glassInternal(80, 24));
-            empty.setPadding(dpInternal(22), dpInternal(24), dpInternal(22), dpInternal(24));
-            empty.setOnClickListener(v -> drawerController.openDrawer(false));
+            emptyCard.addView(empty, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            // Cara mengurangi halaman kosong langsung dari sini
+            // (v1.69): hanya halaman terakhir yang bisa dihapus.
+            if (homePage == homePagesInternal() - 1
+                    && homePagesInternal() > 2) {
+                TextView del = makeText("Hapus halaman ini", 15,
+                        Color.WHITE, true);
+                del.setShadowLayer(0, 0, 0, 0);
+                del.setGravity(Gravity.CENTER);
+                del.setMinHeight(dpInternal(48));
+                GradientDrawable delBg = new GradientDrawable();
+                delBg.setCornerRadius(dpInternal(999));
+                delBg.setColor(Color.argb(90, 176, 62, 52));
+                del.setBackground(delBg);
+                del.setPadding(dpInternal(20), dpInternal(10),
+                        dpInternal(20), dpInternal(10));
+                LinearLayout.LayoutParams delLp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                delLp.gravity = Gravity.CENTER_HORIZONTAL;
+                delLp.topMargin = dpInternal(18);
+                del.setLayoutParams(delLp);
+                del.setOnClickListener(v -> removeLastEmptyPage());
+                emptyCard.addView(del);
+            } else if (homePagesInternal() > 2) {
+                TextView hint = makeText(
+                        "Hapus halaman kosong: tekan lama titik "
+                        + "halaman di bawah",
+                        13, Color.argb(190, 255, 255, 255), false);
+                hint.setShadowLayer(0, 0, 0, 0);
+                hint.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams hintLp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                hintLp.topMargin = dpInternal(14);
+                emptyCard.addView(hint, hintLp);
+            }
+            emptyCard.setOnClickListener(
+                    v -> drawerController.openDrawer(false));
             FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             elp.gravity = Gravity.CENTER;
             elp.leftMargin = dpInternal(12);
             elp.rightMargin = dpInternal(12);
-            homeCanvas.addView(empty, elp);
+            homeCanvas.addView(emptyCard, elp);
             snapAnimate = false;
             return;
         }
@@ -7312,13 +7423,14 @@ public class MainActivity extends Activity
                 "Ubah nama & ikon",
                 "Gestur ikon",
                 "Bubble",
+                "Pilih banyak",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
-        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "↕", "◍", "◑"};
+        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "↕", "◍", "☑", "◑"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
         List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
-        // Menu kini 10 baris + maks 4 shortcut: baris dipadatkan
+        // Menu kini 11 baris + maks 4 shortcut: baris dipadatkan
         // supaya menu tidak keluar layar di sweet2.
         int estRows = items.length + Math.min(4, shortcuts.size()
                 + (hasShortcutHostPermission() ? 0 : 1));
@@ -7449,9 +7561,17 @@ public class MainActivity extends Activity
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
-                if (which == 9) {
+                if (which == 10) {
                     closeAppMenu();
                     handler.postDelayed(settingsScreens::chooseIconPack, 90);
+                } else if (which == 9) {
+                    // Pilih banyak hanya dari tekan lama aplikasi
+                    // (v1.69): buka drawer, aplikasi ini tertandai.
+                    closeAppMenu();
+                    handler.postDelayed(() -> {
+                        drawerController.openDrawer(false);
+                        drawerController.enterBulkMode(e);
+                    }, 90);
                 } else if (which == 8) {
                     closeAppMenu();
                     handler.postDelayed(() -> openAppBubble(e), 90);

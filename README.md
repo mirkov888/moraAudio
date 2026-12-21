@@ -896,3 +896,19 @@ wallpaperLastUri ikut backup Java + Rust, backup lama tetap
 bisa direstore; izin persisten SAF tidak ikut backup, jadi
 sesudah restore di perangkat/instalasi lain folder mungkin
 perlu dipilih ulang. Belum diuji di HP.
+
+v1.69: perbaikan dari screenshot user (branch
+mora-launcher-fitur). Tombol Pilih banyak tidak lagi tampil
+permanen di drawer; masuk mode pilih banyak lewat tekan lama
+suatu aplikasi > Pilih banyak (aplikasi itu langsung
+tertandai). Indikator titik halaman persis di tengah layar
+(spacer simetris selebar tombol +). Mengurangi halaman
+kosong: tombol "Hapus halaman ini" di kartu halaman kosong
+terakhir, atau tekan lama titik/tombol + halaman > Hapus
+halaman terakhir (hanya bila kosong, minimal 2 halaman;
+juga ada di Settings > Home screen). App Bubble: ikon anak
+tidak menelan sentuhan, bubble diangkat ke lapisan overlay
+teratas sesudah jendela freeform muncul supaya drag selalu
+sampai, ambang drag 6dp + haptic + membesar saat diseret,
+posisi dijepit layar, snap tepi beranimasi, seret ke X
+tetap membuang bubble. Belum diuji di HP.

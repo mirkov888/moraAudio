@@ -214,6 +214,14 @@ public class BubbleService extends Service {
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
                 dp(40), dp(40));
         ilp.gravity = Gravity.CENTER;
+        // Ikon anak tidak boleh menelan sentuhan (v1.69): semua
+        // sentuhan milik wrap supaya drag bubble selalu jalan.
+        icon.setClickable(false);
+        icon.setFocusable(false);
+        icon.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        wrap.setClickable(true);
+        wrap.setFocusable(false);
         wrap.addView(icon, ilp);
         attachBubbleTouch(wrap, b);
         return wrap;
@@ -236,13 +244,27 @@ public class BubbleService extends Service {
                     float dx = ev.getRawX() - down[0];
                     float dy = ev.getRawY() - down[1];
                     if (!dragged[0]
-                            && Math.hypot(dx, dy) > dp(10)) {
+                            && Math.hypot(dx, dy) > dp(6)) {
                         dragged[0] = true;
+                        v.performHapticFeedback(
+                                android.view.HapticFeedbackConstants
+                                        .LONG_PRESS);
+                        v.setScaleX(1.12f);
+                        v.setScaleY(1.12f);
                         showDismissZone();
                     }
                     if (dragged[0]) {
-                        b.lp.x = start[0] + Math.round(dx);
-                        b.lp.y = start[1] + Math.round(dy);
+                        int sw = getResources().getDisplayMetrics()
+                                .widthPixels;
+                        int sh = getResources().getDisplayMetrics()
+                                .heightPixels;
+                        int size = dp(56);
+                        b.lp.x = Math.max(0, Math.min(
+                                start[0] + Math.round(dx),
+                                sw - size));
+                        b.lp.y = Math.max(0, Math.min(
+                                start[1] + Math.round(dy),
+                                sh - size));
                         updateView(b);
                         highlightDismiss(b);
                     }
@@ -250,6 +272,8 @@ public class BubbleService extends Service {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    v.setScaleX(1f);
+                    v.setScaleY(1f);
                     hideDismissZone();
                     if (!dragged[0]) {
                         if (ev.getActionMasked()
@@ -277,11 +301,36 @@ public class BubbleService extends Service {
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         int size = dp(56);
-        b.lp.x = b.lp.x + size / 2 < screenW / 2
+        int targetX = b.lp.x + size / 2 < screenW / 2
                 ? dp(6) : screenW - size - dp(6);
-        b.lp.y = Math.max(dp(48),
+        int targetY = Math.max(dp(48),
                 Math.min(b.lp.y, screenH - size - dp(48)));
-        updateView(b);
+        int fromX = b.lp.x;
+        int fromY = b.lp.y;
+        android.animation.ValueAnimator anim =
+                android.animation.ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(180);
+        anim.setInterpolator(new android.view.animation
+                .DecelerateInterpolator());
+        anim.addUpdateListener(a -> {
+            float f = (Float) a.getAnimatedValue();
+            b.lp.x = Math.round(fromX + (targetX - fromX) * f);
+            b.lp.y = Math.round(fromY + (targetY - fromY) * f);
+            updateView(b);
+        });
+        anim.start();
+    }
+
+    /** Angkat bubble ke lapisan teratas overlay (v1.69): jendela
+     *  freeform yang baru muncul bisa menutupi bubble sehingga
+     *  sentuhan drag tidak sampai. Remove+add memindahkannya ke
+     *  urutan window paling atas. */
+    private void bringBubbleToFront(Bubble b) {
+        if (!bubbles.contains(b)) return;
+        try {
+            wm.removeView(b.view);
+            wm.addView(b.view, b.lp);
+        } catch (Exception ignored) { }
     }
 
     private void showDismissZone() {
@@ -352,6 +401,10 @@ public class BubbleService extends Service {
             toast("Bubble tidak valid untuk " + b.label);
             return;
         }
+        // Jendela freeform muncul sesudah am start: angkat bubble
+        // lagi supaya tetap bisa digeser di atas jendela itu.
+        handler.postDelayed(() -> bringBubbleToFront(b), 700);
+        handler.postDelayed(() -> bringBubbleToFront(b), 1600);
         new Thread(() -> {
             String out = "";
             boolean ok = false;
@@ -373,6 +426,7 @@ public class BubbleService extends Service {
             final boolean rootOk = ok;
             handler.post(() -> {
                 launchingKeys.remove(b.pkg + "/" + b.cls);
+                bringBubbleToFront(b);
                 if ("freeform".equals(marker)) {
                     toast(b.label + " terbuka melayang");
                 } else if ("fullscreen".equals(marker)) {
