@@ -912,3 +912,5 @@ teratas sesudah jendela freeform muncul supaya drag selalu
 sampai, ambang drag 6dp + haptic + membesar saat diseret,
 posisi dijepit layar, snap tepi beranimasi, seret ke X
 tetap membuang bubble. Belum diuji di HP.
+
+v1.70: perbaikan screenshot user: centang pilih banyak utuh di dalam sel, ketuk aplikasi lain saat mode pilih banyak hanya menandai (tidak meluncurkan) di grid/saran/pencarian drawer, dan tanda + halaman digambar garis supaya sejajar vertikal persis dengan titik halaman.

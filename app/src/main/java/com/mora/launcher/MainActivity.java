@@ -4329,10 +4329,28 @@ public class MainActivity extends Activity
             pageDots.addView(dot);
         }
         if (showPlus) {
-            TextView plus = makeText("+", 15,
-                    Color.argb(220, 255, 255, 255), true);
-            plus.setShadowLayer(0, 0, 0, 0);
-            plus.setGravity(Gravity.CENTER);
+            // Plus digambar garis (v1.70), bukan glyph teks:
+            // pusatnya persis di tengah view 24dp yang sama
+            // dengan titik, sejajar vertikal tanpa offset font.
+            View plus = new View(this) {
+                private final Paint plusPaint =
+                        new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    super.onDraw(canvas);
+                    plusPaint.setStyle(Paint.Style.STROKE);
+                    plusPaint.setStrokeWidth(dpInternal(2));
+                    plusPaint.setStrokeCap(Paint.Cap.ROUND);
+                    plusPaint.setColor(
+                            Color.argb(220, 255, 255, 255));
+                    float cx = getWidth() / 2f;
+                    float cy = getHeight() / 2f;
+                    float arm = dpInternal(5);
+                    canvas.drawLine(cx - arm, cy, cx + arm, cy,
+                            plusPaint);
+                    canvas.drawLine(cx, cy - arm, cx, cy + arm,
+                            plusPaint);
+                }
+            };
             plus.setContentDescription("Tambah halaman beranda");
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                     dpInternal(28), dpInternal(24));
@@ -7025,11 +7043,16 @@ public class MainActivity extends Activity
                 dotStroke.setStrokeWidth(dpInternal(3));
                 dotStroke.setColor(badgeColor);
                 canvas.drawCircle(left + size / 2f, top + size / 2f,
-                        size / 2f + dpInternal(3), dotStroke);
+                        size / 2f + dpInternal(2), dotStroke);
                 dotStroke.setStyle(Paint.Style.FILL);
-                float cr = dpInternal(11);
-                float ccx = left + size - dpInternal(2);
-                float ccy = top + size - dpInternal(2);
+                // Centang utuh di dalam sel (v1.70): pusat
+                // digeser masuk sejauh radius, dijepit ke batas
+                // sel supaya tidak terpotong tepi/kolom sebelah.
+                float cr = dpInternal(10);
+                float ccx = Math.min(left + size - dpInternal(7),
+                        getWidth() - cr - dpInternal(2));
+                float ccy = Math.min(top + size - dpInternal(7),
+                        getHeight() - cr - dpInternal(2));
                 badgeBg.setColor(badgeColor);
                 canvas.drawCircle(ccx, ccy, cr, badgeBg);
                 dotPaint.setStyle(Paint.Style.STROKE);
@@ -9125,7 +9148,8 @@ public class MainActivity extends Activity
         final boolean[] longPressed = {false};
         final boolean[] external = {false};
         final Runnable startLong = () -> {
-            if (cell.getParent() == null || draggingIcon) return;
+            if (cell.getParent() == null || draggingIcon
+                    || drawerController.isBulkMode()) return;
             longPressed[0] = true;
             cell.performHapticFeedback(
                     android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -9209,8 +9233,16 @@ public class MainActivity extends Activity
                         AppEntry cur = cell instanceof IconCellView
                                 ? ((IconCellView) cell).entry : e;
                         if (cur != null) {
-                            if (longPressed[0]) showAppMenu(cur, cell);
-                            else launch(cur, cell);
+                            // Mode pilih banyak (v1.70): ketuk grid/
+                            // saran/pencarian hanya menandai, tidak
+                            // pernah meluncurkan/menu. Ini jalur
+                            // drawer yang sebelumnya lolos cek bulk
+                            // (jalur beranda sudah benar).
+                            if (drawerController.isBulkMode()) {
+                                drawerController.toggleBulkSelection(cur);
+                            } else if (longPressed[0]) {
+                                showAppMenu(cur, cell);
+                            } else launch(cur, cell);
                         }
                     }
                     return true;
