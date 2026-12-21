@@ -11,6 +11,12 @@
     <!-- Kunci aplikasi tersembunyi (Fase 3.2): BiometricPrompt
          platform dengan fallback PIN/pola perangkat. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- App Bubbles (v1.65): bubble melayang overlay + service
+         foreground khusus supaya bubble tidak dibunuh sistem.
+         Izin overlay diminta hanya saat Bubble pertama dipakai. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -90,6 +96,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".BubbleService"
+            android:label="Mora App Bubbles"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating app bubbles overlay chosen by the user" />
+        </service>
         <service
             android:name=".DotService"
             android:label="Mora Launcher dots"

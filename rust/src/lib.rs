@@ -424,6 +424,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("folderStyle", 'i'),
     ("iconGestures", 's'), ("iconGestureDot", 'b'),
     ("hiddenLock", 'b'),
+    ("newAppDot", 'b'), ("newAppSeen", 's'), ("appBubbles", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -730,7 +731,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
         key
     };
     match key {
-        "pinned" | "hidden" => {
+        "pinned" | "hidden" | "newAppSeen" => {
             if value.is_empty() {
                 return Some(value.to_string());
             }
@@ -1299,6 +1300,29 @@ mod tests {
         for bad in [
             "# Mora Launcher backup\nhiddenLock=i:1\n",
             "# Mora Launcher backup\nhiddenLock=s:ya\n",
+        ] {
+            assert!(validate_backup(bad).starts_with("ERR:"),
+                    "{}", bad);
+        }
+    }
+
+    #[test]
+    fn new_app_bubble_backup() {
+        // v1.65 (T.2 + App Bubbles): toggle penanda aplikasi
+        // baru, daftar seen, toggle bubble ikut backup; backup
+        // lama tanpa kunci ini OK.
+        let out = validate_backup(
+            "# Mora Launcher backup\nnewAppDot=b:false\nnewAppSeen=s:com.whatsapp,org.telegram.messenger\nappBubbles=b:true\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("newAppDot=b:false"), "{}", out);
+        assert!(out.contains(
+            "newAppSeen=s:com.whatsapp,org.telegram.messenger"),
+            "{}", out);
+        assert!(out.contains("appBubbles=b:true"), "{}", out);
+        for bad in [
+            "# Mora Launcher backup\nnewAppDot=i:1\n",
+            "# Mora Launcher backup\nnewAppSeen=s:com.x;reboot\n",
+            "# Mora Launcher backup\nappBubbles=s:ya\n",
         ] {
             assert!(validate_backup(bad).starts_with("ERR:"),
                     "{}", bad);

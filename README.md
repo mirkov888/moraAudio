@@ -815,3 +815,24 @@ dengan cek ulang generasi, dan warm-up reload lama berhenti
 saat paket berubah, supaya ikon basi tidak masuk cache
 sesudah dibuang. Tidak ada preferensi baru, backup lama
 tetap bisa direstore. Belum diuji di HP.
+
+v1.65: T.2 penanda aplikasi baru + App Bubbles ala Android 17
+(branch mora-launcher-fitur). Aplikasi yang dipasang < 3 hari
+(firstInstallTime) dan belum pernah dibuka lewat Mora diberi
+titik aksen kecil di kiri-atas ikon drawer; titik hilang setelah
+dibuka, toggle di Settings > App drawer, daftar seen ikut
+backup. Tekan lama ikon > Bubble membuka aplikasi sebagai
+jendela melayang freeform sistem lewat root KazeSU
+(enable_freeform_support + am start --windowingMode 5,
+diverifikasi dumpsys task mode=freeform) plus bubble overlay
+di tepi layar: maks 5 (keenam menggantikan tertua), ketuk
+bubble membuka lagi, seret ke X di bawah membuang bubble.
+Jujur soal batas: launcher biasa tidak bisa menjalankan
+aplikasi lain melayang dan LineageOS Android 16 tidak punya
+App Bubbles sistem; bila ROM menolak freeform, aplikasi
+terbuka fullscreen dan toast bilang apa adanya. Bubble butuh
+izin tampil di atas aplikasi lain, diminta hanya saat pertama
+dipakai. Toggle + izin + hentikan semua bubble di Settings >
+Gestures. Preferensi baru newAppDot/newAppSeen/appBubbles ikut
+backup Java + Rust, backup lama tetap bisa direstore. Belum
+diuji di HP.

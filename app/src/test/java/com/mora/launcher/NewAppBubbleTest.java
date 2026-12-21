@@ -1,0 +1,81 @@
+package com.mora.launcher;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/** T.2 penanda aplikasi baru + App Bubbles (v1.65). */
+public class NewAppBubbleTest {
+
+    private static final long NOW = 1_800_000_000_000L;
+    private static final long DAY = 24L * 60L * 60L * 1000L;
+
+    @Test public void newAppWindow() {
+        assertTrue(CoreLogic.isNewApp(NOW - DAY, NOW, false, 0));
+        assertTrue(CoreLogic.isNewApp(
+                NOW - CoreLogic.NEW_APP_WINDOW_MS + 1, NOW, false, 0));
+        // Tepat 3 hari: sudah bukan baru.
+        assertFalse(CoreLogic.isNewApp(
+                NOW - CoreLogic.NEW_APP_WINDOW_MS, NOW, false, 0));
+        assertFalse(CoreLogic.isNewApp(NOW - 4 * DAY, NOW, false, 0));
+    }
+
+    @Test public void newAppSeenOrLaunched() {
+        assertFalse(CoreLogic.isNewApp(NOW - DAY, NOW, true, 0));
+        assertFalse(CoreLogic.isNewApp(NOW - DAY, NOW, false, 1));
+    }
+
+    @Test public void newAppUnknownOrFuture() {
+        assertFalse(CoreLogic.isNewApp(0L, NOW, false, 0));
+        assertFalse(CoreLogic.isNewApp(NOW + DAY, NOW, false, 0));
+    }
+
+    @Test public void bubbleScriptFreeformVerified() {
+        String s = CoreLogic.bubbleLaunchScript(
+                "com.whatsapp", "com.whatsapp.Main");
+        assertNotNull(s);
+        assertTrue(s.contains("enable_freeform_support 1"));
+        assertTrue(s.contains("force_resizable_activities 1"));
+        assertTrue(s.contains("--windowingMode 5"));
+        assertTrue(s.contains("'com.whatsapp/com.whatsapp.Main'"));
+        assertTrue(s.contains("mode=freeform"));
+        assertTrue(s.contains("__BUBBLE__=fullscreen"));
+    }
+
+    @Test public void bubbleScriptRejectsInjection() {
+        assertNull(CoreLogic.bubbleLaunchScript(
+                "com.x;reboot", "com.x.Main"));
+        assertNull(CoreLogic.bubbleLaunchScript(
+                "com.x", "com.x.Main';reboot;'"));
+        assertNull(CoreLogic.bubbleLaunchScript(null, "com.x.Main"));
+        assertNull(CoreLogic.bubbleLaunchScript("com.x", null));
+    }
+
+    @Test public void backupNewKeys() {
+        String in = "# Mora Launcher backup\n"
+                + "newAppDot=b:false\n"
+                + "newAppSeen=s:com.whatsapp,org.telegram.messenger\n"
+                + "appBubbles=b:true\n";
+        CoreLogic.BackupParse r = CoreLogic.parseBackup(in);
+        assertNull(r.error);
+        assertEquals(Boolean.FALSE, r.parsed.get("newAppDot"));
+        assertEquals("com.whatsapp,org.telegram.messenger",
+                r.parsed.get("newAppSeen"));
+        assertEquals(Boolean.TRUE, r.parsed.get("appBubbles"));
+        // Backup lama tanpa kunci baru tetap restore.
+        assertNull(CoreLogic.parseBackup(
+                "# Mora Launcher backup\nhiddenLock=b:true\n").error);
+        // Tipe/token rusak ditolak.
+        assertNotNull(CoreLogic.parseBackup(
+                "# Mora Launcher backup\nnewAppDot=i:1\n").error);
+        assertNotNull(CoreLogic.parseBackup(
+                "# Mora Launcher backup\nnewAppSeen=s:com.x;reboot\n")
+                .error);
+        assertEquals("freeform", CoreLogic.profileMarker(
+                "__BUBBLE__=freeform\n", "BUBBLE"));
+    }
+}

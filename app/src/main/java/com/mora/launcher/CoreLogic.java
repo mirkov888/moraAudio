@@ -182,6 +182,57 @@ final class CoreLogic {
         return "";
     }
 
+    /** Penanda aplikasi baru (T.2, v1.65): dipasang < 3 hari
+     *  lalu dan belum pernah dibuka lewat launcher ini (daftar
+     *  seen + hitungan launch lama sama-sama meniadakan titik).
+     *  firstInstallTime 0/tidak diketahui dan jam mundur tidak
+     *  pernah ditandai, supaya tidak ada titik palsu. */
+    static final long NEW_APP_WINDOW_MS = 3L * 24L * 60L * 60L * 1000L;
+
+    static boolean isNewApp(long firstInstallMs, long nowMs,
+                            boolean seen, int launchCount) {
+        return firstInstallMs > 0L && nowMs >= firstInstallMs
+                && nowMs - firstInstallMs < NEW_APP_WINDOW_MS
+                && !seen && launchCount <= 0;
+    }
+
+    /** App Bubbles ala Android 17 (v1.65) di LineageOS Android 16:
+     *  launcher biasa tidak bisa menjalankan aplikasi lain
+     *  melayang, jadi jalur nyatanya freeform windowing sistem
+     *  lewat root: nyalakan enable_freeform_support +
+     *  force_resizable_activities (diamati WMS, tanpa reboot),
+     *  lalu am start --windowingMode 5. Hasil diverifikasi
+     *  membaca ulang dumpsys activity activities: task paket
+     *  ini harus mode=freeform, bukan sekadar am tidak error.
+     *  ROM yang config_freeformWindowManagement-nya mati tetap
+     *  bisa menolak; penanda __BUBBLE__=fullscreen melaporkan
+     *  itu apa adanya. Paket/kelas whitelist token identitas,
+     *  tidak ada input bebas masuk shell. */
+    static String bubbleLaunchScript(String pkg, String cls) {
+        if (pkg == null || cls == null
+                || !validAppKeyToken(pkg + "/" + cls + "#0")) {
+            return null;
+        }
+        return "settings put global enable_freeform_support 1 "
+                + ">/dev/null 2>&1; "
+                + "settings put global force_resizable_activities 1 "
+                + ">/dev/null 2>&1; "
+                + "out=$(am start -a android.intent.action.MAIN "
+                + "-c android.intent.category.LAUNCHER "
+                + "-f 0x10200000 -n '" + pkg + "/" + cls + "' "
+                + "--windowingMode 5 2>&1); "
+                + "case \"$out\" in *Error*|*error*) "
+                + "echo __BUBBLE__=fail; echo \"$out\"; exit 0;; esac; "
+                + "i=0; while [ $i -lt 8 ]; do "
+                + "if dumpsys activity activities 2>/dev/null "
+                + "| awk -v p='" + pkg + "' "
+                + "'/Task\\{/ && index($0, p) && /mode=freeform/ "
+                + "{found=1} END{exit !found}'; then "
+                + "echo __BUBBLE__=freeform; exit 0; fi; "
+                + "i=$((i+1)); sleep 0.3; done; "
+                + "echo __BUBBLE__=fullscreen";
+    }
+
     static final String BACKUP_HEADER = "# Mora Launcher backup";
     static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}
@@ -249,6 +300,9 @@ final class CoreLogic {
             {"iconGestures", "s", ""},
             {"iconGestureDot", "b", "true"},
             {"hiddenLock", "b", "false"},
+            {"newAppDot", "b", "true"},
+            {"newAppSeen", "s", ""},
+            {"appBubbles", "b", "true"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -482,7 +536,7 @@ final class CoreLogic {
             }
         }
         switch (key) {
-            case "pinned": case "hidden": {
+            case "pinned": case "hidden": case "newAppSeen": {
                 if (value.isEmpty()) return value;
                 for (String t : value.split(",", -1)) {
                     if (!validAppKeyToken(t)) return null;

@@ -139,6 +139,11 @@ public class MainActivity extends Activity
         // shortcut, glyph mono, kata kunci kategori).
         final String key;
         boolean system;
+        // T.2 (v1.65): firstInstallTime paket + hasil penanda
+        // aplikasi baru dihitung sekali saat queryApps (background),
+        // bind/onDraw drawer tidak membaca prefs/parse apa pun.
+        long firstInstallMs = 0L;
+        boolean newApp = false;
         int category = -1; // ApplicationInfo.category (API 26+)
         int drawerCat = -1; // cache kategori tab drawer (v1.38)
         AppEntry(String l, String p, String c) {
@@ -3058,6 +3063,8 @@ public class MainActivity extends Activity
                 copy.iconPackCustom = e.iconPackCustom;
                 copy.iconVersion = e.iconVersion;
                 copy.system = e.system;
+                copy.firstInstallMs = e.firstInstallMs;
+                copy.newApp = e.newApp;
                 copy.category = e.category;
                 warmSnapshot.add(copy);
             }
@@ -3253,6 +3260,42 @@ public class MainActivity extends Activity
             }
             out.add(entry);
         }
+        // T.2: firstInstallTime per paket (cache per paket untuk
+        // aplikasi multi-ikon), penanda dihitung di background ini.
+        java.util.Map<String, Long> installAt =
+                new java.util.HashMap<>();
+        Set<String> seenNew = csvSetInternal("newAppSeen");
+        java.util.Map<String, Integer> counts = launchCounts();
+        long nowMs = System.currentTimeMillis();
+        for (AppEntry e : out) {
+            Long at = installAt.get(e.pkg);
+            if (at == null) {
+                long v = 0L;
+                try {
+                    v = pm.getPackageInfo(e.pkg, 0).firstInstallTime;
+                } catch (Exception ignored) { }
+                at = v;
+                installAt.put(e.pkg, at);
+            }
+            e.firstInstallMs = at;
+            Integer c = counts.get(e.key);
+            e.newApp = CoreLogic.isNewApp(at, nowMs,
+                    seenNew.contains(e.pkg) || seenNew.contains(e.key),
+                    c == null ? 0 : c);
+        }
+        // Daftar seen dipangkas ke paket yang masih dalam jendela
+        // 3 hari: sisanya tidak akan pernah ditandai lagi.
+        Set<String> keepSeen = new LinkedHashSet<>();
+        for (AppEntry e : out) {
+            if (e.newApp || (e.firstInstallMs > 0L
+                    && nowMs >= e.firstInstallMs
+                    && nowMs - e.firstInstallMs
+                            < CoreLogic.NEW_APP_WINDOW_MS)) {
+                if (seenNew.contains(e.pkg)) keepSeen.add(e.pkg);
+                if (seenNew.contains(e.key)) keepSeen.add(e.key);
+            }
+        }
+        if (!keepSeen.equals(seenNew)) putCsv("newAppSeen", keepSeen);
         java.util.Map<String, CoreLogic.AppCustom> custom = appCustomMap();
         for (AppEntry e : out) applyCustomToEntry(e, custom);
         Collections.sort(out, (a, b) -> a.label.compareToIgnoreCase(b.label));
@@ -3571,6 +3614,22 @@ public class MainActivity extends Activity
     }
 
     private void recordLaunch(String key) {
+        // T.2: dibuka lewat launcher = titik aplikasi baru hilang
+        // permanen untuk paket ini (semua ikonnya).
+        String pkg = pkgOfAppKey(key);
+        if (pkg != null && !pkg.isEmpty()) {
+            boolean wasNew = false;
+            for (AppEntry e : allApps) {
+                if (e.pkg.equals(pkg) && e.newApp) wasNew = true;
+            }
+            if (wasNew) {
+                Set<String> seen = csvSetInternal("newAppSeen");
+                if (seen.add(pkg)) putCsv("newAppSeen", seen);
+                for (AppEntry e : allApps) {
+                    if (e.pkg.equals(pkg)) e.newApp = false;
+                }
+            }
+        }
         frequentCache = null;
         drawerController.markDirty();
         java.util.Map<String, Integer> map = launchCounts();
@@ -6432,6 +6491,7 @@ public class MainActivity extends Activity
         int badgeColor = 0;
         boolean dragAttached = false;
         boolean showDrawerLabel = false;
+        boolean newAppDot = false;
         private Bitmap cachedIcon;
         private int cachedGen = -1;
         private int cachedVersion = -1;
@@ -6453,6 +6513,11 @@ public class MainActivity extends Activity
             iconSizeDp = sizeDp;
             badgeCount = badgeCountFor(e.pkg);
             badgeColor = currentAccentColor();
+            // T.2: titik aplikasi baru, state di-bind per sel
+            // recycle (bukan dibaca ulang di onDraw).
+            newAppDot = e.newApp && prefInternal("newAppDot", true);
+            setContentDescription(e.label
+                    + (newAppDot ? ", aplikasi baru" : ""));
             cachedIcon = null;
             cachedGen = -1;
             cachedVersion = -1;
@@ -6464,7 +6529,6 @@ public class MainActivity extends Activity
             setScaleY(1f);
             sizePx = dpInternal(sizeDp);
             topPx = dpInternal(6);
-            setContentDescription(e.label);
             invalidate();
         }
 
@@ -6493,6 +6557,17 @@ public class MainActivity extends Activity
                 if (cachedIcon == placeholderIcon) cachedGen = -1;
             }
             canvas.drawBitmap(cachedIcon, null, iconRect, paint);
+            if (newAppDot) {
+                // Titik aksen kecil kiri-atas ikon (badge notifikasi
+                // di kanan-atas, jadi tidak bertumpuk). Tanpa alokasi.
+                float r = dpInternal(5);
+                float cx = left + dpInternal(2);
+                float cy = top + dpInternal(2);
+                dotStroke.setColor(Color.rgb(19, 47, 53));
+                canvas.drawCircle(cx, cy, r + dpInternal(2), dotStroke);
+                badgeBg.setColor(badgeColor);
+                canvas.drawCircle(cx, cy, r, badgeBg);
+            }
             if (showDrawerLabel && entry.label != null) {
                 dotPaint.setColor(Color.WHITE);
                 dotPaint.setTextSize(dpInternal(11));
@@ -6860,12 +6935,18 @@ public class MainActivity extends Activity
                 "Uninstall",
                 "Ubah nama & ikon",
                 "Gestur ikon",
+                "Bubble",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
-        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "↕", "◑"};
+        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "↕", "◍", "◑"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
         List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
+        // Menu kini 10 baris + maks 4 shortcut: baris dipadatkan
+        // supaya menu tidak keluar layar di sweet2.
+        int estRows = items.length + Math.min(4, shortcuts.size()
+                + (hasShortcutHostPermission() ? 0 : 1));
+        int rowH = dpInternal(estRows > 12 ? 40 : 44);
 
         appMenuOverlay = new FrameLayout(this);
         appMenuOverlay.setBackgroundColor(Color.argb(28, 0, 0, 0));
@@ -6894,7 +6975,7 @@ public class MainActivity extends Activity
             note.setPadding(dpInternal(16), 0, dpInternal(16), 0);
             note.setMaxLines(2);
             menu.addView(note, new LinearLayout.LayoutParams(
-                    menuW, dpInternal(44)));
+                    menuW, rowH));
             shortcutRows++;
         }
         for (ShortcutInfo sc : shortcuts) {
@@ -6965,7 +7046,7 @@ public class MainActivity extends Activity
                 menu.addView(div, divLp);
             }
             menu.addView(srow, new LinearLayout.LayoutParams(
-                    menuW, dpInternal(44)));
+                    menuW, rowH));
             srow.setAlpha(0f);
             srow.animate().alpha(1f)
                     .setStartDelay(9L * shortcutRows).setDuration(130)
@@ -6992,9 +7073,12 @@ public class MainActivity extends Activity
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
-                if (which == 8) {
+                if (which == 9) {
                     closeAppMenu();
                     handler.postDelayed(settingsScreens::chooseIconPack, 90);
+                } else if (which == 8) {
+                    closeAppMenu();
+                    handler.postDelayed(() -> openAppBubble(e), 90);
                 } else if (which == 7) {
                     closeAppMenu();
                     handler.postDelayed(() -> showIconGestureDialog(
@@ -7015,7 +7099,7 @@ public class MainActivity extends Activity
                 divLp.leftMargin = dpInternal(16);
                 menu.addView(div, divLp);
             }
-            menu.addView(row, new LinearLayout.LayoutParams(menuW, dpInternal(44)));
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, rowH));
             row.setAlpha(0f);
             row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
@@ -7023,7 +7107,7 @@ public class MainActivity extends Activity
                     .start();
         }
 
-        int menuH = shortcutRows * dpInternal(44) + items.length * dpInternal(44)
+        int menuH = shortcutRows * rowH + items.length * rowH
                 + shortcutRows + items.length - 1;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
@@ -7066,6 +7150,103 @@ public class MainActivity extends Activity
     }
 
 
+
+    /**
+     * App Bubbles ala Android 17 (v1.65): tekan lama ikon >
+     * Bubble. Jujur soal batasnya: launcher biasa tidak bisa
+     * menjalankan aplikasi lain melayang dan LineageOS Android
+     * 16 tidak punya App Bubbles sistem, jadi yang dipakai
+     * freeform windowing sistem lewat root (am --windowingMode
+     * 5, diverifikasi dumpsys) + bubble melayang overlay
+     * (maks 5, ketuk untuk membuka lagi, seret ke X untuk
+     * membuang bubble). Ketuk di luar jendela freeform =
+     * perilaku sistem (jendela kehilangan fokus), bubble tetap
+     * di tepi untuk dibuka lagi. Bila ROM menolak freeform,
+     * aplikasi terbuka fullscreen dan toast bilang apa adanya;
+     * bubble tetap dibuat supaya bisa dicoba lagi.
+     */
+    private void openAppBubble(AppEntry e) {
+        if (!prefInternal("appBubbles", true)) {
+            toast("App Bubbles mati di Settings > Gestures");
+            return;
+        }
+        if (hiddenLockEnabled() && isHiddenPkg(e.pkg)) {
+            toast("Aplikasi tersembunyi terkunci");
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Bubble " + e.label)
+                    .setMessage("Bubble melayang butuh izin tampil "
+                            + "di atas aplikasi lain. Izinkan Mora "
+                            + "Launcher, lalu tekan lama ikon > "
+                            + "Bubble lagi. Membuka jendela melayang "
+                            + "juga meminta root KazeSU sekali per "
+                            + "ketuk (freeform sistem).")
+                    .setPositiveButton("Buka izin", (d, w) -> {
+                        try {
+                            startActivity(new Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception ex) {
+                            toast("Tidak bisa membuka pengaturan izin");
+                        }
+                    })
+                    .setNegativeButton("Batal", null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Bubble " + e.label)
+                .setMessage(e.label + " dibuka sebagai jendela "
+                        + "melayang (freeform sistem lewat root "
+                        + "KazeSU) dan bubble-nya tetap di tepi "
+                        + "layar, maks 5 bubble. Ketuk bubble untuk "
+                        + "membuka lagi, seret bubble ke X di bawah "
+                        + "untuk membuangnya. Bila ROM menolak "
+                        + "freeform, aplikasi terbuka fullscreen "
+                        + "dan akan kuberi tahu.")
+                .setPositiveButton("Bubble", (d, w) -> {
+                    Intent svc = new Intent(this, BubbleService.class);
+                    svc.setAction(BubbleService.ACTION_ADD);
+                    svc.putExtra("pkg", e.pkg);
+                    svc.putExtra("cls", e.cls);
+                    svc.putExtra("label", e.label);
+                    try {
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            startForegroundService(svc);
+                        } else {
+                            startService(svc);
+                        }
+                        recordLaunch(e.key);
+                        drawerController.closeDrawer();
+                    } catch (Exception ex) {
+                        toast("Bubble tidak bisa dimulai");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    @Override public boolean bubbleOverlayGranted() {
+        return Settings.canDrawOverlays(this);
+    }
+
+    @Override public void requestBubbleOverlay() {
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception ex) {
+            toast("Tidak bisa membuka pengaturan izin");
+        }
+    }
+
+    @Override public void stopBubbles() {
+        try { stopService(new Intent(this, BubbleService.class)); }
+        catch (Exception ignored) { }
+        toast("Semua bubble dihentikan");
+    }
 
     /**
      * Dialog Ubah nama & ikon per aplikasi (Fase 1.2, v1.51).
@@ -9339,6 +9520,10 @@ public class MainActivity extends Activity
             hiddenDialog = null;
         }
         frequentCache = null;
+        if (!prefInternal("appBubbles", true)) {
+            try { stopService(new Intent(this, BubbleService.class)); }
+            catch (Exception ignored) { }
+        }
         // Backup lama kunci paket dimigrasi sekarang juga;
         // bila daftar aplikasi belum termuat, loadAppsAsync
         // memigrasi saat daftar tiba.

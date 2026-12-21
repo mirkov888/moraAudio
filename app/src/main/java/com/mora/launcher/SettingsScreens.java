@@ -103,6 +103,9 @@ final class SettingsScreens {
         void exportBackup(); void importBackup();
         void showOpeningIntro();
         void syncPinnedShortcuts();
+        boolean bubbleOverlayGranted();
+        void requestBubbleOverlay();
+        void stopBubbles();
     }
 
     private final Host host;
@@ -651,6 +654,14 @@ final class SettingsScreens {
                             host.markFilterDirty();
                             host.applyFilter();
                         });
+                toggleRow(card, "Penanda aplikasi baru",
+                        "Titik aksen di drawer untuk aplikasi yang "
+                                + "dipasang < 3 hari dan belum dibuka "
+                                + "lewat Mora",
+                        "newAppDot", true, () -> {
+                            host.markFilterDirty();
+                            host.applyFilter();
+                        });
                 toggleRow(card, "Label ikon drawer",
                         "Nama aplikasi di bawah ikon drawer ala Nova",
                         "drawerLabels", false, host::applyDrawerLayout);
@@ -850,6 +861,26 @@ final class SettingsScreens {
                                 + "geser atas/bawah (tekan lama ikon > "
                                 + "Gestur ikon)",
                         "iconGestureDot", true, host::refreshHome);
+                toggleRow(card, "App Bubbles",
+                        "Tekan lama ikon > Bubble: jendela melayang "
+                                + "freeform lewat root + bubble di "
+                                + "tepi layar (maks 5, seret ke X "
+                                + "untuk membuang)",
+                        "appBubbles", true, () -> {
+                            if (!host.pref("appBubbles", true)) {
+                                host.stopBubbles();
+                            }
+                        });
+                valueRow(card, "Izin bubble melayang",
+                        host.bubbleOverlayGranted()
+                                ? "Sudah diizinkan tampil di atas "
+                                        + "aplikasi lain"
+                                : "Belum diizinkan · ketuk untuk "
+                                        + "mengizinkan",
+                        host::requestBubbleOverlay);
+                valueRow(card, "Hentikan semua bubble",
+                        "Bubble hilang, aplikasi tidak dibunuh",
+                        host::stopBubbles);
                 valueRow(card, "Durasi tekan lama",
                         host.prefs().getInt("longPressMs", 450) + "ms",
                         () -> chooseInt("Durasi tekan lama (ms)",
@@ -881,7 +912,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.64 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.65 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
