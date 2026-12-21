@@ -133,17 +133,7 @@ final class GestureController {
     }
 
     String labelForGestureAction(String action) {
-        if (action == null) return "Tidak ada";
-        switch (action) {
-            case "sleep": return "Tidur";
-            case "drawer": return "App drawer";
-            case "search": return "Pencarian aplikasi";
-            case "notifications": return "Panel notifikasi";
-            case "settings": return "Pengaturan launcher";
-            case "stats": return "Statistik";
-            case "hidden": return "Aplikasi tersembunyi";
-            default: return "Tidak ada";
-        }
+        return CoreLogic.labelForGestureAction(action);
     }
 
     /**

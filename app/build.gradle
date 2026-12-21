@@ -7,8 +7,8 @@ android {
         applicationId 'com.mora.launcher'
         minSdk 29
         targetSdk 34
-        versionCode 46
-        versionName '1.45'
+        versionCode 47
+        versionName '1.46'
         // Native core Rust hanya arm64 (sweet2); UI tetap Java dan
         // fallback ke jalur Java bila library gagal dimuat.
         ndk { abiFilters 'arm64-v8a' }
@@ -30,6 +30,11 @@ android {
             }
         }
     }
+}
+
+dependencies {
+    // Unit test lokal logika murni (Fase 0.3); tidak masuk APK.
+    testImplementation 'junit:junit:4.13.2'
 }
 
 // Build Rust native core (pencarian, glyph ikon, statistik, parsing

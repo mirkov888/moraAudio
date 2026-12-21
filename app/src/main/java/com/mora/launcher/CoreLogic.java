@@ -1,0 +1,634 @@
+package com.mora.launcher;
+
+import java.io.BufferedReader;
+import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Logika murni tanpa Android (Fase 0.3, v1.46): validasi/parse
+ * backup, kategori drawer, label aksi gestur, Smart Search,
+ * skor pencarian fallback Java, dan pemilihan dock otomatis.
+ * Dipindah apa adanya dari BackupManager/DrawerController/
+ * GestureController/MainActivity supaya bisa diuji unit test
+ * lokal (app/src/test) tanpa emulator. Perilaku tidak berubah;
+ * jalur native Rust tetap didahulukan pemanggil seperti semula.
+ */
+final class CoreLogic {
+
+    private CoreLogic() { }
+
+    /** Token identitas valid: pkg lama, atau pkg/class[#userId]. */
+    static boolean validAppKeyToken(String t) {
+        if (t == null || t.isEmpty() || t.length() > 512) return false;
+        int slash = t.indexOf('/');
+        if (slash < 0) return validPkgToken(t);
+        if (!validPkgToken(t.substring(0, slash))) return false;
+        String rest = t.substring(slash + 1);
+        int hash = rest.indexOf('#');
+        if (hash >= 0) {
+            String user = rest.substring(hash + 1);
+            if (user.isEmpty() || user.length() > 10) return false;
+            for (int i = 0; i < user.length(); i++) {
+                if (!Character.isDigit(user.charAt(i))) return false;
+            }
+            rest = rest.substring(0, hash);
+        }
+        if (rest.startsWith(".")) rest = rest.substring(1);
+        if (rest.isEmpty()) return false;
+        for (String part : rest.split("\\.", -1)) {
+            if (part.isEmpty()) return false;
+            for (int i = 0; i < part.length(); i++) {
+                char ch = part.charAt(i);
+                boolean ascii = (ch >= 'a' && ch <= 'z')
+                        || (ch >= 'A' && ch <= 'Z')
+                        || (ch >= '0' && ch <= '9');
+                if (!ascii && ch != '_' && ch != '$') {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    static final String BACKUP_HEADER = "# Mora Launcher backup";
+    static final String[][] BACKUP_KEYS = {
+            // {kunci, tipe, default}
+            {"pinned", "s", ""}, {"pinned2", "s", ""},
+            {"dock", "s", ""}, {"hidden", "s", ""},
+            {"homePos", "s", ""}, {"homePos2", "s", ""},
+            {"folders", "s", ""}, {"launchCounts", "s", ""},
+            {"searchUrl", "s", "https://duckduckgo.com/"},
+            {"gestureDoubleTapAction", "s", "sleep"},
+            {"iconPackPkg", "s", ""},
+            {"gestureSwipeRightAction", "s", "none"},
+            {"gestureSwipeLeftAction", "s", "stats"},
+            {"gesturePinchInAction", "s", "settings"},
+            {"gesturePinchOutAction", "s", "drawer"},
+            {"gestureTwoDownAction", "s", "notifications"},
+            {"gestureTwoUpAction", "s", "search"},
+            {"cols", "i", "5"}, {"iconDp", "i", "56"},
+            {"drawerCols", "i", "4"}, {"drawerIconDp", "i", "62"},
+            {"dockMax", "i", "4"}, {"longPressMs", "i", "450"},
+            {"clockStyle", "i", "0"},
+            {"iconShape", "i", "0"}, {"badgeStyle", "i", "0"},
+            {"wallpaperBlurMode", "i", "1"},
+            {"wallpaperBlurRadius", "i", "40"},
+            {"accent", "i", "-41846"}, // Color.rgb(255, 92, 138)
+            {"hz120", "b", "true"}, {"drawerAnim", "b", "true"},
+            {"batterySaver", "b", "false"}, {"labels", "b", "true"},
+            {"dots", "b", "true"}, {"monoIcons", "b", "true"},
+            {"freePos", "b", "true"}, {"glanceShow", "b", "true"},
+            {"glanceBattery", "b", "true"}, {"glanceStorage", "b", "true"},
+            {"dockSearch", "b", "true"}, {"dockAuto", "b", "true"},
+            {"dockRing", "b", "true"}, {"dockButton", "b", "false"},
+            {"suggestions", "b", "true"}, {"smartSearch", "b", "true"},
+            {"webSuggestions", "b", "true"}, {"drawerGrid", "b", "true"},
+            {"searchContacts", "b", "true"}, {"searchFiles", "b", "true"},
+            {"widgetWeather", "b", "true"},
+            {"gestureSwipeUp", "b", "true"}, {"gestureSwipeDown", "b", "true"},
+            {"gestureDoubleTap", "b", "true"},
+            {"gestureSwipeRight", "b", "true"},
+            {"gestureLongPress", "b", "true"},
+            {"lockDesktop", "b", "false"},
+            {"ambientAccent", "b", "false"},
+            {"smartBubbles", "b", "false"},
+            {"smartCalc", "b", "true"},
+            {"drawerTabs", "b", "true"},
+            {"drawerLabels", "b", "false"},
+    };
+
+    /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
+    static int[] backupIntRange(String key) {
+        switch (key) {
+            case "cols": case "drawerCols": return new int[]{3, 8};
+            case "iconDp": case "drawerIconDp": return new int[]{32, 96};
+            case "dockMax": return new int[]{1, 8};
+            case "longPressMs": return new int[]{200, 2000};
+            case "clockStyle": return new int[]{0, 8};
+            case "iconShape": return new int[]{0, 5};
+            case "badgeStyle": return new int[]{0, 2};
+            case "wallpaperBlurMode": return new int[]{0, 2};
+            case "wallpaperBlurRadius": return new int[]{0, 100};
+            default: return null;
+        }
+    }
+
+    static int clampBackupInt(String key, int v) {
+        int[] r = backupIntRange(key);
+        return r == null ? v : Math.max(r[0], Math.min(r[1], v));
+    }
+
+    static boolean validPkgToken(String t) {
+        return t.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
+    }
+
+    /**
+     * Validasi satu nilai string backup. Mengembalikan nilai yang
+     * boleh disimpan (homePos di-clamp 0..1000), atau null bila
+     * tidak valid sehingga seluruh file ditolak.
+     */
+    static String validateBackupString(String key, String value) {
+        if (value.length() > 65536) return null;
+        switch (key) {
+            case "pinned": case "pinned2": case "dock": case "hidden": {
+                if (value.isEmpty()) return value;
+                for (String t : value.split(",", -1)) {
+                    if (!validAppKeyToken(t)) return null;
+                }
+                return value;
+            }
+            case "homePos": case "homePos2": {
+                if (value.isEmpty()) return value;
+                StringBuilder out = new StringBuilder();
+                for (String part : value.split(";", -1)) {
+                    int eq = part.lastIndexOf('=');
+                    if (eq <= 0 || !validAppKeyToken(part.substring(0, eq))) return null;
+                    String[] xy = part.substring(eq + 1).split(":", -1);
+                    if (xy.length != 2) return null;
+                    try {
+                        float x = Float.parseFloat(xy[0]);
+                        float y = Float.parseFloat(xy[1]);
+                        if (Float.isNaN(x) || Float.isNaN(y)
+                                || Float.isInfinite(x) || Float.isInfinite(y)) return null;
+                        x = Math.max(0f, Math.min(1000f, x));
+                        y = Math.max(0f, Math.min(1000f, y));
+                        if (out.length() > 0) out.append(';');
+                        out.append(part, 0, eq + 1)
+                                .append(String.format(Locale.US, "%.1f:%.1f", x, y));
+                    } catch (NumberFormatException e) { return null; }
+                }
+                return out.toString();
+            }
+            case "folders": {
+                if (value.isEmpty()) return value;
+                String[] records = value.split(";", -1);
+                if (records.length > 64) return null;
+                Set<String> ids = new HashSet<>();
+                for (String rec : records) {
+                    String[] f = rec.split("~", -1);
+                    if (f.length != 4) return null;
+                    if (!f[0].matches("[A-Za-z0-9_]{1,32}")
+                            || !ids.add(f[0])) return null;
+                    if (!"0".equals(f[1]) && !"1".equals(f[1])) return null;
+                    if (f[2].isEmpty() || f[2].length() > 40
+                            || f[2].contains("=")) return null;
+                    for (int i = 0; i < f[2].length(); i++) {
+                        if (Character.isISOControl(f[2].charAt(i))) {
+                            return null;
+                        }
+                    }
+                    if (!f[3].isEmpty()) {
+                        String[] pkgs = f[3].split(",", -1);
+                        if (pkgs.length > 256) return null;
+                        for (String t : pkgs) {
+                            if (!validAppKeyToken(t)) return null;
+                        }
+                    }
+                }
+                return value;
+            }
+            case "launchCounts": {
+                if (value.isEmpty()) return value;
+                for (String part : value.split(",", -1)) {
+                    int eq = part.lastIndexOf('=');
+                    if (eq <= 0 || !validAppKeyToken(part.substring(0, eq))) return null;
+                    try {
+                        int n = Integer.parseInt(part.substring(eq + 1));
+                        if (n < 0 || n > 1000000) return null;
+                    } catch (NumberFormatException e) { return null; }
+                }
+                return value;
+            }
+            case "iconPackPkg":
+                return value.isEmpty() || validPkgToken(value)
+                        ? value : null;
+            case "searchUrl":
+                return (value.startsWith("https://") || value.startsWith("http://"))
+                        && value.length() <= 512 ? value : null;
+            case "gestureDoubleTapAction":
+            case "gestureSwipeRightAction":
+            case "gestureSwipeLeftAction":
+            case "gesturePinchInAction":
+            case "gesturePinchOutAction":
+            case "gestureTwoDownAction":
+            case "gestureTwoUpAction":
+                switch (value) {
+                    case "none": case "sleep": case "drawer": case "search":
+                    case "notifications": case "settings": case "stats":
+                    case "hidden":
+                        return value;
+                    default: return null;
+                }
+            default:
+                return null;
+        }
+    }
+
+
+    /** Hasil parse backup Java: nilai valid atau pesan error. */
+    static final class BackupParse {
+        final Map<String, Object> parsed = new LinkedHashMap<>();
+        String error;
+    }
+
+    /**
+     * Parse + validasi seluruh file backup (fallback Java, aturan
+     * sama persis dengan validator Rust). Satu baris tidak valid =
+     * error terisi dan pemanggil menolak seluruh file (atomik).
+     */
+    static BackupParse parseBackup(String content) {
+        BackupParse result = new BackupParse();
+        Map<String, String[]> specByKey = new HashMap<>();
+        for (String[] spec : BACKUP_KEYS) specByKey.put(spec[0], spec);
+        boolean headerSeen = false;
+        try (BufferedReader reader = new BufferedReader(
+                new StringReader(content == null ? "" : content))) {
+            String line;
+            int lines = 0;
+            while ((line = reader.readLine()) != null) {
+                if (++lines > 10000) { result.error = "file terlalu besar"; break; }
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) continue;
+                if (!headerSeen) {
+                    if (trimmed.startsWith(BACKUP_HEADER)) {
+                        headerSeen = true;
+                        continue;
+                    }
+                    result.error = "header backup Mora Launcher tidak ditemukan";
+                    break;
+                }
+                if (trimmed.startsWith("#")) continue;
+                int eq = line.indexOf('=');
+                if (eq < 2 || line.length() < eq + 3
+                        || line.charAt(eq + 2) != ':') {
+                    result.error = "baris tidak valid: " + trimmed;
+                    break;
+                }
+                String key = line.substring(0, eq);
+                String[] spec = specByKey.get(key);
+                if (spec == null) {
+                    result.error = "kunci tidak dikenal: " + key;
+                    break;
+                }
+                if (result.parsed.containsKey(key)) {
+                    result.error = "kunci dobel: " + key;
+                    break;
+                }
+                if (line.charAt(eq + 1) != spec[1].charAt(0)) {
+                    result.error = "tipe salah untuk " + key;
+                    break;
+                }
+                String value = line.substring(eq + 3);
+                if ("b".equals(spec[1])) {
+                    if (!"true".equals(value) && !"false".equals(value)) {
+                        result.error = "nilai boolean tidak valid untuk " + key;
+                        break;
+                    }
+                    result.parsed.put(key, Boolean.parseBoolean(value));
+                } else if ("i".equals(spec[1])) {
+                    try {
+                        result.parsed.put(key, clampBackupInt(key,
+                                Integer.parseInt(value.trim())));
+                    } catch (NumberFormatException e) {
+                        result.error = "nilai angka tidak valid untuk " + key;
+                        break;
+                    }
+                } else {
+                    String checked = validateBackupString(key, value);
+                    if (checked == null) {
+                        result.error = "nilai tidak valid untuk " + key;
+                        break;
+                    }
+                    result.parsed.put(key, checked);
+                }
+            }
+        } catch (Exception e) {
+            result.error = e.getMessage();
+        }
+        if (!headerSeen && result.error == null) {
+            result.error = "header backup Mora Launcher tidak ditemukan";
+        }
+        return result;
+    }
+
+    /** Aksi gestur yang dikenal performGestureAction + backup. */
+    static boolean validGestureAction(String action) {
+        if (action == null) return false;
+        switch (action) {
+            case "none": case "sleep": case "drawer": case "search":
+            case "notifications": case "settings": case "stats":
+            case "hidden":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean hasAny(String hay, String... needles) {
+        for (String n : needles) if (hay.contains(n)) return true;
+        return false;
+    }
+
+    static int computeDrawerCategory(String pkg, String label,
+            int category, boolean system) {
+        String hay = (pkg + " " + label).toLowerCase(Locale.ROOT);
+        if (category == 0 || hasAny(hay, "game", "chess", "pokedaisy",
+                "sgame", "tencent.ig", "roblox", "minecraft", "genshin",
+                "pubg", "mobilelegends", "freefire", "com.fct.")) return 4;
+        if (category == 4 || hasAny(hay, "whatsapp", "telegram",
+                "nagram", "instagram", "facebook", "katana", "twitter",
+                "discord", "signal", "messenger", "trill", "tiktok",
+                "reddit", "snapchat", "wechat", "com.tencent.mm",
+                "fedilab", "mastodon", "threads", "line.android")) return 2;
+        if (category == 1 || category == 2 || category == 3
+                || category == 5 || hasAny(hay, "youtube", "newpipe",
+                "spotify", "music", "camera", "aperture", "gallery",
+                "photos", "aves", "video", "player", "netflix", "twitch",
+                "vlc", "podcast", "audio", "equalizer", "maxmpz")) return 3;
+        if (system) return 5;
+        return 6;
+    }
+
+
+    static String labelForGestureAction(String action) {
+        if (action == null) return "Tidak ada";
+        switch (action) {
+            case "sleep": return "Tidur";
+            case "drawer": return "App drawer";
+            case "search": return "Pencarian aplikasi";
+            case "notifications": return "Panel notifikasi";
+            case "settings": return "Pengaturan launcher";
+            case "stats": return "Statistik";
+            case "hidden": return "Aplikasi tersembunyi";
+            default: return "Tidak ada";
+        }
+    }
+
+    static String normalizeSearchFallback(String s) {
+        String n = java.text.Normalizer.normalize(s == null ? "" : s,
+                java.text.Normalizer.Form.NFD);
+        return n.replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
+    }
+
+    static boolean isSubsequence(String q, String target) {
+        int i = 0;
+        for (int j = 0; j < target.length() && i < q.length(); j++) {
+            if (target.charAt(j) == q.charAt(i)) i++;
+        }
+        return i == q.length();
+    }
+
+    /** Skor pencarian fallback Java (tanpa native Rust). */
+    static int searchScoreFallback(String labelText, String pkgText,
+            String key, String q, Map<String, Integer> counts,
+            Set<String> pinned, Set<String> dock) {
+        String label = normalizeSearchFallback(labelText);
+        String pkg = normalizeSearchFallback(pkgText);
+        String compact = label.replaceAll("[^a-z0-9]", "");
+        int score = -1;
+        if (label.equals(q)) score = 1000;
+        else if (label.startsWith(q)) score = 900;
+        else {
+            for (String word : label.split("[^a-z0-9]+")) {
+                if (word.startsWith(q)) { score = Math.max(score, 800); break; }
+            }
+            StringBuilder initials = new StringBuilder();
+            for (String word : label.split("[^a-z0-9]+")) {
+                if (!word.isEmpty()) initials.append(word.charAt(0));
+            }
+            if (initials.toString().startsWith(q)) score = Math.max(score, 750);
+            if (label.contains(q)) score = Math.max(score, 650);
+            if (compact.contains(q.replace(" ", ""))) score = Math.max(score, 600);
+            if (q.length() >= 2 && isSubsequence(q.replace(" ", ""), compact)) {
+                score = Math.max(score, 450);
+            }
+            if (pkg.contains(q)) score = Math.max(score, 350);
+        }
+        // Alias yang sering diketik.
+        String[][] aliases = {
+                {"wa", "whatsapp"}, {"ig", "instagram"}, {"tt", "tiktok"},
+                {"yt", "youtube"}, {"fb", "facebook"}, {"tele", "telegram"},
+                {"tele", "nagram"}, {"x", "twitter"}, {"browser", "fennec"},
+                {"kamera", "camera"}, {"pengaturan", "settings"},
+                {"galeri", "gallery"}, {"musik", "music"},
+                {"file", "files"}, {"jam", "clock"}, {"kalender", "calendar"}};
+        for (String[] a : aliases) {
+            if (q.equals(a[0]) && (label.contains(a[1]) || pkg.contains(a[1]))) {
+                score = Math.max(score, 850);
+            }
+        }
+        if (score < 0) return -1;
+        score += Math.min(60, counts.getOrDefault(key, 0) * 4);
+        if (pinned.contains(key)) score += 25;
+        if (dock.contains(key)) score += 20;
+        return score;
+    }
+
+    static String smartSearchResult(String raw) {
+        if (raw == null) return null;
+        String q = raw.trim().toLowerCase(Locale.ROOT);
+        if (q.length() < 3) return null;
+        String converted = convertUnits(q);
+        if (converted != null) return converted;
+        if (!q.matches("[0-9+\\-*/x×÷%^()., ]+")) return null;
+        if (!q.matches(".*[0-9].*") || !q.matches(".*[+\\-*/x×÷%^].*")) {
+            return null;
+        }
+        try {
+            String expr = q.replace(',', '.').replace('×', '*')
+                    .replace('÷', '/').replace('x', '*').replace(" ", "");
+            int[] pos = {0};
+            double value = parseExpr(expr, pos);
+            if (pos[0] != expr.length() || Double.isNaN(value)
+                    || Double.isInfinite(value)) return null;
+            return formatSmartNumber(value);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String formatSmartNumber(double v) {
+        if (Math.abs(v - Math.rint(v)) < 1e-9 && Math.abs(v) < 1e15) {
+            return String.format(Locale.US, "%,.0f", v).replace(',', '.');
+        }
+        String out = String.format(Locale.US, "%.6f", v);
+        out = out.replaceAll("0+$", "").replaceAll("\\.$", "");
+        return out.replace('.', ',');
+    }
+
+    private static double parseExpr(String s, int[] pos) {
+        double v = parseTerm(s, pos);
+        while (pos[0] < s.length()
+                && (s.charAt(pos[0]) == '+' || s.charAt(pos[0]) == '-')) {
+            char op = s.charAt(pos[0]++);
+            double rhs = parseTerm(s, pos);
+            v = op == '+' ? v + rhs : v - rhs;
+        }
+        return v;
+    }
+
+    private static double parseTerm(String s, int[] pos) {
+        double v = parseFactor(s, pos);
+        while (pos[0] < s.length()
+                && (s.charAt(pos[0]) == '*' || s.charAt(pos[0]) == '/')) {
+            char op = s.charAt(pos[0]++);
+            double rhs = parseFactor(s, pos);
+            v = op == '*' ? v * rhs : v / rhs;
+        }
+        return v;
+    }
+
+    private static double parseFactor(String s, int[] pos) {
+        double v = parsePrimary(s, pos);
+        if (pos[0] < s.length() && s.charAt(pos[0]) == '^') {
+            pos[0]++;
+            v = Math.pow(v, parseFactor(s, pos));
+        }
+        return v;
+    }
+
+    private static double parsePrimary(String s, int[] pos) {
+        if (pos[0] >= s.length()) throw new IllegalArgumentException();
+        char c = s.charAt(pos[0]);
+        double v;
+        if (c == '(') {
+            pos[0]++;
+            v = parseExpr(s, pos);
+            if (pos[0] >= s.length() || s.charAt(pos[0]) != ')') {
+                throw new IllegalArgumentException();
+            }
+            pos[0]++;
+        } else if (c == '-') {
+            pos[0]++;
+            v = -parsePrimary(s, pos);
+        } else if (c == '+') {
+            pos[0]++;
+            v = parsePrimary(s, pos);
+        } else {
+            int start = pos[0];
+            while (pos[0] < s.length()
+                    && (Character.isDigit(s.charAt(pos[0]))
+                            || s.charAt(pos[0]) == '.')) pos[0]++;
+            if (start == pos[0]) throw new IllegalArgumentException();
+            v = Double.parseDouble(s.substring(start, pos[0]));
+        }
+        if (pos[0] < s.length() && s.charAt(pos[0]) == '%') {
+            pos[0]++;
+            v /= 100.0;
+        }
+        return v;
+    }
+
+    static String convertUnits(String q) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^(-?[0-9]+(?:[.,][0-9]+)?)\\s*([a-z°/]+)\\s*"
+                        + "(?:ke|to|->|=)\\s*([a-z°/]+)$").matcher(q);
+        if (!m.matches()) return null;
+        double value = Double.parseDouble(m.group(1).replace(',', '.'));
+        String from = m.group(2), to = m.group(3);
+        // Suhu khusus (bukan skala linear sederhana).
+        if (isTempUnit(from) && isTempUnit(to)) {
+            double celsius = from.startsWith("f") ? (value - 32) * 5.0 / 9.0
+                    : from.startsWith("k") ? value - 273.15 : value;
+            double out = to.startsWith("f") ? celsius * 9.0 / 5.0 + 32
+                    : to.startsWith("k") ? celsius + 273.15 : celsius;
+            return formatSmartNumber(out) + " " + to;
+        }
+        java.util.Map<String, Double> units = new java.util.HashMap<>();
+        // Panjang (meter), berat (gram), data (byte), kecepatan (km/jam)
+        units.put("mm", 0.001); units.put("cm", 0.01);
+        units.put("m", 1.0); units.put("km", 1000.0);
+        units.put("inci", 0.0254); units.put("inch", 0.0254);
+        units.put("in", 0.0254); units.put("kaki", 0.3048);
+        units.put("ft", 0.3048); units.put("yard", 0.9144);
+        units.put("mil", 1609.344); units.put("mi", 1609.344);
+        units.put("mg", 0.001); units.put("g", 1.0);
+        units.put("kg", 1000.0); units.put("ton", 1_000_000.0);
+        units.put("pon", 453.592); units.put("lb", 453.592);
+        units.put("ons", 100.0);
+        units.put("b", 1.0); units.put("kb", 1024.0);
+        units.put("mb", 1024.0 * 1024); units.put("gb", 1024.0 * 1024 * 1024);
+        units.put("tb", 1024.0 * 1024 * 1024 * 1024);
+        units.put("kmh", 1.0); units.put("mph", 1.609344);
+        Double f = units.get(from), t = units.get(to);
+        if (f == null || t == null) return null;
+        // Hanya konversi dalam jenis yang sama (panjang/berat/
+        // data/kecepatan); meter ke kg ditolak, bukan hasil ngawur.
+        if (!unitGroup(from).equals(unitGroup(to))) return null;
+        return formatSmartNumber(value * f / t) + " " + to;
+    }
+
+    private static String unitGroup(String u) {
+        switch (u) {
+            case "mm": case "cm": case "m": case "km": case "inci":
+            case "inch": case "in": case "kaki": case "ft":
+            case "yard": case "mil": case "mi":
+                return "panjang";
+            case "mg": case "g": case "kg": case "ton": case "pon":
+            case "lb": case "ons":
+                return "berat";
+            case "b": case "kb": case "mb": case "gb": case "tb":
+                return "data";
+            case "kmh": case "mph":
+                return "kecepatan";
+            default:
+                return "?";
+        }
+    }
+
+    private static boolean isTempUnit(String u) {
+        return u.equals("c") || u.equals("°c") || u.equals("f")
+                || u.equals("°f") || u.equals("k");
+    }
+
+
+    /**
+     * Dock efektif (logika murni dari MainActivity): mulai dari
+     * pin manual yang hadir, lalu aplikasi tersering yang belum
+     * di dock menggantikan ikon paling jarang dipakai hanya bila
+     * hitungannya benar-benar lebih tinggi (tidak churn saat
+     * seri). Pin manual tidak ditimpa di prefs, jadi mematikan
+     * dock otomatis mengembalikan dock manual persis semula.
+     */
+    static List<String> effectiveDock(List<String> manual,
+            Set<String> present, Set<String> hidden, int dockMax,
+            boolean dockAuto, List<String> frequent,
+            Map<String, Integer> counts, Set<String> installed) {
+        List<String> dock = new ArrayList<>();
+        for (String pkg : manual) {
+            if (present.contains(pkg) && !hidden.contains(pkg)
+                    && !dock.contains(pkg)) dock.add(pkg);
+            if (dock.size() >= dockMax) break;
+        }
+        if (!dockAuto) return dock;
+        for (String cand : frequent) {
+            if (dock.contains(cand) || hidden.contains(cand)
+                    || !installed.contains(cand)) continue;
+            int candCount = counts.getOrDefault(cand, 0);
+            if (dock.size() < dockMax) {
+                dock.add(cand);
+                continue;
+            }
+            int leastIdx = -1;
+            int leastCount = Integer.MAX_VALUE;
+            for (int i = 0; i < dock.size(); i++) {
+                int c = counts.getOrDefault(dock.get(i), 0);
+                if (c <= leastCount) {
+                    leastCount = c;
+                    leastIdx = i;
+                }
+            }
+            if (leastIdx >= 0 && candCount > leastCount) {
+                dock.set(leastIdx, cand);
+            }
+        }
+        return dock;
+    }
+}

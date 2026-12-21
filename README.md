@@ -455,3 +455,17 @@ state sentuh (titik turun, kecepatan, swipeHandled, tekan lama,
 multi-jari) kini milik GestureController. Perilaku 100% sama,
 tidak ada fitur/preferensi baru, backup lama tetap bisa
 direstore. MainActivity 7.043 -> 6.617 baris. Belum diuji di HP.
+
+v1.46: Fase 0.3, unit test Java lokal logika inti (branch
+mora-launcher-fitur). Logika murni dipindah apa adanya ke
+CoreLogic.java (validasi/parse backup, kategori drawer, label
+aksi gestur, Smart Search kalkulator/konverter, skor pencarian
+fallback Java, pemilihan dock otomatis); pemanggil lama
+(BackupManager, DrawerController, GestureController,
+MainActivity) kini delegasi, jalur native Rust tetap
+didahulukan. JUnit 4.13.2 sebagai testImplementation saja
+(tidak masuk APK), 35 test di app/src/test (normal, batas,
+input rusak: backup kunci asing/tipe salah, 12*8, 10 km ke
+mil, kategori sistem/game/sosial). Perilaku 100% sama, tidak
+ada fitur/preferensi baru, backup lama tetap bisa direstore.
+Belum diuji di HP.

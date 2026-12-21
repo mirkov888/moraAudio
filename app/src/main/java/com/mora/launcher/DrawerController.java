@@ -333,17 +333,7 @@ final class DrawerController {
     private String normalizeSearch(String s) {
         String nativeNorm = NativeCore.normalize(s);
         if (nativeNorm != null) return nativeNorm;
-        String n = java.text.Normalizer.normalize(s == null ? "" : s,
-                java.text.Normalizer.Form.NFD);
-        return n.replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
-    }
-
-    private boolean isSubsequence(String q, String target) {
-        int i = 0;
-        for (int j = 0; j < target.length() && i < q.length(); j++) {
-            if (target.charAt(j) == q.charAt(i)) i++;
-        }
-        return i == q.length();
+        return CoreLogic.normalizeSearchFallback(s);
     }
 
     private int searchScore(MainActivity.AppEntry e, String q,
@@ -353,46 +343,8 @@ final class DrawerController {
                 counts.getOrDefault(e.key, 0),
                 pinned.contains(e.key), dock.contains(e.key));
         if (nativeScore != Integer.MIN_VALUE) return nativeScore;
-        String label = normalizeSearch(e.label);
-        String pkg = normalizeSearch(e.pkg);
-        String compact = label.replaceAll("[^a-z0-9]", "");
-        int score = -1;
-        if (label.equals(q)) score = 1000;
-        else if (label.startsWith(q)) score = 900;
-        else {
-            for (String word : label.split("[^a-z0-9]+")) {
-                if (word.startsWith(q)) { score = Math.max(score, 800); break; }
-            }
-            StringBuilder initials = new StringBuilder();
-            for (String word : label.split("[^a-z0-9]+")) {
-                if (!word.isEmpty()) initials.append(word.charAt(0));
-            }
-            if (initials.toString().startsWith(q)) score = Math.max(score, 750);
-            if (label.contains(q)) score = Math.max(score, 650);
-            if (compact.contains(q.replace(" ", ""))) score = Math.max(score, 600);
-            if (q.length() >= 2 && isSubsequence(q.replace(" ", ""), compact)) {
-                score = Math.max(score, 450);
-            }
-            if (pkg.contains(q)) score = Math.max(score, 350);
-        }
-        // Alias yang sering diketik.
-        String[][] aliases = {
-                {"wa", "whatsapp"}, {"ig", "instagram"}, {"tt", "tiktok"},
-                {"yt", "youtube"}, {"fb", "facebook"}, {"tele", "telegram"},
-                {"tele", "nagram"}, {"x", "twitter"}, {"browser", "fennec"},
-                {"kamera", "camera"}, {"pengaturan", "settings"},
-                {"galeri", "gallery"}, {"musik", "music"},
-                {"file", "files"}, {"jam", "clock"}, {"kalender", "calendar"}};
-        for (String[] a : aliases) {
-            if (q.equals(a[0]) && (label.contains(a[1]) || pkg.contains(a[1]))) {
-                score = Math.max(score, 850);
-            }
-        }
-        if (score < 0) return -1;
-        score += Math.min(60, counts.getOrDefault(e.key, 0) * 4);
-        if (pinned.contains(e.key)) score += 25;
-        if (dock.contains(e.key)) score += 20;
-        return score;
+        return CoreLogic.searchScoreFallback(e.label, e.pkg, e.key, q,
+                counts, pinned, dock);
     }
 
     /** Baris saran drawer: aplikasi tersering dulu, lalu pin/dock. */
@@ -1044,11 +996,6 @@ final class DrawerController {
         }
     }
 
-    private static boolean hasAny(String hay, String... needles) {
-        for (String n : needles) if (hay.contains(n)) return true;
-        return false;
-    }
-
     /** Kategori tab drawer: ApplicationInfo.category dulu, lalu
      *  kata kunci paket/label, aplikasi sistem, sisanya Lainnya. */
     private int drawerCategory(MainActivity.AppEntry e) {
@@ -1056,30 +1003,11 @@ final class DrawerController {
         // berubah selama entri hidup, jadi tidak perlu concat +
         // lowercase + puluhan hasAny tiap refresh/search.
         if (e.drawerCat >= 0) return e.drawerCat;
-        int cat = computeDrawerCategory(e);
+        int cat = CoreLogic.computeDrawerCategory(e.pkg, e.label,
+                e.category, e.system);
         e.drawerCat = cat;
         return cat;
     }
-
-    private int computeDrawerCategory(MainActivity.AppEntry e) {
-        String hay = (e.pkg + " " + e.label).toLowerCase(Locale.ROOT);
-        if (e.category == 0 || hasAny(hay, "game", "chess", "pokedaisy",
-                "sgame", "tencent.ig", "roblox", "minecraft", "genshin",
-                "pubg", "mobilelegends", "freefire", "com.fct.")) return 4;
-        if (e.category == 4 || hasAny(hay, "whatsapp", "telegram",
-                "nagram", "instagram", "facebook", "katana", "twitter",
-                "discord", "signal", "messenger", "trill", "tiktok",
-                "reddit", "snapchat", "wechat", "com.tencent.mm",
-                "fedilab", "mastodon", "threads", "line.android")) return 2;
-        if (e.category == 1 || e.category == 2 || e.category == 3
-                || e.category == 5 || hasAny(hay, "youtube", "newpipe",
-                "spotify", "music", "camera", "aperture", "gallery",
-                "photos", "aves", "video", "player", "netflix", "twitch",
-                "vlc", "podcast", "audio", "equalizer", "maxmpz")) return 3;
-        if (e.system) return 5;
-        return 6;
-    }
-
 
     void buildCategoryBubbles() {
         if (categoryBubblesRow == null || categoryBubblesScroll == null) {
@@ -1131,160 +1059,8 @@ final class DrawerController {
     // Smart Search ala Smart Launcher: kalkulator + konverter
     // satuan langsung di pencarian drawer, ketuk hasil untuk salin.
     private String smartSearchResult(String raw) {
-        if (!host.pref("smartCalc", true) || raw == null) return null;
-        String q = raw.trim().toLowerCase(Locale.ROOT);
-        if (q.length() < 3) return null;
-        String converted = convertUnits(q);
-        if (converted != null) return converted;
-        if (!q.matches("[0-9+\\-*/x×÷%^()., ]+")) return null;
-        if (!q.matches(".*[0-9].*") || !q.matches(".*[+\\-*/x×÷%^].*")) {
-            return null;
-        }
-        try {
-            String expr = q.replace(',', '.').replace('×', '*')
-                    .replace('÷', '/').replace('x', '*').replace(" ", "");
-            int[] pos = {0};
-            double value = parseExpr(expr, pos);
-            if (pos[0] != expr.length() || Double.isNaN(value)
-                    || Double.isInfinite(value)) return null;
-            return formatSmartNumber(value);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private static String formatSmartNumber(double v) {
-        if (Math.abs(v - Math.rint(v)) < 1e-9 && Math.abs(v) < 1e15) {
-            return String.format(Locale.US, "%,.0f", v).replace(',', '.');
-        }
-        String out = String.format(Locale.US, "%.6f", v);
-        out = out.replaceAll("0+$", "").replaceAll("\\.$", "");
-        return out.replace('.', ',');
-    }
-
-    private double parseExpr(String s, int[] pos) {
-        double v = parseTerm(s, pos);
-        while (pos[0] < s.length()
-                && (s.charAt(pos[0]) == '+' || s.charAt(pos[0]) == '-')) {
-            char op = s.charAt(pos[0]++);
-            double rhs = parseTerm(s, pos);
-            v = op == '+' ? v + rhs : v - rhs;
-        }
-        return v;
-    }
-
-    private double parseTerm(String s, int[] pos) {
-        double v = parseFactor(s, pos);
-        while (pos[0] < s.length()
-                && (s.charAt(pos[0]) == '*' || s.charAt(pos[0]) == '/')) {
-            char op = s.charAt(pos[0]++);
-            double rhs = parseFactor(s, pos);
-            v = op == '*' ? v * rhs : v / rhs;
-        }
-        return v;
-    }
-
-    private double parseFactor(String s, int[] pos) {
-        double v = parsePrimary(s, pos);
-        if (pos[0] < s.length() && s.charAt(pos[0]) == '^') {
-            pos[0]++;
-            v = Math.pow(v, parseFactor(s, pos));
-        }
-        return v;
-    }
-
-    private double parsePrimary(String s, int[] pos) {
-        if (pos[0] >= s.length()) throw new IllegalArgumentException();
-        char c = s.charAt(pos[0]);
-        double v;
-        if (c == '(') {
-            pos[0]++;
-            v = parseExpr(s, pos);
-            if (pos[0] >= s.length() || s.charAt(pos[0]) != ')') {
-                throw new IllegalArgumentException();
-            }
-            pos[0]++;
-        } else if (c == '-') {
-            pos[0]++;
-            v = -parsePrimary(s, pos);
-        } else if (c == '+') {
-            pos[0]++;
-            v = parsePrimary(s, pos);
-        } else {
-            int start = pos[0];
-            while (pos[0] < s.length()
-                    && (Character.isDigit(s.charAt(pos[0]))
-                            || s.charAt(pos[0]) == '.')) pos[0]++;
-            if (start == pos[0]) throw new IllegalArgumentException();
-            v = Double.parseDouble(s.substring(start, pos[0]));
-        }
-        if (pos[0] < s.length() && s.charAt(pos[0]) == '%') {
-            pos[0]++;
-            v /= 100.0;
-        }
-        return v;
-    }
-
-    private String convertUnits(String q) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-                "^(-?[0-9]+(?:[.,][0-9]+)?)\\s*([a-z°/]+)\\s*"
-                        + "(?:ke|to|->|=)\\s*([a-z°/]+)$").matcher(q);
-        if (!m.matches()) return null;
-        double value = Double.parseDouble(m.group(1).replace(',', '.'));
-        String from = m.group(2), to = m.group(3);
-        // Suhu khusus (bukan skala linear sederhana).
-        if (isTempUnit(from) && isTempUnit(to)) {
-            double celsius = from.startsWith("f") ? (value - 32) * 5.0 / 9.0
-                    : from.startsWith("k") ? value - 273.15 : value;
-            double out = to.startsWith("f") ? celsius * 9.0 / 5.0 + 32
-                    : to.startsWith("k") ? celsius + 273.15 : celsius;
-            return formatSmartNumber(out) + " " + to;
-        }
-        java.util.Map<String, Double> units = new java.util.HashMap<>();
-        // Panjang (meter), berat (gram), data (byte), kecepatan (km/jam)
-        units.put("mm", 0.001); units.put("cm", 0.01);
-        units.put("m", 1.0); units.put("km", 1000.0);
-        units.put("inci", 0.0254); units.put("inch", 0.0254);
-        units.put("in", 0.0254); units.put("kaki", 0.3048);
-        units.put("ft", 0.3048); units.put("yard", 0.9144);
-        units.put("mil", 1609.344); units.put("mi", 1609.344);
-        units.put("mg", 0.001); units.put("g", 1.0);
-        units.put("kg", 1000.0); units.put("ton", 1_000_000.0);
-        units.put("pon", 453.592); units.put("lb", 453.592);
-        units.put("ons", 100.0);
-        units.put("b", 1.0); units.put("kb", 1024.0);
-        units.put("mb", 1024.0 * 1024); units.put("gb", 1024.0 * 1024 * 1024);
-        units.put("tb", 1024.0 * 1024 * 1024 * 1024);
-        units.put("kmh", 1.0); units.put("mph", 1.609344);
-        Double f = units.get(from), t = units.get(to);
-        if (f == null || t == null) return null;
-        // Hanya konversi dalam jenis yang sama (panjang/berat/
-        // data/kecepatan); meter ke kg ditolak, bukan hasil ngawur.
-        if (!unitGroup(from).equals(unitGroup(to))) return null;
-        return formatSmartNumber(value * f / t) + " " + to;
-    }
-
-    private static String unitGroup(String u) {
-        switch (u) {
-            case "mm": case "cm": case "m": case "km": case "inci":
-            case "inch": case "in": case "kaki": case "ft":
-            case "yard": case "mil": case "mi":
-                return "panjang";
-            case "mg": case "g": case "kg": case "ton": case "pon":
-            case "lb": case "ons":
-                return "berat";
-            case "b": case "kb": case "mb": case "gb": case "tb":
-                return "data";
-            case "kmh": case "mph":
-                return "kecepatan";
-            default:
-                return "?";
-        }
-    }
-
-    private static boolean isTempUnit(String u) {
-        return u.equals("c") || u.equals("°c") || u.equals("f")
-                || u.equals("°f") || u.equals("k");
+        if (!host.pref("smartCalc", true)) return null;
+        return CoreLogic.smartSearchResult(raw);
     }
 
     /** Tinggi grid drawer = isi penuh; yang scroll ScrollView di luarnya. */

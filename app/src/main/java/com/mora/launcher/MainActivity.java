@@ -4396,40 +4396,24 @@ public class MainActivity extends Activity
         Set<String> hidden = csvSetInternal("hidden");
         Set<String> installed = new HashSet<>();
         for (AppEntry e : allApps) installed.add(e.key);
-        List<String> dock = new ArrayList<>();
-        for (String pkg : csvSetInternal("dock")) {
-            boolean present = installed.contains(pkg)
+        List<String> manual = new ArrayList<>(csvSetInternal("dock"));
+        // Token manual yang hadir: kunci komponen terpasang, atau
+        // token paket lama yang tepat satu ikonnya (perilaku lama).
+        Set<String> present = new HashSet<>();
+        for (String pkg : manual) {
+            if (installed.contains(pkg)
                     || (pkg.indexOf('/') < 0 && entriesFor(
                             new LinkedHashSet<>(Arrays.asList(pkg)))
-                            .size() == 1);
-            if (present && !hidden.contains(pkg)
-                    && !dock.contains(pkg)) dock.add(pkg);
-            if (dock.size() >= dockMax) break;
-        }
-        if (!prefInternal("dockAuto", true)) return dock;
-        java.util.Map<String, Integer> counts = launchCounts();
-        for (String cand : frequentKeys(8)) {
-            if (dock.contains(cand) || hidden.contains(cand)
-                    || !installed.contains(cand)) continue;
-            int candCount = counts.getOrDefault(cand, 0);
-            if (dock.size() < dockMax) {
-                dock.add(cand);
-                continue;
-            }
-            int leastIdx = -1;
-            int leastCount = Integer.MAX_VALUE;
-            for (int i = 0; i < dock.size(); i++) {
-                int c = counts.getOrDefault(dock.get(i), 0);
-                if (c <= leastCount) {
-                    leastCount = c;
-                    leastIdx = i;
-                }
-            }
-            if (leastIdx >= 0 && candCount > leastCount) {
-                dock.set(leastIdx, cand);
+                            .size() == 1)) {
+                present.add(pkg);
             }
         }
-        return dock;
+        boolean dockAuto = prefInternal("dockAuto", true);
+        return CoreLogic.effectiveDock(manual, present, hidden, dockMax,
+                dockAuto,
+                dockAuto ? frequentKeys(8) : java.util.Collections.emptyList(),
+                dockAuto ? launchCounts() : java.util.Collections.emptyMap(),
+                installed);
     }
 
     private void refreshDockViews() {
