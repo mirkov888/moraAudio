@@ -540,6 +540,12 @@ final class SettingsScreens {
                 toggleRow(card, "Ring aplikasi sering dipakai",
                         "Lingkaran aksen di ikon dock tersering",
                         "dockRing", true, host::refreshDock);
+                valueRow(card, "Gaya folder",
+                        host.prefs().getInt("folderStyle", 0) == 1
+                                ? "Cover · ketuk aplikasi pertama, "
+                                        + "geser atas buka panel"
+                                : "Panel · ketuk buka isi folder",
+                        this::chooseFolderStyle);
                 valueRow(card, "Jumlah ikon dock",
                         String.valueOf(host.prefs().getInt("dockMax", 4)),
                         () -> chooseInt("Jumlah ikon dock", new int[]{3, 4, 5},
@@ -681,6 +687,12 @@ final class SettingsScreens {
             case "folders": {
                 settingsHeader("Folders");
                 LinearLayout card = settingCard();
+                valueRow(card, "Gaya folder",
+                        host.prefs().getInt("folderStyle", 0) == 1
+                                ? "Cover · ketuk aplikasi pertama, "
+                                        + "geser atas buka panel"
+                                : "Panel · ketuk buka isi folder",
+                        this::chooseFolderStyle);
                 valueRow(card, "MainActivity.Folder baru",
                         "Di halaman " + (host.currentHomePage() + 1)
                                 + " · atau tekan lama aplikasi",
@@ -695,6 +707,9 @@ final class SettingsScreens {
                     valueRow(card, f.name,
                             f.pkgs.size() + " aplikasi · halaman "
                                     + (f.page + 1)
+                                    + (host.csvSet("dock").contains(
+                                            "folder_" + f.id)
+                                            ? " · di dock" : "")
                                     + " · ketuk untuk kelola",
                             () -> host.folderMenu(fid));
                 }
@@ -776,7 +791,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.55 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.57 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -1134,6 +1149,21 @@ final class SettingsScreens {
                     host.refreshHome();
                     if (settingsOpen) showSettingsCategory(settingsCategory);
                 }).show();
+    }
+
+    /** Gaya folder (Fase 2.3): panel vs cover swipe-up. */
+    void chooseFolderStyle() {
+        String[] labels = {
+                "Panel · ketuk buka isi folder",
+                "Cover · ketuk aplikasi pertama, geser atas buka panel"};
+        new AlertDialog.Builder(host.activity())
+                .setTitle("Gaya folder")
+                .setItems(labels, (d, which) -> {
+                    host.prefs().edit().putInt("folderStyle", which).apply();
+                    host.refreshHome();
+                    showSettingsCategory(category());
+                })
+                .show();
     }
 
     void chooseScrubberSide() {

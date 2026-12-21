@@ -657,3 +657,23 @@ menu Settings, widget di halaman lain dibuka halamannya
 dulu. Kunci desktop tetap mengunci. Tidak ada preferensi
 baru, BACKUP_KEYS dan Rust tidak berubah. Belum diuji
 di HP.
+
+v1.57: Fase 2.3, folder di dock + swipe-up folder (branch
+mora-launcher-fitur). Folder dapat di-pin ke dock dari menu
+tekan lama folder ("Pin ke dock", hormati Jumlah ikon dock;
+dock penuh ditolak jujur, folder tidak diusir diam-diam oleh
+pin aplikasi maupun dock otomatis tersering). Sel folder di
+dock memakai mini ikon 2x2 + badge gabungan yang sama, tanpa
+label seperti ikon dock lain, urutan campuran aplikasi +
+folder dipertahankan. Opsi "Gaya folder" di Settings >
+Folders dan Settings > Dock: Panel (default, ketuk buka isi
+folder seperti sebelumnya) atau Cover (ketuk menjalankan
+aplikasi pertama folder, geser atas pada folder membuka
+panel; folder kosong tetap membuka panel). Swipe-up folder
+gaya cover tidak membuka drawer; geser menyamping/bawah
+melepas kepemilikan ke gestur halaman/notifikasi, jari kedua
+membatalkannya, tekan lama folder tetap membuka menu.
+Token folder_<id> di pref dock ikut backup (whitelist Java +
+Rust, folderStyle di-clamp 0..1), backup lama dock hanya
+aplikasi tetap bisa direstore, folder terhapus otomatis
+lepas dari dock. Belum diuji di HP.

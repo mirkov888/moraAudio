@@ -118,6 +118,7 @@ final class CoreLogic {
             {"appCustom", "s", ""},
             {"pinnedShortcuts", "s", ""},
             {"monoSystem", "b", "true"},
+            {"folderStyle", "i", "0"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -134,6 +135,7 @@ final class CoreLogic {
             case "wallpaperBlurRadius": return new int[]{0, 100};
             case "drawerScrubberSide": return new int[]{0, 1};
             case "homePages": return new int[]{2, 8};
+            case "folderStyle": return new int[]{0, 1};
             default: return null;
         }
     }
@@ -155,6 +157,31 @@ final class CoreLogic {
     /** Halaman beranda valid 0..7 (maks 8 halaman, Fase 2.1). */
     static int clampPage(int page) {
         return Math.max(0, Math.min(7, page));
+    }
+
+    // ---------- Folder di dock + swipe-up (Fase 2.3, v1.57) ----------
+
+    /** Token folder di dock/posisi: folder_<id folder>. */
+    static boolean validFolderToken(String t) {
+        return t != null && t.matches("folder_[A-Za-z0-9_]{1,32}");
+    }
+
+    static boolean isFolderToken(String t) {
+        return t != null && t.startsWith("folder_");
+    }
+
+    /**
+     * Aksi ketuk folder: 0 = buka panel (default lama), 1 =
+     * jalankan aplikasi pertama (gaya cover). Folder kosong
+     * selalu panel supaya pengguna bisa menambah isi.
+     */
+    static int folderTapAction(int folderStyle, boolean hasFirstApp) {
+        return folderStyle == 1 && hasFirstApp ? 1 : 0;
+    }
+
+    /** Swipe-up folder: ambang jarak + dominan vertikal. */
+    static boolean isFolderSwipeUp(float dx, float dy, float thresholdPx) {
+        return dy < -thresholdPx && Math.abs(dy) > Math.abs(dx) * 1.15f;
     }
 
     // ---------- Resize widget tarik tepi (Fase 2.2, v1.56) ----------
@@ -269,10 +296,25 @@ final class CoreLogic {
             }
         }
         switch (key) {
-            case "pinned": case "dock": case "hidden": {
+            case "pinned": case "hidden": {
                 if (value.isEmpty()) return value;
                 for (String t : value.split(",", -1)) {
                     if (!validAppKeyToken(t)) return null;
+                }
+                return value;
+            }
+            case "dock": {
+                // Fase 2.3 (v1.57): dock boleh berisi token folder
+                // folder_<id> di samping kunci aplikasi. Backup lama
+                // (hanya aplikasi) tetap valid apa adanya.
+                if (value.isEmpty()) return value;
+                for (String t : value.split(",", -1)) {
+                    // Token berawalan folder_ wajib folder valid,
+                    // bukan lolos sebagai nama paket.
+                    if (isFolderToken(t) ? !validFolderToken(t)
+                            : !validAppKeyToken(t)) {
+                        return null;
+                    }
                 }
                 return value;
             }
@@ -1088,6 +1130,10 @@ final class CoreLogic {
             int leastIdx = -1;
             int leastCount = Integer.MAX_VALUE;
             for (int i = 0; i < dock.size(); i++) {
+                // Folder yang di-pin manual tidak boleh ditimpa
+                // dock otomatis (Fase 2.3): hanya slot aplikasi
+                // yang boleh digantikan aplikasi tersering.
+                if (isFolderToken(dock.get(i))) continue;
                 int c = counts.getOrDefault(dock.get(i), 0);
                 if (c <= leastCount) {
                     leastCount = c;

@@ -63,6 +63,9 @@ final class GestureController {
         LinearLayout webSearchBar();
         void showHomeMenu();
         void showHidden();
+        /** Id folder gaya cover di titik sentuh, null bila bukan. */
+        String folderSwipeTarget(MotionEvent ev);
+        void openFolderById(String folderId);
         boolean superDispatchTouch(MotionEvent ev);
     }
 
@@ -91,6 +94,10 @@ final class GestureController {
     private float lastTouchX = 0f;
     private boolean longPressFired = false;
     private final Runnable longPressRunnable;
+    // Swipe-up folder gaya cover (Fase 2.3): sentuhan yang mulai
+    // di sel folder milik folder sampai ambang/UP, drawer tidak
+    // ikut terbuka.
+    private String folderSwipeId = null;
     private boolean multiActive = false;
     private boolean multiFired = false;
     private float multiSpan0 = 0f;
@@ -222,6 +229,7 @@ final class GestureController {
                 velocityX = 0f;
                 swipeHandled = false;
                 longPressFired = false;
+                folderSwipeId = host.folderSwipeTarget(ev);
                 host.handler().removeCallbacks(longPressRunnable);
                 // Input tanpa buffering: drag terasa 1:1 di 120Hz.
                 if (host.drawerController().isOpen() && host.drawerController().drawerView() != null) host.drawerController().drawerView().requestUnbufferedDispatch(ev);
@@ -240,6 +248,31 @@ final class GestureController {
                 // Jari di scrubber huruf drawer (v1.49): scrubber yang
                 // punya gestur, jangan drag tutup drawer/scroll.
                 if (host.drawerController().isScrubberActive()) break;
+                if (folderSwipeId != null && ev.getPointerCount() == 1) {
+                    float fdx = ev.getX() - downX;
+                    float fdy = ev.getY() - downY;
+                    if (CoreLogic.isFolderSwipeUp(fdx, fdy, host.dp(36))) {
+                        String id = folderSwipeId;
+                        folderSwipeId = null;
+                        swipeHandled = true;
+                        host.handler().removeCallbacks(longPressRunnable);
+                        sendCancel(ev);
+                        host.openFolderById(id);
+                        return true;
+                    }
+                    // Gerak menyamping/bawah jelas: lepas kepemilikan,
+                    // gestur halaman/notifikasi berjalan seperti biasa.
+                    if (Math.abs(fdx) > host.dp(24)
+                            && Math.abs(fdx) > Math.abs(fdy)
+                            || fdy > host.dp(24)) {
+                        folderSwipeId = null;
+                    } else {
+                        // Masih mungkin swipe-up folder: drawer jangan
+                        // mulai drag, sel folder tetap terima MOVE
+                        // (tekan lama folder tetap bisa jalan).
+                        break;
+                    }
+                }
                 if (multiActive && ev.getPointerCount() >= 2) {
                     if (!multiFired) {
                         float span = (float) Math.hypot(
@@ -425,6 +458,7 @@ final class GestureController {
                 break;
             }
             case MotionEvent.ACTION_POINTER_DOWN:
+                folderSwipeId = null;
                 if (host.widgetController().isTouchActive()) break;
                 if (host.drawerController().isScrubberActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
@@ -465,6 +499,7 @@ final class GestureController {
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                folderSwipeId = null;
                 if (host.widgetController().isTouchActive()) {
                     host.widgetController().setTouchActive(false);
                     host.handler().removeCallbacks(longPressRunnable);

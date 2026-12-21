@@ -419,6 +419,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("drawerScrubber", 'b'), ("drawerScrubberSide", 'i'),
     ("appCustom", 's'),
     ("pinnedShortcuts", 's'), ("monoSystem", 'b'),
+    ("folderStyle", 'i'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -434,6 +435,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "wallpaperBlurRadius" => Some((0, 100)),
         "drawerScrubberSide" => Some((0, 1)),
         "homePages" => Some((2, 8)),
+        "folderStyle" => Some((0, 1)),
         _ => None,
     };
     match range {
@@ -481,6 +483,16 @@ fn valid_app_key_token(t: &str) -> bool {
     })
 }
 
+
+/// Token folder di dock (Fase 2.3, v1.57): folder_<id folder>,
+/// aturan sama dengan CoreLogic.validFolderToken di Java.
+fn valid_folder_token(t: &str) -> bool {
+    match t.strip_prefix("folder_") {
+        Some(id) => !id.is_empty() && id.chars().count() <= 32
+            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        None => false,
+    }
+}
 
 /// Label custom base64url tanpa padding (Fase 1.2, v1.51):
 /// decode manual supaya validator Rust sama ketatnya dengan Java
@@ -658,11 +670,28 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
         key
     };
     match key {
-        "pinned" | "dock" | "hidden" => {
+        "pinned" | "hidden" => {
             if value.is_empty() {
                 return Some(value.to_string());
             }
             if value.split(',').all(valid_app_key_token) {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        }
+        "dock" => {
+            // Fase 2.3 (v1.57): token folder_<id> sah di dock.
+            if value.is_empty() {
+                return Some(value.to_string());
+            }
+            if value.split(',').all(|t| {
+                if t.starts_with("folder_") {
+                    valid_folder_token(t)
+                } else {
+                    valid_app_key_token(t)
+                }
+            }) {
                 Some(value.to_string())
             } else {
                 None
@@ -1136,6 +1165,23 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\nmonoSystem=i:1\n")
             .starts_with("ERR:tipe salah"));
+    }
+
+    #[test]
+    fn folder_dock_backup() {
+        // v1.57 (Fase 2.3): token folder di dock + folderStyle
+        // di-clamp 0..1; backup lama dock aplikasi saja tetap OK.
+        let out = validate_backup(
+            "# Mora Launcher backup\ndock=s:com.whatsapp,folder_f123\nfolderStyle=i:9\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("dock=s:com.whatsapp,folder_f123"), "{}", out);
+        assert!(out.contains("folderStyle=i:1"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\ndock=s:folder_\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\ndock=s:folder_bad-id!\n")
+            .starts_with("ERR:nilai tidak valid"));
     }
 
     #[test]
