@@ -410,7 +410,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("ambientAccent", 'b'), ("smartBubbles", 'b'), ("smartCalc", 'b'),
     ("drawerScrubber", 'b'), ("drawerScrubberSide", 'i'),
     ("appCustom", 's'),
-    ("pinnedShortcuts", 's'),
+    ("pinnedShortcuts", 's'), ("monoSystem", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1054,6 +1054,18 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\npinnedShortcuts=s:s1|com.whatsapp|Y2hhdF8xMjM||0\n")
             .starts_with("ERR:nilai tidak valid"));
+    }
+
+    #[test]
+    fn mono_system_backup() {
+        // v1.53: toggle monochrome sistem ikut backup.
+        let out = validate_backup(
+            "# Mora Launcher backup\nmonoSystem=b:false\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("monoSystem=b:false"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\nmonoSystem=i:1\n")
+            .starts_with("ERR:tipe salah"));
     }
 
     #[test]

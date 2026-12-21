@@ -7,6 +7,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.drawable.Drawable;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -124,8 +127,23 @@ final class MonoIcons {
         for (String p : pkgs) BY_PACKAGE.put(p, glyph);
     }
 
-    static Bitmap render(String pkg, String label) {
-        Bitmap bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+    /** Glyph terpetakan (paket/kata kunci), 0 = belum terpetakan. */
+    static int glyphFor(String pkg, String label) {
+        // Pemetaan glyph di Rust native; fallback tabel Java bila
+        // library native tidak tersedia (hasil -1).
+        int glyph = NativeCore.glyphFor(pkg, label);
+        if (glyph < 0) {
+            Integer g = pkg == null ? null : BY_PACKAGE.get(pkg);
+            glyph = g != null ? g : byKeyword(pkg, label);
+        }
+        return glyph;
+    }
+
+    static boolean isMapped(String pkg, String label) {
+        return glyphFor(pkg, label) > 0;
+    }
+
+    private static Canvas paperCanvas(Bitmap bmp) {
         Canvas c = new Canvas(bmp);
         Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
         paper.setColor(PAPER);
@@ -136,19 +154,39 @@ final class MonoIcons {
         ring.setStrokeWidth(3f);
         ring.setColor(Color.argb(46, 18, 20, 20));
         c.drawCircle(96, 96, 93.5f, ring);
+        return c;
+    }
 
-        // Pemetaan glyph di Rust native; fallback tabel Java bila
-        // library native tidak tersedia (hasil -1).
-        int glyph = NativeCore.glyphFor(pkg, label);
-        if (glyph < 0) {
-            Integer g = pkg == null ? null : BY_PACKAGE.get(pkg);
-            glyph = g != null ? g : byKeyword(pkg, label);
-        }
+    static Bitmap render(String pkg, String label) {
+        Bitmap bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+        Canvas c = paperCanvas(bmp);
+        int glyph = glyphFor(pkg, label);
         if (glyph > 0) {
             drawGlyph(c, glyph);
         } else {
             drawInitial(c, label);
         }
+        return bmp;
+    }
+
+    /**
+     * Fallback v1.53: lapisan monochrome ikon adaptif sistem
+     * (Android 13+) digambar satu warna tinta di lingkaran putih
+     * yang sama. Lapisan adaptif dirancang di kanvas 108dp dengan
+     * zona aman 72dp di tengah, jadi bounds sedikit diperkecil
+     * supaya glyph tidak terlalu besar dibanding glyph mono.
+     * Dipanggil hanya dari thread background pemuat ikon.
+     */
+    static Bitmap renderMonochrome(Drawable layer) {
+        if (layer == null) return null;
+        Bitmap bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+        Canvas c = paperCanvas(bmp);
+        Drawable d = layer.mutate();
+        d.setColorFilter(new PorterDuffColorFilter(INK, PorterDuff.Mode.SRC_IN));
+        int inset = 10;
+        d.setBounds(inset, inset, SIZE - inset, SIZE - inset);
+        d.draw(c);
+        d.setColorFilter(null);
         return bmp;
     }
 

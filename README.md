@@ -581,3 +581,17 @@ sistem (LauncherApps.pinShortcuts) supaya shortcut dinamis
 tidak hilang. Kunci desktop mengunci pin/pindah/hapus.
 Reset beranda ikut menghapus shortcut terpin. Belum diuji
 di HP.
+
+v1.53: Fase 1.4, ikon monochrome sebagai fallback (branch
+mora-launcher-fitur). Mode mono GrapheneOS tetap memakai
+pemetaan 110 aplikasi + kata kunci. Aplikasi yang belum
+terpetakan kini memakai lapisan monochrome ikon adaptif
+sistem (AdaptiveIconDrawable.getMonochrome, Android 13+)
+digambar satu warna tinta di lingkaran putih yang sama;
+bila lapisan itu tidak ada, baru inisial seperti sebelumnya.
+Toggle "Ikon mono pakai monochrome sistem" di Settings >
+General, default nyala, ikut backup (kunci monoSystem,
+whitelist Java + Rust + test). Berlaku untuk tema mono
+global dan pilihan ikon mono per aplikasi. Kerja di thread
+background pemuat ikon, hasil masuk cache ikon 24MB yang
+sama, tanpa RAM tambahan. Belum diuji di HP.

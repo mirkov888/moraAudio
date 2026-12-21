@@ -106,6 +106,7 @@ final class CoreLogic {
             {"drawerScrubberSide", "i", "0"},
             {"appCustom", "s", ""},
             {"pinnedShortcuts", "s", ""},
+            {"monoSystem", "b", "true"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

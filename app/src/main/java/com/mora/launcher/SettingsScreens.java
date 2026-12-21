@@ -350,6 +350,14 @@ final class SettingsScreens {
                             host.applyIconTheme();
                             showSettingsCategory("general");
                         });
+                toggleRow(card, "Ikon mono pakai monochrome sistem",
+                        "Aplikasi belum terpetakan memakai lapisan "
+                                + "monochrome ikon adaptif (Android 13+), "
+                                + "bukan inisial",
+                        "monoSystem", true, () -> {
+                            host.applyIconTheme();
+                            showSettingsCategory("general");
+                        });
                 valueRow(card, "Icon pack eksternal",
                         host.iconPackPkg().isEmpty()
                                 ? "Mono/asli · ketuk untuk pilih pack terpasang"
@@ -712,7 +720,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.52 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.53 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

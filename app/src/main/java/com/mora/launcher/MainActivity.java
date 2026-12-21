@@ -43,6 +43,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -4920,18 +4921,49 @@ public class MainActivity extends Activity
         return out;
     }
 
-    private Bitmap loadOriginalIcon(AppEntry e) {
+    /** Drawable ikon per activity; null bila gagal. */
+    private Drawable activityIconDrawable(AppEntry e) {
         try {
             // Ikon per activity: aplikasi dua ikon bisa beda ikon.
-            Drawable icon;
             try {
-                icon = getPackageManager().getActivityIcon(
+                return getPackageManager().getActivityIcon(
                         new ComponentName(e.pkg, e.cls));
             } catch (Exception noActivityIcon) {
-                icon = getPackageManager().getApplicationIcon(e.pkg);
+                return getPackageManager().getApplicationIcon(e.pkg);
             }
-            return shapedIcon(makeCircular(icon));
         } catch (Exception ex) { return null; }
+    }
+
+    private Bitmap loadOriginalIcon(AppEntry e) {
+        Drawable icon = activityIconDrawable(e);
+        return icon == null ? null : shapedIcon(makeCircular(icon));
+    }
+
+    /**
+     * Ikon mono satu aplikasi (v1.53): pemetaan glyph GrapheneOS
+     * (110 aplikasi + kata kunci) tetap menang. Yang belum
+     * terpetakan memakai lapisan monochrome ikon adaptif sistem
+     * (Android 13+, toggle monoSystem default nyala) bila ada;
+     * bila tidak ada, inisial seperti sebelumnya. Kerja di thread
+     * background pemuat ikon, hasil masuk cache 24MB yang sama.
+     */
+    private Bitmap loadMonoIcon(AppEntry e) {
+        if (!MonoIcons.isMapped(e.pkg, e.origLabel)
+                && prefInternal("monoSystem", true)
+                && Build.VERSION.SDK_INT >= 33) {
+            try {
+                Drawable icon = activityIconDrawable(e);
+                if (icon instanceof AdaptiveIconDrawable) {
+                    Drawable mono = ((AdaptiveIconDrawable) icon)
+                            .getMonochrome();
+                    Bitmap bmp = MonoIcons.renderMonochrome(mono);
+                    if (bmp != null) return shapedIcon(bmp);
+                }
+            } catch (Exception ignored) {
+                // Jatuh ke inisial di bawah, tidak pernah kosong.
+            }
+        }
+        return shapedIcon(MonoIcons.render(e.pkg, e.origLabel));
     }
 
     /** Ikon galeri custom dari filesDir; null bila file hilang. */
@@ -4963,7 +4995,7 @@ public class MainActivity extends Activity
                 break;
             }
             case "mono":
-                return shapedIcon(MonoIcons.render(e.pkg, e.origLabel));
+                return loadMonoIcon(e);
             case "pack": {
                 Bitmap pack = loadPackIcon(e, e.iconPackCustom);
                 if (pack != null) return shapedIcon(pack);
@@ -4984,7 +5016,7 @@ public class MainActivity extends Activity
         // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
         // bisa dimatikan di Settings > General).
         if (monoIconsEnabled()) {
-            return shapedIcon(MonoIcons.render(e.pkg, e.origLabel));
+            return loadMonoIcon(e);
         }
         return loadOriginalIcon(e);
     }
