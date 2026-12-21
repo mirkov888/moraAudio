@@ -233,6 +233,129 @@ final class CoreLogic {
                 + "echo __BUBBLE__=fullscreen";
     }
 
+
+    /** v1.71: query task freeform satu paket untuk toggle
+     *  minimize + handle geser panel. Output dibatasi grep:
+     *  baris topResumedActivity + blok Task freeform paket ini
+     *  (40 baris sesudahnya berisi bounds/visible). */
+    static String bubbleTaskScript(String pkg) {
+        if (pkg == null || !validAppKeyToken(pkg + "/.Main#0")) {
+            return null;
+        }
+        return "dumpsys activity activities 2>/dev/null "
+                + "| grep -E 'topResumedActivity' | head -n 1; "
+                + "dumpsys activity activities 2>/dev/null "
+                + "| grep -A 40 -E 'Task\\{[^}]*" + pkg
+                + "[^}]*mode=freeform' | head -n 80";
+    }
+
+    /** Geser panel = resize task freeform ke bounds baru
+     *  (am task resize, jalur resmi shell untuk freeform).
+     *  Semua angka int dari kode, bukan input bebas. */
+    static String bubbleResizeScript(int taskId, int l, int t,
+                                     int r, int b) {
+        if (taskId <= 0 || r <= l || b <= t) return null;
+        return "am task resize " + taskId + " " + l + " " + t
+                + " " + r + " " + b + " 2>&1";
+    }
+
+    /** Minimize ala bubble: HOME menyembunyikan jendela
+     *  freeform ke belakang (perilaku sistem), lalu dumpsys
+     *  dibaca ulang untuk verifikasi task tidak visible lagi.
+     *  Batas jujur: HOME juga meminimize bubble lain yang
+     *  sedang terbuka, karena Android 16 tidak punya API
+     *  minimize per-task untuk launcher. */
+    static String bubbleMinimizeScript(String pkg) {
+        String q = bubbleTaskScript(pkg);
+        if (q == null) return null;
+        return "input keyevent 3; sleep 0.6; " + q;
+    }
+
+    /** Parse output bubbleTaskScript. Hasil:
+     *  {taskId,left,top,right,bottom,visible} visible 1/0/-1
+     *  (tidak diketahui), atau null bila task freeform paket
+     *  ini tidak ada dan bukan topResumed. Sentinel taskId=-1
+     *  + visible=1 = aplikasi tampil fullscreen (ROM menolak
+     *  freeform), toggle minimize tetap lewat HOME. */
+    static int[] parseBubbleTask(String out, String pkg) {
+        if (out == null || pkg == null) return null;
+        boolean topResumed = false;
+        boolean topKnown = false;
+        int taskId = -1;
+        int[] bounds = null;
+        int visible = -1;
+        boolean inTask = false;
+        for (String line : out.split("\n")) {
+            if (line.contains("topResumedActivity")) {
+                topKnown = true;
+                topResumed = line.contains(pkg);
+                continue;
+            }
+            if (line.contains("Task{")) {
+                if (inTask) break;
+                if (line.contains(pkg)
+                        && line.contains("mode=freeform")) {
+                    inTask = true;
+                    java.util.regex.Matcher m =
+                            java.util.regex.Pattern
+                                    .compile("#(\\d+)")
+                                    .matcher(line);
+                    if (m.find()) {
+                        taskId = Integer.parseInt(m.group(1));
+                    }
+                    int[] bb = parseBoundsLine(line);
+                    if (bb != null) bounds = bb;
+                }
+                continue;
+            }
+            if (!inTask) continue;
+            if (bounds == null) {
+                int[] bb = parseBoundsLine(line);
+                if (bb != null) bounds = bb;
+            }
+            if (visible < 0) {
+                java.util.regex.Matcher vm =
+                        java.util.regex.Pattern.compile(
+                                "(?:mVisible|isVisible|visible)"
+                                        + "=(true|false)")
+                                .matcher(line);
+                if (vm.find()) {
+                    visible = "true".equals(vm.group(1)) ? 1 : 0;
+                }
+            }
+        }
+        if (!inTask) {
+            return topResumed
+                    ? new int[]{-1, 0, 0, 0, 0, 1} : null;
+        }
+        if (visible < 0 && topKnown) visible = topResumed ? 1 : 0;
+        int[] r = new int[6];
+        r[0] = taskId;
+        if (bounds != null) System.arraycopy(bounds, 0, r, 1, 4);
+        r[5] = visible;
+        return r;
+    }
+
+    private static int[] parseBoundsLine(String line) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?:mBounds|bounds)=Rect\\((-?\\d+), "
+                        + "(-?\\d+) - (-?\\d+), (-?\\d+)\\)")
+                .matcher(line);
+        if (!m.find()) {
+            m = java.util.regex.Pattern.compile(
+                    "bounds=\\[(-?\\d+),(-?\\d+)\\]"
+                            + "\\[(-?\\d+),(-?\\d+)\\]")
+                    .matcher(line);
+            if (!m.find()) return null;
+        }
+        int l = Integer.parseInt(m.group(1));
+        int t = Integer.parseInt(m.group(2));
+        int r = Integer.parseInt(m.group(3));
+        int b = Integer.parseInt(m.group(4));
+        if (r <= l || b <= t) return null;
+        return new int[]{l, t, r, b};
+    }
+
     static final String BACKUP_HEADER = "# Mora Launcher backup";
     static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}

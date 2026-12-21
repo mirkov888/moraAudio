@@ -914,3 +914,5 @@ posisi dijepit layar, snap tepi beranimasi, seret ke X
 tetap membuang bubble. Belum diuji di HP.
 
 v1.70: perbaikan screenshot user: centang pilih banyak utuh di dalam sel, ketuk aplikasi lain saat mode pilih banyak hanya menandai (tidak meluncurkan) di grid/saran/pencarian drawer, dan tanda + halaman digambar garis supaya sejajar vertikal persis dengan titik halaman.
+
+v1.71: App Bubble sedekat Bubble Apps Android 17 di batas Android 16: bubble tepi maks 5, ketuk ikon membuka panel freeform, ketuk ikon lagi meminimize panel (HOME + verifikasi dumpsys, ketuk lagi membuka lagi), handle overlay di atas panel untuk menyeret jendela sungguhan (am task resize + verifikasi bounds), seret bubble ke X membuang. Batas jujur: bukan fitur sistem Android 17, minimize ikut meminimize bubble lain yang terbuka.

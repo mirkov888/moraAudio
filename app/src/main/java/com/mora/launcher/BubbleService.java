@@ -46,9 +46,15 @@ import java.util.List;
  *    Mora sendiri (izin tampil di atas aplikasi lain): maks 5,
  *    yang keenam menggantikan yang tertua seperti Android 17,
  *    ketuk membuka lagi jendelanya, seret ke X di bawah untuk
- *    membuang bubble (aplikasinya tidak dibunuh). Ketuk di luar
- *    jendela freeform adalah perilaku sistem; bubble tetap di
- *    tepi layar untuk dibuka lagi.
+ *    membuang bubble (aplikasinya tidak dibunuh). v1.71:
+ *    ketuk ikon bubble = toggle buka/minimize panel
+ *    (minimize lewat HOME + verifikasi dumpsys, ketuk lagi
+ *    membuka lagi), handle overlay di atas panel untuk
+ *    menyeret jendela freeform (am task resize, diverifikasi
+ *    bounds dumpsys). Sedekat mungkin dengan Bubble Apps
+ *    Android 17; batasnya: ini bukan fitur sistem, panel
+ *    adalah jendela freeform ROM dan minimize HOME ikut
+ *    meminimize bubble lain yang terbuka.
  *
  * Service foreground khusus supaya bubble tidak dibunuh sistem
  * saat launcher ke background; berhenti sendiri saat bubble
@@ -66,6 +72,16 @@ public class BubbleService extends Service {
         String pkg, cls, label;
         View view;
         WindowManager.LayoutParams lp;
+        GradientDrawable bg;
+        // v1.71 toggle + handle geser panel.
+        boolean expanded;
+        int taskId = -1;
+        int[] bounds; // l,t,r,b jendela freeform, null bila ?
+        View handle;
+        WindowManager.LayoutParams handleLp;
+        boolean resizeBusy;
+        int[] pendingBounds;
+        long lastResizeMs;
     }
 
     private WindowManager wm;
@@ -195,10 +211,12 @@ public class BubbleService extends Service {
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(Color.rgb(22, 52, 58));
         bg.setStroke(dp(2), Color.rgb(255, 92, 138));
+        b.bg = bg;
         wrap.setBackground(bg);
         wrap.setElevation(dp(8));
         wrap.setContentDescription("Bubble " + b.label
-                + ", ketuk untuk membuka, seret ke X untuk membuang");
+                + ", ketuk untuk membuka atau menyembunyikan "
+                + "panel, seret ke X untuk membuang");
         ImageView icon = new ImageView(this);
         try {
             PackageManager pm = getPackageManager();
@@ -278,7 +296,7 @@ public class BubbleService extends Service {
                     if (!dragged[0]) {
                         if (ev.getActionMasked()
                                 == MotionEvent.ACTION_UP) {
-                            launchBubble(b);
+                            toggleBubble(b);
                         }
                     } else if (overDismiss(b)) {
                         removeBubble(b, true);
@@ -331,6 +349,12 @@ public class BubbleService extends Service {
             wm.removeView(b.view);
             wm.addView(b.view, b.lp);
         } catch (Exception ignored) { }
+        if (b.handle != null) {
+            try {
+                wm.removeView(b.handle);
+                wm.addView(b.handle, b.handleLp);
+            } catch (Exception ignored) { }
+        }
     }
 
     private void showDismissZone() {
@@ -387,6 +411,7 @@ public class BubbleService extends Service {
 
     private void removeBubble(Bubble b, boolean announce) {
         bubbles.remove(b);
+        hideHandle(b);
         try { wm.removeView(b.view); } catch (Exception ignored) { }
         if (announce) toast("Bubble " + b.label + " dibuang");
         if (bubbles.isEmpty()) stopSelf();
@@ -428,8 +453,15 @@ public class BubbleService extends Service {
                 launchingKeys.remove(b.pkg + "/" + b.cls);
                 bringBubbleToFront(b);
                 if ("freeform".equals(marker)) {
-                    toast(b.label + " terbuka melayang");
+                    b.expanded = true;
+                    updateBubbleState(b);
+                    toast(b.label + " terbuka melayang · "
+                            + "seret handle di atas panel, "
+                            + "ketuk ikon untuk menyembunyikan");
+                    queryTask(b, true);
                 } else if ("fullscreen".equals(marker)) {
+                    b.expanded = true;
+                    updateBubbleState(b);
                     toast("ROM menolak freeform: " + b.label
                             + " terbuka fullscreen, bubble tetap "
                             + "di tepi");
@@ -441,6 +473,312 @@ public class BubbleService extends Service {
         }, "mora-bubble").start();
     }
 
+
+    /** v1.71 toggle ala Android 17: ketuk ikon saat panel
+     *  tampil = minimize, ketuk lagi = buka lagi. Keadaan
+     *  nyata dicek dulu lewat dumpsys (root) supaya ketuk
+     *  di luar panel yang sudah meminimize lewat sistem
+     *  tidak salah arah. */
+    private void toggleBubble(Bubble b) {
+        String script = CoreLogic.bubbleTaskScript(b.pkg);
+        if (script == null) { launchBubble(b); return; }
+        runRoot(script, out -> {
+            int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+            if (task != null && task[5] == 1) {
+                if (task[0] > 0) {
+                    b.taskId = task[0];
+                    if (task[3] > task[1]) {
+                        b.bounds = new int[]{task[1], task[2],
+                                task[3], task[4]};
+                    }
+                }
+                minimizeBubble(b);
+            } else {
+                launchBubble(b);
+            }
+        });
+    }
+
+    private void minimizeBubble(Bubble b) {
+        String script = CoreLogic.bubbleMinimizeScript(b.pkg);
+        if (script == null) return;
+        runRoot(script, out -> {
+            int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+            // Terverifikasi: task hilang dari daftar tampil
+            // atau visible=0 sesudah HOME.
+            if (task == null || task[5] == 0) {
+                b.expanded = false;
+                // HOME ikut meminimize bubble lain: samakan
+                // state + handle mereka, jangan bohongi UI.
+                for (Bubble o : bubbles) {
+                    o.expanded = false;
+                    hideHandle(o);
+                    updateBubbleState(o);
+                }
+                toast(b.label + " disembunyikan · ketuk "
+                        + "bubble untuk membuka lagi");
+            } else {
+                toast("ROM menolak minimize " + b.label
+                        + ", panel tetap tampil");
+                bringBubbleToFront(b);
+            }
+        });
+    }
+
+    /** Baca taskId+bounds nyata lalu tampilkan handle. */
+    private void queryTask(Bubble b, boolean showHandle) {
+        String script = CoreLogic.bubbleTaskScript(b.pkg);
+        if (script == null) return;
+        runRoot(script, out -> {
+            int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+            if (task != null && task[0] > 0 && task[3] > task[1]) {
+                b.taskId = task[0];
+                b.bounds = new int[]{task[1], task[2],
+                        task[3], task[4]};
+                if (showHandle && b.expanded) showHandle(b);
+            } else if (showHandle) {
+                // Bounds tidak terbaca: handle tidak ditampilkan
+                // daripada handle palsu yang tidak menggeser apa
+                // pun. Toggle minimize tetap jalan.
+                toast("Handle geser tidak tersedia: bounds "
+                        + "jendela " + b.label
+                        + " tidak terbaca dari ROM");
+            }
+            bringBubbleToFront(b);
+        });
+    }
+
+    private void updateBubbleState(Bubble b) {
+        if (b.bg != null) {
+            b.bg.setStroke(dp(2), b.expanded
+                    ? Color.rgb(255, 92, 138)
+                    : Color.rgb(140, 160, 165));
+        }
+        if (b.view != null) {
+            b.view.setAlpha(b.expanded ? 1f : 0.85f);
+        }
+    }
+
+    /** Handle overlay di atas panel: seret = pindah jendela
+     *  freeform sungguhan lewat am task resize (throttle
+     *  130ms, coalesce), lepas = resize final + verifikasi
+     *  bounds dumpsys, handle mengikuti bounds nyata. */
+    private void showHandle(Bubble b) {
+        if (b.bounds == null) return;
+        if (b.handle == null) {
+            TextView h = new TextView(this);
+            h.setText("⠿  " + b.label + "  ·  geser");
+            h.setTextSize(13);
+            h.setTextColor(Color.WHITE);
+            h.setGravity(Gravity.CENTER);
+            h.setSingleLine(true);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(dp(15));
+            bg.setColor(Color.argb(225, 22, 52, 58));
+            bg.setStroke(dp(1), Color.rgb(255, 92, 138));
+            h.setBackground(bg);
+            h.setElevation(dp(8));
+            h.setContentDescription("Handle geser panel "
+                    + b.label);
+            b.handle = h;
+            attachHandleTouch(h, b);
+        }
+        positionHandle(b);
+        if (b.handle.getParent() == null) {
+            try { wm.addView(b.handle, b.handleLp); }
+            catch (Exception ignored) { }
+        } else {
+            try { wm.updateViewLayout(b.handle, b.handleLp); }
+            catch (Exception ignored) { }
+        }
+    }
+
+    private void positionHandle(Bubble b) {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int winW = b.bounds[2] - b.bounds[0];
+        int w = Math.max(dp(140), Math.min(winW, dp(240)));
+        int h = dp(30);
+        if (b.handleLp == null) {
+            b.handleLp = new WindowManager.LayoutParams(w, h,
+                    Build.VERSION.SDK_INT >= 26
+                            ? WindowManager.LayoutParams
+                                    .TYPE_APPLICATION_OVERLAY
+                            : WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams
+                                    .FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            b.handleLp.gravity = Gravity.TOP | Gravity.START;
+        }
+        b.handleLp.width = w;
+        b.handleLp.height = h;
+        int cx = (b.bounds[0] + b.bounds[2]) / 2;
+        b.handleLp.x = Math.max(0,
+                Math.min(cx - w / 2, screenW - w));
+        // Di atas panel bila ada ruang, selain itu di dalam
+        // tepi atas panel supaya selalu terjangkau.
+        b.handleLp.y = b.bounds[1] >= dp(38)
+                ? b.bounds[1] - dp(34) : b.bounds[1] + dp(4);
+    }
+
+    private void hideHandle(Bubble b) {
+        if (b.handle != null && b.handle.getParent() != null) {
+            try { wm.removeView(b.handle); }
+            catch (Exception ignored) { }
+        }
+    }
+
+    private void attachHandleTouch(View view, Bubble b) {
+        final float[] down = new float[2];
+        final int[] startBounds = new int[4];
+        final int[] startHandle = new int[2];
+        final boolean[] dragged = new boolean[1];
+        view.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (b.bounds == null) return false;
+                    down[0] = ev.getRawX();
+                    down[1] = ev.getRawY();
+                    System.arraycopy(b.bounds, 0, startBounds, 0, 4);
+                    startHandle[0] = b.handleLp.x;
+                    startHandle[1] = b.handleLp.y;
+                    dragged[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = ev.getRawX() - down[0];
+                    float dy = ev.getRawY() - down[1];
+                    if (!dragged[0] && Math.hypot(dx, dy) > dp(4)) {
+                        dragged[0] = true;
+                        v.performHapticFeedback(
+                                android.view.HapticFeedbackConstants
+                                        .LONG_PRESS);
+                    }
+                    if (dragged[0]) {
+                        int[] nb = movedBounds(startBounds,
+                                Math.round(dx), Math.round(dy));
+                        b.bounds = nb;
+                        b.handleLp.x = startHandle[0]
+                                + (nb[0] - startBounds[0]);
+                        b.handleLp.y = startHandle[1]
+                                + (nb[1] - startBounds[1]);
+                        try {
+                            wm.updateViewLayout(b.handle,
+                                    b.handleLp);
+                        } catch (Exception ignored) { }
+                        long now = System.currentTimeMillis();
+                        if (now - b.lastResizeMs >= 130) {
+                            b.lastResizeMs = now;
+                            applyResize(b, nb, false);
+                        } else {
+                            b.pendingBounds = nb;
+                        }
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragged[0] && b.bounds != null) {
+                        applyResize(b, b.bounds, true);
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    }
+
+    /** Bounds baru dijepit supaya minimal 80dp panel tetap
+     *  terlihat di layar. */
+    private int[] movedBounds(int[] s, int dx, int dy) {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int w = s[2] - s[0];
+        int h = s[3] - s[1];
+        int l = Math.max(dp(80) - w,
+                Math.min(s[0] + dx, screenW - dp(80)));
+        int t = Math.max(0,
+                Math.min(s[1] + dy, screenH - dp(80)));
+        return new int[]{l, t, l + w, t + h};
+    }
+
+    private void applyResize(Bubble b, int[] nb, boolean finalMove) {
+        if (b.taskId <= 0) return;
+        if (b.resizeBusy) {
+            b.pendingBounds = nb;
+            if (finalMove) {
+                handler.postDelayed(
+                        () -> applyResize(b, nb, true), 150);
+            }
+            return;
+        }
+        String script = CoreLogic.bubbleResizeScript(
+                b.taskId, nb[0], nb[1], nb[2], nb[3]);
+        if (script == null) return;
+        b.resizeBusy = true;
+        runRoot(script, out -> {
+            b.resizeBusy = false;
+            if (b.pendingBounds != null && !finalMove) {
+                int[] pb = b.pendingBounds;
+                b.pendingBounds = null;
+                applyResize(b, pb, false);
+            } else if (finalMove) {
+                b.pendingBounds = null;
+                verifyMoved(b, nb);
+            }
+        });
+    }
+
+    /** Sesudah lepas handle: baca bounds nyata, handle
+     *  mengikuti posisi sebenarnya, gagal dilaporkan. */
+    private void verifyMoved(Bubble b, int[] want) {
+        String script = CoreLogic.bubbleTaskScript(b.pkg);
+        if (script == null) return;
+        runRoot(script, out -> {
+            int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
+            if (task != null && task[0] > 0 && task[3] > task[1]) {
+                b.taskId = task[0];
+                b.bounds = new int[]{task[1], task[2],
+                        task[3], task[4]};
+                if (b.expanded) showHandle(b);
+                if (Math.abs(task[1] - want[0]) > dp(24)
+                        || Math.abs(task[2] - want[1]) > dp(24)) {
+                    toast("Panel " + b.label + " digeser ROM "
+                            + "ke posisi terdekat yang diizinkan");
+                }
+            } else {
+                toast("Geser panel " + b.label
+                        + " tidak terverifikasi di ROM ini");
+            }
+            bringBubbleToFront(b);
+        });
+    }
+
+    private interface RootCallback { void onDone(String out); }
+
+    private void runRoot(String script, RootCallback cb) {
+        new Thread(() -> {
+            String out = "";
+            try {
+                Process proc = new ProcessBuilder("su", "-c", script)
+                        .redirectErrorStream(true).start();
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader r = new BufferedReader(
+                        new InputStreamReader(
+                                proc.getInputStream()))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        sb.append(line).append('\n');
+                    }
+                }
+                proc.waitFor();
+                out = sb.toString();
+            } catch (Exception ignored) { }
+            final String result = out;
+            handler.post(() -> cb.onDone(result));
+        }, "mora-bubble-root").start();
+    }
+
     private void toast(String s) {
         handler.post(() ->
                 Toast.makeText(this, s, Toast.LENGTH_SHORT).show());
@@ -449,6 +787,7 @@ public class BubbleService extends Service {
     @Override public void onDestroy() {
         hideDismissZone();
         for (Bubble b : new ArrayList<>(bubbles)) {
+            hideHandle(b);
             try { wm.removeView(b.view); } catch (Exception ignored) { }
         }
         bubbles.clear();

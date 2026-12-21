@@ -78,4 +78,46 @@ public class NewAppBubbleTest {
         assertEquals("freeform", CoreLogic.profileMarker(
                 "__BUBBLE__=freeform\n", "BUBBLE"));
     }
+
+    @Test public void bubbleTaskParseAndScripts() {
+        String dump = "  topResumedActivity=ActivityRecord{abc "
+                + "u0 com.whatsapp/.Main t42}\n"
+                + "  * Task{def #42 type=standard "
+                + "A=1000:com.whatsapp mode=freeform}\n"
+                + "    mBounds=Rect(100, 200 - 900, 1600)\n"
+                + "    visible=true\n";
+        int[] t = CoreLogic.parseBubbleTask(dump, "com.whatsapp");
+        assertNotNull(t);
+        assertEquals(42, t[0]);
+        assertEquals(100, t[1]); assertEquals(200, t[2]);
+        assertEquals(900, t[3]); assertEquals(1600, t[4]);
+        assertEquals(1, t[5]);
+        // Sesudah minimize: task tetap ada, visible=false.
+        int[] min = CoreLogic.parseBubbleTask(
+                dump.replace("visible=true", "visible=false")
+                        .replace("com.whatsapp/.Main",
+                                "com.mora.launcher/.MainActivity"),
+                "com.whatsapp");
+        assertNotNull(min);
+        assertEquals(0, min[5]);
+        // Fullscreen sentinel + tidak ada task.
+        int[] fs = CoreLogic.parseBubbleTask(
+                "topResumedActivity=ActivityRecord{x "
+                        + "com.whatsapp/.Main}\n", "com.whatsapp");
+        assertNotNull(fs);
+        assertEquals(-1, fs[0]); assertEquals(1, fs[5]);
+        assertNull(CoreLogic.parseBubbleTask("", "com.whatsapp"));
+        assertNull(CoreLogic.parseBubbleTask(dump, "com.other"));
+        // Script geser + minimize + anti injeksi.
+        assertEquals("am task resize 42 10 20 810 1420 2>&1",
+                CoreLogic.bubbleResizeScript(42, 10, 20, 810, 1420));
+        assertNull(CoreLogic.bubbleResizeScript(0, 0, 0, 10, 10));
+        assertNull(CoreLogic.bubbleResizeScript(42, 10, 10, 10, 20));
+        String minS = CoreLogic.bubbleMinimizeScript("com.whatsapp");
+        assertNotNull(minS);
+        assertTrue(minS.contains("input keyevent 3"));
+        assertTrue(minS.contains("mode=freeform"));
+        assertNull(CoreLogic.bubbleMinimizeScript("com.x;reboot"));
+        assertNull(CoreLogic.bubbleTaskScript(null));
+    }
 }
