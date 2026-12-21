@@ -527,6 +527,17 @@ final class SettingsScreens {
                 toggleRow(card, "Label ikon drawer",
                         "Nama aplikasi di bawah ikon drawer ala Nova",
                         "drawerLabels", false, host::applyDrawerLayout);
+                toggleRow(card, "Scrubber huruf drawer",
+                        "Strip #A-Z di tepi drawer, geser untuk lompat "
+                                + "ke huruf (tab Semua, tanpa pencarian)",
+                        "drawerScrubber", false, () -> {
+                            host.markFilterDirty();
+                            host.applyFilter();
+                        });
+                valueRow(card, "Posisi scrubber",
+                        host.prefs().getInt("drawerScrubberSide", 0) == 1
+                                ? "Kiri · satu tangan" : "Kanan",
+                        this::chooseScrubberSide);
                 break;
             }
             case "search": {
@@ -700,7 +711,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.48 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.49 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -1048,6 +1059,24 @@ final class SettingsScreens {
                     host.prefs().edit().putInt("badgeStyle", which).apply();
                     host.refreshBadges();
                     host.refreshHome();
+                    if (settingsOpen) showSettingsCategory(settingsCategory);
+                }).show();
+    }
+
+    void chooseScrubberSide() {
+        String[] names = {"Kanan", "Kiri (satu tangan)"};
+        int current = host.prefs().getInt("drawerScrubberSide", 0);
+        String[] labels = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            labels[i] = names[i] + (i == current ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(host.activity())
+                .setTitle("Posisi scrubber huruf")
+                .setItems(labels, (d, which) -> {
+                    host.prefs().edit()
+                            .putInt("drawerScrubberSide", which).apply();
+                    host.markFilterDirty();
+                    host.applyFilter();
                     if (settingsOpen) showSettingsCategory(settingsCategory);
                 }).show();
     }

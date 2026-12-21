@@ -221,6 +221,9 @@ final class GestureController {
                 // Sentuhan mulai di widget: widget yang punya gestur
                 // (scroll/ketuk/geser tekan lama), bukan drawer/halaman.
                 if (host.widgetController().isTouchActive()) break;
+                // Jari di scrubber huruf drawer (v1.49): scrubber yang
+                // punya gestur, jangan drag tutup drawer/scroll.
+                if (host.drawerController().isScrubberActive()) break;
                 if (multiActive && ev.getPointerCount() >= 2) {
                     if (!multiFired) {
                         float span = (float) Math.hypot(
@@ -403,6 +406,7 @@ final class GestureController {
             }
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (host.widgetController().isTouchActive()) break;
+                if (host.drawerController().isScrubberActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
                 host.handler().removeCallbacks(longPressRunnable);
                 if (!host.drawerController().isOpen() && !host.isStatsOpen()

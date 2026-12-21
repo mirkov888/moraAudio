@@ -408,6 +408,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("gestureSwipeRight", 'b'), ("gestureLongPress", 'b'),
     ("lockDesktop", 'b'), ("drawerTabs", 'b'), ("drawerLabels", 'b'),
     ("ambientAccent", 'b'), ("smartBubbles", 'b'), ("smartCalc", 'b'),
+    ("drawerScrubber", 'b'), ("drawerScrubberSide", 'i'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -421,6 +422,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "badgeStyle" => Some((0, 2)),
         "wallpaperBlurMode" => Some((0, 2)),
         "wallpaperBlurRadius" => Some((0, 100)),
+        "drawerScrubberSide" => Some((0, 1)),
         _ => None,
     };
     match range {
@@ -848,6 +850,15 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\nlaunchCounts=s:com.example/=3\n")
             .starts_with("ERR:nilai tidak valid"));
+        // v1.49: scrubber huruf drawer, sisi di-clamp 0..1.
+        let v149 = "# Mora Launcher backup\ndrawerScrubber=b:true\ndrawerScrubberSide=i:9\n";
+        let out149 = validate_backup(v149);
+        assert!(out149.starts_with("OK\n"), "{}", out149);
+        assert!(out149.contains("drawerScrubber=b:true"), "{}", out149);
+        assert!(out149.contains("drawerScrubberSide=i:1"), "{}", out149);
+        assert!(validate_backup(
+            "# Mora Launcher backup\ndrawerScrubberSide=b:true\n")
+            .starts_with("ERR:tipe salah"));
     }
 
     #[test]

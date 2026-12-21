@@ -503,3 +503,21 @@ AppWidgetHost, blur wallpaper, dan 120Hz tidak berubah.
 Tidak ada fitur/preferensi baru, jadi BACKUP_KEYS dan Rust
 tidak berubah, backup lama tetap bisa direstore. Belum diuji
 di HP.
+
+v1.49: Fase 1.1, scrubber huruf drawer (branch
+mora-launcher-fitur). Strip vertikal #A-Z satu View custom di
+tepi area scroll drawer (overlay, layout grid tidak bergeser),
+sentuh/geser lompat ke huruf dengan bubble besar + haptic
+ringan tiap pindah huruf; huruf kosong lompat ke huruf
+berikutnya yang ada. Hanya tampil di mode urut alfabet (tab
+Semua) dan sembunyi otomatis saat pencarian aktif atau tab
+kategori lain. Toggle "Scrubber huruf drawer" (default mati)
+dan posisi kanan/kiri di Settings -> App drawer; preferensi
+drawerScrubber/drawerScrubberSide ikut backup (whitelist Java
++ Rust, sisi di-clamp 0..1, backup lama tetap bisa direstore).
+Index huruf dihitung sekali saat daftar berubah (applyFilter),
+onDraw tanpa alokasi, tanpa timer baru. Sentuhan scrubber
+dikonsumsi penuh dan GestureController melewati MOVE selama
+scrubber aktif, jadi tidak bentrok scroll/drag tutup drawer.
+Logika huruf/tujuan murni di CoreLogic + ScrubberTest, test
+Rust backup diperbarui. Belum diuji di HP.

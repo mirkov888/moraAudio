@@ -102,6 +102,8 @@ final class CoreLogic {
             {"smartCalc", "b", "true"},
             {"drawerTabs", "b", "true"},
             {"drawerLabels", "b", "false"},
+            {"drawerScrubber", "b", "false"},
+            {"drawerScrubberSide", "i", "0"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -116,6 +118,7 @@ final class CoreLogic {
             case "badgeStyle": return new int[]{0, 2};
             case "wallpaperBlurMode": return new int[]{0, 2};
             case "wallpaperBlurRadius": return new int[]{0, 100};
+            case "drawerScrubberSide": return new int[]{0, 1};
             default: return null;
         }
     }
@@ -375,6 +378,36 @@ final class CoreLogic {
         String n = java.text.Normalizer.normalize(s == null ? "" : s,
                 java.text.Normalizer.Form.NFD);
         return n.replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
+    }
+
+    /**
+     * Indeks huruf scrubber drawer (Fase 1.1, v1.49): 0 = '#'
+     * (angka/simbol/kosong), 1..26 = A..Z dari huruf pertama label
+     * setelah normalisasi aksen, sama seperti pencarian.
+     */
+    static int scrubberLetterIndex(String label) {
+        String n = normalizeSearchFallback(label);
+        if (n.isEmpty()) return 0;
+        char c = n.charAt(0);
+        return c >= 'a' && c <= 'z' ? c - 'a' + 1 : 0;
+    }
+
+    /**
+     * Indeks aplikasi tujuan scrubber: huruf itu sendiri bila ada,
+     * kalau tidak huruf berikutnya yang ada, terakhir huruf
+     * sebelumnya. firstIndex[huruf] = indeks pertama di daftar
+     * alfabet atau -1. Mengembalikan -1 bila daftar kosong.
+     */
+    static int scrubberTargetIndex(int[] firstIndex, int letter) {
+        if (firstIndex == null) return -1;
+        int from = Math.max(0, Math.min(firstIndex.length - 1, letter));
+        for (int i = from; i < firstIndex.length; i++) {
+            if (firstIndex[i] >= 0) return firstIndex[i];
+        }
+        for (int i = from - 1; i >= 0; i--) {
+            if (firstIndex[i] >= 0) return firstIndex[i];
+        }
+        return -1;
     }
 
     static boolean isSubsequence(String q, String target) {

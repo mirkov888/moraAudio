@@ -7,7 +7,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
@@ -16,6 +20,8 @@ import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
@@ -33,6 +39,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -127,6 +134,14 @@ final class DrawerController {
     private float dragBaseTranslation = 0f;
     private boolean drawerDirty = true;
     private GradientDrawable drawerBgRef;
+    // Scrubber huruf drawer (Fase 1.1, v1.49): index huruf pertama
+    // dihitung sekali tiap daftar berubah (applyFilter), bukan
+    // per sentuhan/frame.
+    private ScrubberView scrubber;
+    private TextView scrubberBubble;
+    private final int[] scrubberFirst = new int[27];
+    private boolean scrubberActive = false;
+    private boolean scrubberEnded = false;
 
     DrawerController(Host host) {
         this.host = host;
@@ -134,6 +149,8 @@ final class DrawerController {
 
     boolean isOpen() { return drawerOpen; }
     boolean isDragging() { return drawerDragging; }
+    /** Jari sedang di scrubber: gestur drawer jangan ikut campur. */
+    boolean isScrubberActive() { return scrubberActive; }
     boolean dragWasOpen() { return drawerDragWasOpen; }
     LinearLayout drawerView() { return drawer; }
     LinearLayout suggestionsRow() { return suggestionsRow; }
@@ -247,9 +264,35 @@ final class DrawerController {
         drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Scrubber huruf menumpang di atas area scroll (overlay),
+        // bukan mengambil lebar grid: layout lama tidak bergeser.
+        FrameLayout scrollWrap = new FrameLayout(host.activity());
+        scrollWrap.addView(drawerScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        scrubber = new ScrubberView();
+        scrubber.setVisibility(View.GONE);
+        FrameLayout.LayoutParams scrubLp = new FrameLayout.LayoutParams(
+                host.dp(28), ViewGroup.LayoutParams.MATCH_PARENT);
+        scrubLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        scrubLp.topMargin = host.dp(6);
+        scrubLp.bottomMargin = host.dp(6);
+        scrollWrap.addView(scrubber, scrubLp);
+        scrubberBubble = host.text("", 34, Color.WHITE, true);
+        scrubberBubble.setShadowLayer(0, 0, 0, 0);
+        scrubberBubble.setGravity(Gravity.CENTER);
+        GradientDrawable bubbleBg = new GradientDrawable();
+        bubbleBg.setShape(GradientDrawable.OVAL);
+        bubbleBg.setColor(host.accentColor());
+        scrubberBubble.setBackground(bubbleBg);
+        scrubberBubble.setVisibility(View.GONE);
+        FrameLayout.LayoutParams bubbleLp = new FrameLayout.LayoutParams(
+                host.dp(76), host.dp(76));
+        bubbleLp.gravity = Gravity.CENTER;
+        scrollWrap.addView(scrubberBubble, bubbleLp);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        drawer.addView(drawerScroll, scrollLp);
+        drawer.addView(scrollWrap, scrollLp);
 
         // v1.35: tab kategori drawer ala Nova (Semua/Sering/Sosial/
         // Media/Game/Sistem/Lainnya), chip bisa digeser horizontal.
@@ -464,7 +507,184 @@ final class DrawerController {
                                         + drawerTabName(drawerTab));
             }
         }
+        updateScrubber(q);
         updateWebSuggestions();
+    }
+
+    // ---------- Scrubber huruf drawer (Fase 1.1, v1.49) ----------
+
+    /**
+     * Tampil hanya mode urut alfabet (tab Semua) dan tidak sedang
+     * mencari. Index huruf dihitung di sini, sekali saat daftar
+     * berubah; sentuhan scrubber tinggal membaca array-nya.
+     */
+    private void updateScrubber(String q) {
+        if (scrubber == null) return;
+        boolean alphabetical = !host.pref("drawerTabs", true)
+                || drawerTab == 0;
+        boolean show = host.pref("drawerScrubber", false)
+                && q.isEmpty() && alphabetical
+                && !host.filtered().isEmpty();
+        if (!show) {
+            scrubber.setVisibility(View.GONE);
+            endScrub();
+            return;
+        }
+        Arrays.fill(scrubberFirst, -1);
+        List<MainActivity.AppEntry> items = host.filtered();
+        for (int i = 0; i < items.size(); i++) {
+            int letter = CoreLogic.scrubberLetterIndex(items.get(i).label);
+            if (scrubberFirst[letter] < 0) scrubberFirst[letter] = i;
+        }
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) scrubber.getLayoutParams();
+        int side = host.prefs().getInt("drawerScrubberSide", 0);
+        lp.gravity = (side == 1 ? Gravity.START : Gravity.END)
+                | Gravity.CENTER_VERTICAL;
+        scrubber.setLayoutParams(lp);
+        GradientDrawable bubbleBg = new GradientDrawable();
+        bubbleBg.setShape(GradientDrawable.OVAL);
+        bubbleBg.setColor(host.accentColor());
+        scrubberBubble.setBackground(bubbleBg);
+        scrubber.setVisibility(View.VISIBLE);
+        scrubber.invalidate();
+    }
+
+    private void endScrub() {
+        scrubberActive = false;
+        scrubberEnded = false;
+        if (scrubber != null) scrubber.clearLetter();
+        if (scrubberBubble != null) {
+            scrubberBubble.setVisibility(View.GONE);
+        }
+    }
+
+    /** Lompat scroll ke baris huruf tujuan (dihitung saat sentuh,
+     *  jadi posisi grid yang sudah ter-layout yang dipakai). */
+    private void scrubToLetter(int letter) {
+        int target = CoreLogic.scrubberTargetIndex(scrubberFirst, letter);
+        if (target < 0 || drawerGrid == null || drawerScroll == null) return;
+        int cols = Math.max(1, host.drawerCols());
+        int row = target / cols;
+        int cellH = host.drawerIconDp()
+                + (host.pref("drawerLabels", false) ? 34 : 12);
+        int y = drawerGrid.getTop()
+                + row * (host.dp(cellH) + host.dp(26)) - host.dp(8);
+        drawerScroll.scrollTo(0, Math.max(0, y));
+    }
+
+    /**
+     * Strip vertikal #A-Z satu View custom. Paint/RectF dibuat
+     * sekali di konstruktor: onDraw tanpa alokasi. Sentuhan
+     * dikonsumsi penuh + parent dilarang intercept, jadi tidak
+     * bentrok scroll; GestureController juga melewati MOVE
+     * selama scrubber aktif supaya drag tutup drawer tidak jalan.
+     */
+    private final class ScrubberView extends View {
+        private static final String[] LETTERS = {
+                "#", "A", "B", "C", "D", "E", "F", "G", "H", "I",
+                "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
+                "T", "U", "V", "W", "X", "Y", "Z"};
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint letterPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bgRect = new RectF();
+        private int currentLetter = -1;
+
+        ScrubberView() {
+            super(host.activity());
+            bgPaint.setColor(Color.argb(110, 10, 30, 36));
+            letterPaint.setColor(Color.argb(210, 220, 240, 242));
+            letterPaint.setTextAlign(Paint.Align.CENTER);
+            letterPaint.setTextSize(host.dp(10));
+            activePaint.setColor(Color.WHITE);
+            activePaint.setTextAlign(Paint.Align.CENTER);
+            activePaint.setTextSize(host.dp(12));
+            activePaint.setTypeface(Typeface.DEFAULT_BOLD);
+            setContentDescription("Scrubber huruf drawer");
+        }
+
+        void clearLetter() {
+            if (currentLetter != -1) {
+                currentLetter = -1;
+                invalidate();
+            }
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float pad = host.dp(8);
+            bgRect.set(host.dp(2), 0, w - host.dp(2), h);
+            canvas.drawRoundRect(bgRect, host.dp(14), host.dp(14), bgPaint);
+            float step = (h - pad * 2) / LETTERS.length;
+            float cx = w / 2f;
+            for (int i = 0; i < LETTERS.length; i++) {
+                float cy = pad + step * (i + 0.5f);
+                boolean has = scrubberFirst[i] >= 0;
+                if (i == currentLetter) {
+                    activePaint.setColor(host.accentColor());
+                    canvas.drawCircle(cx, cy, host.dp(11), activePaint);
+                    activePaint.setColor(Color.WHITE);
+                    canvas.drawText(LETTERS[i], cx,
+                            cy - (activePaint.ascent()
+                                    + activePaint.descent()) / 2f,
+                            activePaint);
+                } else {
+                    letterPaint.setAlpha(has ? 220 : 80);
+                    canvas.drawText(LETTERS[i], cx,
+                            cy - (letterPaint.ascent()
+                                    + letterPaint.descent()) / 2f,
+                            letterPaint);
+                }
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    scrubberActive = true;
+                    scrubberEnded = false;
+                    // jatuh ke MOVE untuk langsung lompat ke huruf
+                case MotionEvent.ACTION_MOVE: {
+                    if (!scrubberActive || scrubberEnded) return true;
+                    float pad = host.dp(8);
+                    float step = Math.max(1f,
+                            (getHeight() - pad * 2) / LETTERS.length);
+                    int letter = (int) ((ev.getY() - pad) / step);
+                    letter = Math.max(0,
+                            Math.min(LETTERS.length - 1, letter));
+                    if (letter != currentLetter) {
+                        currentLetter = letter;
+                        scrubberBubble.setText(LETTERS[letter]);
+                        scrubberBubble.setVisibility(View.VISIBLE);
+                        performHapticFeedback(
+                                HapticFeedbackConstants.CLOCK_TICK);
+                        scrubToLetter(letter);
+                        invalidate();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // Jari kedua mengakhiri scrub tapi sentuhan tetap
+                    // milik scrubber sampai UP/CANCEL, supaya MOVE
+                    // berikutnya tidak diambil drag tutup drawer.
+                    scrubberEnded = true;
+                    clearLetter();
+                    scrubberBubble.setVisibility(View.GONE);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    endScrub();
+                    return true;
+                default:
+                    return true;
+            }
+        }
     }
 
     // ---------- Drawer search: web suggestions + keyboard ----------
@@ -1228,6 +1448,7 @@ final class DrawerController {
             return;
         }
         hideKeyboard();
+        endScrub();
         if (webSuggestBox != null) webSuggestBox.setVisibility(View.GONE);
         if (localSearchBox != null) localSearchBox.setVisibility(View.GONE);
         settleDrawer(false, 3.6f);
