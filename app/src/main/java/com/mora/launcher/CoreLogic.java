@@ -157,6 +157,80 @@ final class CoreLogic {
         return Math.max(0, Math.min(7, page));
     }
 
+    // ---------- Resize widget tarik tepi (Fase 2.2, v1.56) ----------
+
+    static final int RESIZE_LEFT = 0;
+    static final int RESIZE_TOP = 1;
+    static final int RESIZE_RIGHT = 2;
+    static final int RESIZE_BOTTOM = 3;
+
+    /** Tepi digeser ke garis grid terdekat (kelipatan step dari 0). */
+    static int snapEdgeToGrid(int edgePx, int stepPx) {
+        if (stepPx <= 0) return edgePx;
+        return Math.round(edgePx / (float) stepPx) * stepPx;
+    }
+
+    private static int clampResizeDim(int dim, int minDim,
+            int maxDim, int canvasSpace) {
+        int upper = Math.max(1, canvasSpace);
+        if (maxDim > 0) upper = Math.min(upper, maxDim);
+        // Batas atas (canvas/provider) menang atas minimum: widget
+        // tidak pernah keluar canvas atau melanggar maxResize,
+        // sama seperti preset ukuran lama.
+        if (upper < minDim) return upper;
+        return Math.max(minDim, Math.min(dim, upper));
+    }
+
+    /**
+     * Rect widget baru (px, koordinat canvas) saat satu tepi ditarik
+     * sejauh deltaPx dari rect awal. Tepi yang ditarik snap ke grid
+     * beranda (stepX = lebar kolom, stepY = tinggi baris), tepi
+     * seberang tetap, dimensi dijepit min/max provider dan canvas.
+     * Hasil ditulis ke out[4] = {left, top, width, height} supaya
+     * tidak ada alokasi per event MOVE. Dimensi yang tidak boleh
+     * di-resize tidak pernah masuk sini (handle-nya tidak aktif).
+     */
+    static void resizeWidgetRect(int[] out, int side,
+            int left, int top, int width, int height, int deltaPx,
+            int stepX, int stepY, int minW, int minH,
+            int maxW, int maxH, int canvasW, int canvasH) {
+        int l = left, t = top, w = width, h = height;
+        switch (side) {
+            case RESIZE_RIGHT: {
+                int edge = snapEdgeToGrid(left + width + deltaPx, stepX);
+                w = clampResizeDim(edge - left, minW, maxW,
+                        canvasW - left);
+                break;
+            }
+            case RESIZE_LEFT: {
+                int right = left + width;
+                int edge = snapEdgeToGrid(left + deltaPx, stepX);
+                w = clampResizeDim(right - edge, minW, maxW, right);
+                l = right - w;
+                break;
+            }
+            case RESIZE_BOTTOM: {
+                int edge = snapEdgeToGrid(top + height + deltaPx, stepY);
+                h = clampResizeDim(edge - top, minH, maxH,
+                        canvasH - top);
+                break;
+            }
+            case RESIZE_TOP: {
+                int bottom = top + height;
+                int edge = snapEdgeToGrid(top + deltaPx, stepY);
+                h = clampResizeDim(bottom - edge, minH, maxH, bottom);
+                t = bottom - h;
+                break;
+            }
+            default:
+                break;
+        }
+        out[0] = l;
+        out[1] = t;
+        out[2] = Math.max(1, w);
+        out[3] = Math.max(1, h);
+    }
+
     static String pinnedKeyForPage(int page) {
         return "pinned_" + (clampPage(page) + 1);
     }

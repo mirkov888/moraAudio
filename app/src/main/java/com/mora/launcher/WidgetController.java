@@ -8,7 +8,10 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -18,6 +21,7 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -61,6 +65,8 @@ final class WidgetController {
         void toastLocked();
         int accentColor();
         FrameLayout homeCanvas();
+        /** Root layar penuh: overlay resize menutup dock juga. */
+        FrameLayout rootView();
         int currentHomePage();
         int homePageCount();
         void setHomePage(int page, boolean animate);
@@ -100,6 +106,41 @@ final class WidgetController {
     private final java.util.Map<Integer, String> widgetSizeCache =
             new java.util.HashMap<>();
 
+    // Resize tarik tepi (Fase 2.2, v1.56): overlay bingkai di root,
+    // hanya LayoutParams wrapper widget terkait yang berubah saat
+    // menarik (tanpa rebuild canvas). Ukuran disimpan + options
+    // provider diperbarui saat handle dilepas; ketuk di luar
+    // bingkai / Back mengakhiri mode.
+    private ResizeOverlay resizeOverlay;
+    private TextView resizeLabel;
+    private WidgetItem resizeItem;
+    private View resizeWrapper;
+    private boolean resizeCanW;
+    private boolean resizeCanH;
+    private int resizeMinWDp;
+    private int resizeMinHDp;
+    private int resizeMaxWDp;
+    private int resizeMaxHDp;
+    private int resizeOffsetX;
+    private int resizeOffsetY;
+    private int resizeFrameL;
+    private int resizeFrameT;
+    private int resizeFrameR;
+    private int resizeFrameB;
+    private int resizeSide = -1;
+    private float resizeDownRawX;
+    private float resizeDownRawY;
+    private float resizeDownX;
+    private float resizeDownY;
+    private int resizeBaseL;
+    private int resizeBaseT;
+    private int resizeBaseW;
+    private int resizeBaseH;
+    private int resizeLastSnapW;
+    private int resizeLastSnapH;
+    private String resizeLabelText = "";
+    private final int[] resizeRect = new int[4];
+
     WidgetController(Host host) {
         this.host = host;
         widgetManager = AppWidgetManager.getInstance(host.activity());
@@ -110,6 +151,7 @@ final class WidgetController {
     boolean isTouchActive() { return widgetTouchActive; }
     void setTouchActive(boolean on) { widgetTouchActive = on; }
     boolean isDragging() { return draggingWidget; }
+    boolean isResizeActive() { return resizeOverlay != null; }
 
     /**
      * Rebuild canvas di tengah sentuhan widget melepas wrapper dari
@@ -145,6 +187,10 @@ final class WidgetController {
      *  sistem) jangan mengunci rebuild canvas selamanya. */
     void onResumeRecover() {
         widgetTouchActive = false;
+        // Kembali dari luar (telepon/power/Home): mode resize yang
+        // UP-nya hilang diakhiri, ukuran yang sudah dilepas tetap
+        // tersimpan, tarikan yang belum lepas dibatalkan.
+        if (isResizeActive()) finishResize();
         if (draggingWidget) {
             draggingWidget = false;
             host.rebuildHomeCanvas();
@@ -152,6 +198,7 @@ final class WidgetController {
     }
 
     void deleteAllWidgets() {
+        finishResizeInternal(false);
         for (WidgetItem w : loadItems()) {
             try { widgetHost.deleteAppWidgetId(w.id); }
             catch (Exception ignored) { }
@@ -332,6 +379,7 @@ final class WidgetController {
     /** Picker widget asli dari semua aplikasi terpasang, bisa dicari.
      *  Hanya kategori home screen; widget lockscreen tidak ditawarkan. */
     void showPicker(int page) {
+        finishResizeInternal(true);
         if (host.lockDesktop()) { host.toastLocked(); return; }
         if (widgetManager == null) {
             host.toast("Widget tidak tersedia di ROM ini");
@@ -644,6 +692,7 @@ final class WidgetController {
     }
 
     private void removeWidget(WidgetItem item) {
+        finishResizeInternal(false);
         if (pendingWidgetId == item.id) clearPendingWidget();
         List<WidgetItem> list = loadItems();
         list.removeIf(w -> w.id == item.id);
@@ -660,11 +709,14 @@ final class WidgetController {
     }
 
     void showMenu(WidgetItem item) {
+        finishResizeInternal(true);
         if (host.lockDesktop()) { host.toastLocked(); return; }
         AppWidgetProviderInfo info =
                 widgetManager.getAppWidgetInfo(item.id);
         List<String> labels = new ArrayList<>();
-        labels.add("Ubah ukuran (" + item.wDp + "×" + item.hDp + "dp)");
+        labels.add("Ubah ukuran (tarik tepi)");
+        labels.add("Preset ukuran (" + item.wDp + "×"
+                + item.hDp + "dp)");
         labels.add("Pindah halaman…");
         if (info != null && info.configure != null) {
             labels.add("Konfigurasi widget");
@@ -676,6 +728,8 @@ final class WidgetController {
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     String pick = labels.get(which);
                     if (pick.startsWith("Ubah ukuran")) {
+                        startResize(item, info);
+                    } else if (pick.startsWith("Preset ukuran")) {
                         chooseWidgetSize(item, info);
                     } else if (pick.startsWith("Pindah")) {
                         int count = host.homePageCount();
@@ -805,6 +859,576 @@ final class WidgetController {
                     host.rebuildHomeCanvas();
                 })
                 .show();
+    }
+
+    // ---------- Resize widget tarik tepi (Fase 2.2, v1.56) ----------
+
+    /**
+     * Tekan lama widget -> "Ubah ukuran (tarik tepi)": bingkai
+     * dengan handle di 4 sisi (yang diizinkan resizeMode provider).
+     * Dari menu Settings widget bisa di halaman lain: tutup
+     * Settings, pindah ke halaman widget, baru tampilkan bingkai
+     * sesudah canvas halaman itu dibangun.
+     */
+    private void startResize(WidgetItem item,
+            AppWidgetProviderInfo info) {
+        if (host.lockDesktop()) { host.toastLocked(); return; }
+        if (info == null) {
+            host.toast("Widget tidak tersedia, hanya bisa dihapus");
+            return;
+        }
+        boolean canW = (info.resizeMode
+                & AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0;
+        boolean canH = (info.resizeMode
+                & AppWidgetProviderInfo.RESIZE_VERTICAL) != 0;
+        if (!canW && !canH) {
+            host.toast("Widget ini tidak mendukung ubah ukuran");
+            return;
+        }
+        if (host.settingsScreens().isOpen()) {
+            host.settingsScreens().closeSettings();
+        }
+        if (host.currentHomePage() != item.page) {
+            host.setHomePage(item.page, false);
+        }
+        int id = item.id;
+        host.handler().post(() -> beginResize(id));
+    }
+
+    private void beginResize(int id) {
+        finishResizeInternal(true);
+        if (host.lockDesktop()) { host.toastLocked(); return; }
+        if (host.settingsScreens().isOpen()) return;
+        WidgetItem item = widgetById(id);
+        FrameLayout canvas = host.homeCanvas();
+        FrameLayout root = host.rootView();
+        if (item == null || canvas == null || root == null
+                || canvas.getWidth() == 0 || canvas.getHeight() == 0) {
+            host.toast("Beranda belum siap, coba lagi");
+            return;
+        }
+        AppWidgetProviderInfo info = widgetManager.getAppWidgetInfo(id);
+        if (info == null) {
+            host.toast("Widget tidak tersedia, hanya bisa dihapus");
+            return;
+        }
+        boolean canW = (info.resizeMode
+                & AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0;
+        boolean canH = (info.resizeMode
+                & AppWidgetProviderInfo.RESIZE_VERTICAL) != 0;
+        if (!canW && !canH) {
+            host.toast("Widget ini tidak mendukung ubah ukuran");
+            return;
+        }
+        View wrapper = null;
+        for (int i = 0; i < canvas.getChildCount(); i++) {
+            View child = canvas.getChildAt(i);
+            if (child.getTag() instanceof WidgetItem
+                    && ((WidgetItem) child.getTag()).id == id) {
+                wrapper = child;
+                break;
+            }
+        }
+        if (wrapper == null
+                || !(wrapper.getLayoutParams()
+                        instanceof FrameLayout.LayoutParams)) {
+            host.toast("Widget belum tampil di halaman ini");
+            return;
+        }
+        resizeItem = item;
+        resizeWrapper = wrapper;
+        resizeCanW = canW;
+        resizeCanH = canH;
+        // Batas sama seperti preset lama: lantai minWidth/minHeight
+        // dan minResize provider, langit-langit maxResize provider.
+        resizeMinWDp = Math.max(40, info.minWidth);
+        resizeMinHDp = Math.max(40, info.minHeight);
+        resizeMaxWDp = 0;
+        resizeMaxHDp = 0;
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (info.minResizeWidth > 0) {
+                resizeMinWDp = Math.max(resizeMinWDp,
+                        info.minResizeWidth);
+            }
+            if (info.minResizeHeight > 0) {
+                resizeMinHDp = Math.max(resizeMinHDp,
+                        info.minResizeHeight);
+            }
+            if (info.maxResizeWidth > 0) {
+                resizeMaxWDp = info.maxResizeWidth;
+            }
+            if (info.maxResizeHeight > 0) {
+                resizeMaxHDp = info.maxResizeHeight;
+            }
+        }
+        // Batas simpan loadItems 600dp: ukuran hasil tarik tidak
+        // boleh lebih besar lalu ter-clamp diam-diam saat rebuild.
+        resizeMaxWDp = resizeMaxWDp > 0
+                ? Math.min(resizeMaxWDp, 600) : 600;
+        resizeMaxHDp = resizeMaxHDp > 0
+                ? Math.min(resizeMaxHDp, 600) : 600;
+        int[] canvasLoc = new int[2];
+        int[] rootLoc = new int[2];
+        canvas.getLocationOnScreen(canvasLoc);
+        root.getLocationOnScreen(rootLoc);
+        resizeOffsetX = canvasLoc[0] - rootLoc[0];
+        resizeOffsetY = canvasLoc[1] - rootLoc[1];
+        resizeSide = -1;
+        resizeLabelText = "";
+
+        ResizeOverlay overlay = new ResizeOverlay();
+        overlay.setContentDescription("Mode ubah ukuran widget "
+                + widgetLabel(info)
+                + ". Tarik handle di tepi bingkai, ketuk di luar "
+                + "bingkai untuk selesai.");
+        TextView label = host.text("", 13, Color.WHITE, false);
+        label.setGravity(Gravity.CENTER);
+        label.setBackground(host.glass(190, 16));
+        label.setPadding(host.dp(12), host.dp(8), host.dp(12),
+                host.dp(8));
+        resizeLabel = label;
+        overlay.addView(label, new FrameLayout.LayoutParams(
+                host.dp(240), ViewGroup.LayoutParams.WRAP_CONTENT));
+        resizeOverlay = overlay;
+        root.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        overlay.bringToFront();
+        updateResizeFrameFromWrapper();
+        updateResizeVisual(true);
+        // Overlay belum ter-layout saat baru ditambah: posisi label
+        // dihitung ulang sesudah layout pertama, jangan nyangkut
+        // di pojok kiri atas.
+        overlay.post(() -> {
+            if (resizeOverlay == overlay) updateResizeVisual(true);
+        });
+        host.toast("Tarik handle untuk ubah ukuran · "
+                + "ketuk luar bingkai untuk selesai");
+    }
+
+    boolean finishResize() {
+        if (!isResizeActive()) return false;
+        finishResizeInternal(true);
+        return true;
+    }
+
+    private void finishResizeInternal(boolean rebuild) {
+        if (resizeOverlay == null) return;
+        // Tarikan yang belum dilepas dibatalkan, bukan disimpan.
+        if (resizeSide >= 0) revertResizeDrag();
+        ResizeOverlay overlay = resizeOverlay;
+        resizeOverlay = null;
+        resizeLabel = null;
+        resizeItem = null;
+        resizeWrapper = null;
+        resizeSide = -1;
+        widgetTouchActive = false;
+        if (overlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) overlay.getParent()).removeView(overlay);
+        }
+        // Rebuild yang tertahan selama mode resize (badge, dsb.)
+        // dikejar sekali di sini; HostView di-cache, ukuran yang
+        // sudah disimpan tidak memicu options ulang.
+        if (rebuild) host.rebuildHomeCanvas();
+    }
+
+    private void updateResizeFrameFromWrapper() {
+        if (resizeWrapper == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                resizeWrapper.getLayoutParams();
+        if (lp == null) return;
+        resizeFrameL = resizeOffsetX + lp.leftMargin;
+        resizeFrameT = resizeOffsetY + lp.topMargin;
+        resizeFrameR = resizeFrameL + lp.width;
+        resizeFrameB = resizeFrameT + lp.height;
+    }
+
+    /** Label pratinjau + posisi label; teks hanya diganti saat
+     *  ukuran snap berubah, bukan per event MOVE. */
+    private void updateResizeVisual(boolean force) {
+        if (resizeOverlay == null || resizeWrapper == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                resizeWrapper.getLayoutParams();
+        if (lp == null) return;
+        float density = host.activity().getResources()
+                .getDisplayMetrics().density;
+        int wDp = Math.max(1, Math.round(lp.width / density));
+        int hDp = Math.max(1, Math.round(lp.height / density));
+        FrameLayout canvas = host.homeCanvas();
+        int stepX = canvas != null && canvas.getWidth() > 0
+                ? Math.max(1, canvas.getWidth()
+                        / Math.max(1, host.homeCols()))
+                : host.dp(72);
+        int stepY = host.dp(host.showLabels() ? 106 : 90);
+        int cellsW = Math.max(1, Math.round(lp.width / (float) stepX));
+        int cellsH = Math.max(1, Math.round(lp.height / (float) stepY));
+        String text = wDp + " × " + hDp + " dp · "
+                + cellsW + "×" + cellsH + " sel\n"
+                + "Tarik tepi · ketuk luar untuk selesai";
+        if (force || !text.equals(resizeLabelText)) {
+            resizeLabelText = text;
+            if (resizeLabel != null) resizeLabel.setText(text);
+        }
+        if (resizeLabel != null && resizeOverlay.getWidth() > 0) {
+            FrameLayout.LayoutParams llp = (FrameLayout.LayoutParams)
+                    resizeLabel.getLayoutParams();
+            int labelW = host.dp(240);
+            int labelH = host.dp(58);
+            int x = (resizeFrameL + resizeFrameR) / 2 - labelW / 2;
+            x = Math.max(host.dp(8), Math.min(x,
+                    Math.max(host.dp(8),
+                            resizeOverlay.getWidth() - labelW
+                                    - host.dp(8))));
+            int y = resizeFrameT - labelH - host.dp(14);
+            if (y < host.dp(8)) {
+                y = Math.min(resizeFrameB + host.dp(14),
+                        Math.max(host.dp(8),
+                                resizeOverlay.getHeight() - labelH
+                                        - host.dp(8)));
+            }
+            if (llp.leftMargin != x || llp.topMargin != y) {
+                llp.leftMargin = x;
+                llp.topMargin = y;
+                resizeLabel.setLayoutParams(llp);
+            }
+        }
+        resizeOverlay.invalidate();
+    }
+
+    private int resizeSideAt(float x, float y) {
+        int thick = host.dp(28);
+        int halfLong = host.dp(44);
+        int midX = (resizeFrameL + resizeFrameR) / 2;
+        int midY = (resizeFrameT + resizeFrameB) / 2;
+        int best = -1;
+        float bestDist = Float.MAX_VALUE;
+        if (resizeCanW && Math.abs(x - resizeFrameL) <= thick
+                && Math.abs(y - midY) <= halfLong) {
+            best = CoreLogic.RESIZE_LEFT;
+            bestDist = (float) Math.hypot(x - resizeFrameL, y - midY);
+        }
+        if (resizeCanW && Math.abs(x - resizeFrameR) <= thick
+                && Math.abs(y - midY) <= halfLong) {
+            float d = (float) Math.hypot(x - resizeFrameR, y - midY);
+            if (d < bestDist) {
+                best = CoreLogic.RESIZE_RIGHT;
+                bestDist = d;
+            }
+        }
+        if (resizeCanH && Math.abs(y - resizeFrameT) <= thick
+                && Math.abs(x - midX) <= halfLong) {
+            float d = (float) Math.hypot(x - midX, y - resizeFrameT);
+            if (d < bestDist) {
+                best = CoreLogic.RESIZE_TOP;
+                bestDist = d;
+            }
+        }
+        if (resizeCanH && Math.abs(y - resizeFrameB) <= thick
+                && Math.abs(x - midX) <= halfLong) {
+            float d = (float) Math.hypot(x - midX, y - resizeFrameB);
+            if (d < bestDist) {
+                best = CoreLogic.RESIZE_BOTTOM;
+            }
+        }
+        return best;
+    }
+
+    private void revertResizeDrag() {
+        if (resizeWrapper == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                resizeWrapper.getLayoutParams();
+        if (lp == null) return;
+        lp.leftMargin = resizeBaseL;
+        lp.topMargin = resizeBaseT;
+        lp.width = resizeBaseW;
+        lp.height = resizeBaseH;
+        resizeWrapper.setLayoutParams(lp);
+        updateResizeFrameFromWrapper();
+        updateResizeVisual(false);
+    }
+
+    private void saveResizeDrag() {
+        if (resizeWrapper == null || resizeItem == null) return;
+        FrameLayout canvas = host.homeCanvas();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                resizeWrapper.getLayoutParams();
+        if (canvas == null || lp == null
+                || canvas.getWidth() == 0 || canvas.getHeight() == 0) {
+            return;
+        }
+        float density = host.activity().getResources()
+                .getDisplayMetrics().density;
+        int wDp = Math.max(1, Math.round(lp.width / density));
+        int hDp = Math.max(1, Math.round(lp.height / density));
+        List<WidgetItem> list = loadItems();
+        WidgetItem saved = null;
+        for (WidgetItem w : list) {
+            if (w.id == resizeItem.id) {
+                w.wDp = wDp;
+                w.hDp = hDp;
+                w.x = lp.leftMargin * 1000f / canvas.getWidth();
+                w.y = lp.topMargin * 1000f / canvas.getHeight();
+                saved = w;
+            }
+        }
+        if (saved == null) {
+            host.toast("Widget sudah dihapus");
+            finishResizeInternal(true);
+            return;
+        }
+        saveItems(list);
+        resizeItem = saved;
+        // Lepas = simpan lalu beri tahu provider ukuran barunya
+        // supaya RemoteViews menyesuaikan (updateAppWidgetOptions
+        // lewat HostView, sama seperti jalur makeView).
+        Bundle options = new Bundle();
+        options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
+                wDp);
+        options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,
+                wDp);
+        options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,
+                hDp);
+        options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
+                hDp);
+        try {
+            AppWidgetHostView hostView = widgetViewCache.get(saved.id);
+            if (hostView != null) {
+                hostView.updateAppWidgetSize(options, wDp, hDp,
+                        wDp, hDp);
+            } else {
+                widgetManager.updateAppWidgetOptions(saved.id, options);
+            }
+            widgetSizeCache.put(saved.id, wDp + "x" + hDp);
+        } catch (Exception e) {
+            Log.w("MoraLauncher", "updateAppWidgetOptions gagal", e);
+            widgetSizeCache.remove(saved.id);
+            host.toast("Ukuran tersimpan, widget gagal menyesuaikan");
+        }
+    }
+
+    /**
+     * Sentuhan overlay resize: handle ditarik, ketuk di dalam
+     * bingkai ditelan (widget tidak terketuk), ketuk di luar
+     * bingkai mengakhiri mode saat jari lepas (bukan saat turun,
+     * supaya sisa stream sentuh tidak jatuh ke ikon/swipe).
+     * GestureController memblokir swipe halaman/drawer selama
+     * mode ini aktif.
+     */
+    private boolean handleResizeTouch(MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                widgetTouchActive = true;
+                resizeDownX = ev.getX();
+                resizeDownY = ev.getY();
+                resizeDownRawX = ev.getRawX();
+                resizeDownRawY = ev.getRawY();
+                int side = resizeSideAt(ev.getX(), ev.getY());
+                if (side >= 0 && resizeWrapper != null) {
+                    FrameLayout.LayoutParams lp =
+                            (FrameLayout.LayoutParams)
+                                    resizeWrapper.getLayoutParams();
+                    if (lp != null) {
+                        resizeSide = side;
+                        resizeBaseL = lp.leftMargin;
+                        resizeBaseT = lp.topMargin;
+                        resizeBaseW = lp.width;
+                        resizeBaseH = lp.height;
+                        resizeLastSnapW = lp.width;
+                        resizeLastSnapH = lp.height;
+                        if (resizeOverlay.getParent() != null) {
+                            resizeOverlay.getParent()
+                                    .requestDisallowInterceptTouchEvent(
+                                            true);
+                        }
+                        return true;
+                    }
+                }
+                boolean inside = ev.getX() >= resizeFrameL
+                        && ev.getX() < resizeFrameR
+                        && ev.getY() >= resizeFrameT
+                        && ev.getY() < resizeFrameB;
+                // -2 = di dalam bingkai, -3 = calon ketuk luar.
+                resizeSide = inside ? -2 : -3;
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (resizeSide == -3
+                        && Math.hypot(ev.getX() - resizeDownX,
+                                ev.getY() - resizeDownY)
+                                > host.dp(24)) {
+                    // Itu swipe, bukan ketuk: mode tetap jalan dan
+                    // swipe tidak diteruskan ke halaman/drawer.
+                    resizeSide = -2;
+                }
+                if (resizeSide < 0 || resizeWrapper == null) {
+                    return true;
+                }
+                FrameLayout canvas = host.homeCanvas();
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                        resizeWrapper.getLayoutParams();
+                if (canvas == null || lp == null) return true;
+                boolean horizontal = resizeSide == CoreLogic.RESIZE_LEFT
+                        || resizeSide == CoreLogic.RESIZE_RIGHT;
+                int delta = Math.round(horizontal
+                        ? ev.getRawX() - resizeDownRawX
+                        : ev.getRawY() - resizeDownRawY);
+                int stepX = Math.max(1, canvas.getWidth()
+                        / Math.max(1, host.homeCols()));
+                int stepY = host.dp(host.showLabels() ? 106 : 90);
+                CoreLogic.resizeWidgetRect(resizeRect, resizeSide,
+                        resizeBaseL, resizeBaseT,
+                        resizeBaseW, resizeBaseH, delta,
+                        stepX, stepY,
+                        host.dp(resizeMinWDp), host.dp(resizeMinHDp),
+                        resizeMaxWDp > 0 ? host.dp(resizeMaxWDp) : 0,
+                        resizeMaxHDp > 0 ? host.dp(resizeMaxHDp) : 0,
+                        canvas.getWidth(), canvas.getHeight());
+                if (lp.leftMargin != resizeRect[0]
+                        || lp.topMargin != resizeRect[1]
+                        || lp.width != resizeRect[2]
+                        || lp.height != resizeRect[3]) {
+                    // Hanya LayoutParams widget terkait; canvas
+                    // tidak di-rebuild selama menarik.
+                    lp.leftMargin = resizeRect[0];
+                    lp.topMargin = resizeRect[1];
+                    lp.width = resizeRect[2];
+                    lp.height = resizeRect[3];
+                    resizeWrapper.setLayoutParams(lp);
+                    updateResizeFrameFromWrapper();
+                    updateResizeVisual(false);
+                    if (lp.width != resizeLastSnapW
+                            || lp.height != resizeLastSnapH) {
+                        resizeLastSnapW = lp.width;
+                        resizeLastSnapH = lp.height;
+                        if (resizeOverlay != null) {
+                            resizeOverlay.performHapticFeedback(
+                                    HapticFeedbackConstants.CLOCK_TICK);
+                        }
+                    }
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_POINTER_DOWN:
+                // Jari kedua: batalkan tarikan, kembali ke ukuran
+                // sebelum tarikan ini, mode tetap aktif.
+                if (resizeSide >= 0) revertResizeDrag();
+                resizeSide = -2;
+                return true;
+            case MotionEvent.ACTION_UP: {
+                widgetTouchActive = false;
+                int side = resizeSide;
+                resizeSide = -1;
+                if (side >= 0) {
+                    saveResizeDrag();
+                    updateResizeVisual(false);
+                } else if (side == -3) {
+                    finishResizeInternal(true);
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                widgetTouchActive = false;
+                if (resizeSide >= 0) revertResizeDrag();
+                resizeSide = -1;
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /**
+     * Bingkai + 4 handle sisi di atas seluruh layar (root), area
+     * luar bingkai diredupkan. Paint/RectF dibuat sekali, onDraw
+     * tanpa alokasi. Handle sisi yang tidak diizinkan resizeMode
+     * tidak digambar dan tidak bisa ditarik.
+     */
+    private class ResizeOverlay extends FrameLayout {
+        private final Paint scrimPaint = new Paint();
+        private final Paint framePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handleStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        ResizeOverlay() {
+            super(host.activity());
+            setWillNotDraw(false);
+            setClipChildren(false);
+            setClipToPadding(false);
+            scrimPaint.setColor(Color.argb(90, 0, 0, 0));
+            framePaint.setStyle(Paint.Style.STROKE);
+            framePaint.setStrokeWidth(host.dp(2));
+            framePaint.setColor(host.accentColor());
+            handlePaint.setStyle(Paint.Style.FILL);
+            handlePaint.setColor(host.accentColor());
+            handleStroke.setStyle(Paint.Style.STROKE);
+            handleStroke.setStrokeWidth(host.dp(2));
+            handleStroke.setColor(Color.WHITE);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            canvas.drawRect(0, 0, w, resizeFrameT, scrimPaint);
+            canvas.drawRect(0, resizeFrameB, w, h, scrimPaint);
+            canvas.drawRect(0, resizeFrameT, resizeFrameL,
+                    resizeFrameB, scrimPaint);
+            canvas.drawRect(resizeFrameR, resizeFrameT, w,
+                    resizeFrameB, scrimPaint);
+            float radius = host.dp(18);
+            rect.set(resizeFrameL, resizeFrameT, resizeFrameR,
+                    resizeFrameB);
+            canvas.drawRoundRect(rect, radius, radius, framePaint);
+            int midX = (resizeFrameL + resizeFrameR) / 2;
+            int midY = (resizeFrameT + resizeFrameB) / 2;
+            int pillLong = host.dp(24);
+            int pillThick = host.dp(6);
+            if (resizeCanW) {
+                drawHandle(canvas, resizeFrameL, midY,
+                        pillThick, pillLong);
+                drawHandle(canvas, resizeFrameR, midY,
+                        pillThick, pillLong);
+            }
+            if (resizeCanH) {
+                drawHandle(canvas, midX, resizeFrameT,
+                        pillLong, pillThick);
+                drawHandle(canvas, midX, resizeFrameB,
+                        pillLong, pillThick);
+            }
+        }
+
+        private void drawHandle(Canvas canvas, int cx, int cy,
+                int halfW, int halfH) {
+            rect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+            float r = Math.min(halfW, halfH);
+            canvas.drawRoundRect(rect, r, r, handlePaint);
+            canvas.drawRoundRect(rect, r, r, handleStroke);
+        }
+
+        @Override public boolean onInterceptTouchEvent(
+                MotionEvent ev) {
+            return true;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            return handleResizeTouch(ev);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            // Dilepas bukan lewat finish (mis. root dibangun ulang):
+            // jangan tinggalkan state resize yatim yang memblokir
+            // rebuild/gesture selamanya.
+            if (resizeOverlay == this) {
+                if (resizeSide >= 0) revertResizeDrag();
+                resizeOverlay = null;
+                resizeLabel = null;
+                resizeItem = null;
+                resizeWrapper = null;
+                resizeSide = -1;
+                widgetTouchActive = false;
+            }
+            super.onDetachedFromWindow();
+        }
     }
 
     /** Wrapper widget: ketuk diteruskan ke widget asli; tekan lama

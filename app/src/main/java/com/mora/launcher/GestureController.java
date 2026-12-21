@@ -172,6 +172,14 @@ final class GestureController {
         // Intro di atas segalanya: sentuhan hanya untuk skip,
         // tidak boleh memicu swipe/long-press beranda di belakangnya.
         if (host.isIntroOpen()) return host.superDispatchTouch(ev);
+        // Mode resize widget tarik tepi (v1.56): overlay resize yang
+        // punya seluruh sentuhan. Swipe halaman/drawer, cubit, dan
+        // tekan lama beranda tidak boleh ikut jalan, termasuk saat
+        // handle ditarik melewati ambang swipe.
+        if (host.widgetController().isResizeActive()) {
+            host.handler().removeCallbacks(longPressRunnable);
+            return host.superDispatchTouch(ev);
+        }
         // Jari kedua saat drag ikon: batalkan drag dengan aman dan
         // telan sentuhannya, supaya tidak mengetuk ikon lain /
         // meninggalkan overlay + host.isDraggingIcon() nyangkut (v1.23).

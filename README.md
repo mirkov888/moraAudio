@@ -637,3 +637,23 @@ hilang (generasi reload/kustomisasi + terapkan ulang saat
 daftar tiba), dan migrasi appCustom token pendek kini
 mengurutkan ulang daftar serta membuang cache ikon yang
 berubah. Belum diuji di HP.
+
+v1.56: Fase 2.2, resize widget tarik tepi (branch
+mora-launcher-fitur). Tekan lama widget > "Ubah ukuran
+(tarik tepi)" menampilkan bingkai dengan handle di 4 sisi
+(hanya sisi yang diizinkan resizeMode provider; widget
+tanpa resize ditolak jujur). Tarik handle: tepi snap ke
+grid beranda (kolom/baris ikon), hormati minWidth/
+minHeight, minResize, dan maxResize provider serta batas
+canvas; label pratinjau ukuran dp + sel dan haptic ringan
+tiap snap. Selama menarik hanya LayoutParams widget itu
+yang berubah (tanpa rebuild canvas); lepas = ukuran +
+posisi disimpan lalu updateAppWidgetOptions ke provider.
+Ketuk di luar bingkai atau Back = selesai, ketuk di dalam
+tidak mengetuk widget, jari kedua membatalkan tarikan,
+sentuhan handle tidak memicu swipe halaman/drawer.
+Preset ukuran lama tetap ada sebagai opsi cepat. Dari
+menu Settings, widget di halaman lain dibuka halamannya
+dulu. Kunci desktop tetap mengunci. Tidak ada preferensi
+baru, BACKUP_KEYS dan Rust tidak berubah. Belum diuji
+di HP.

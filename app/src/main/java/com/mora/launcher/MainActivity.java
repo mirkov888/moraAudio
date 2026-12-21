@@ -715,6 +715,9 @@ public class MainActivity extends Activity
      *  ukuran baru, ikon bebas tidak tertinggal di luar layar. */
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // Rotasi mengubah koordinat canvas: akhiri mode resize
+        // (ukuran yang sudah dilepas tersimpan) sebelum rebuild.
+        if (widgetController != null) widgetController.finishResize();
         if (homeCanvas == null) return;
         homeCanvas.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View v, int l, int t, int r, int b,
@@ -4337,7 +4340,8 @@ public class MainActivity extends Activity
 
     private void rebuildHomeCanvasInternal() {
         if (homeCanvas == null || draggingIcon
-                || widgetController.isDragging()) return;
+                || widgetController.isDragging()
+                || widgetController.isResizeActive()) return;
         if (widgetController.deferRebuildIfTouch(
                 this::rebuildHomeCanvasInternal)) return;
         if (homeCanvas.getWidth() == 0) {
@@ -8179,6 +8183,7 @@ public class MainActivity extends Activity
     @Override public void toastLocked() { toastLockedInternal(); }
     @Override public int accentColor() { return currentAccentColor(); }
     @Override public FrameLayout homeCanvas() { return homeCanvas; }
+    @Override public FrameLayout rootView() { return rootView; }
     @Override public int homeCols() { return homeColsInternal(); }
     @Override public boolean showLabels() { return showLabelsInternal(); }
     @Override public int iconItemsOnPage(int page) {
@@ -8363,6 +8368,8 @@ public class MainActivity extends Activity
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        // Tekan Home mengakhiri mode resize widget dulu.
+        if (widgetController != null) widgetController.finishResize();
         if (handlePinShortcutIntent(intent)) return;
         if (introOpen) finishOpeningIntro(true);
         if (appMenuOpen) closeAppMenu();
@@ -8411,7 +8418,10 @@ public class MainActivity extends Activity
     }
 
     private void handleBack() {
-        if (introOpen) finishOpeningIntro(true);
+        if (widgetController != null
+                && widgetController.finishResize()) {
+            // Back mengakhiri mode resize widget, bukan pindah halaman.
+        } else if (introOpen) finishOpeningIntro(true);
         else if (folderOpen) closeFolder(true);
         else if (appMenuOpen) closeAppMenu();
         else if (homeMenuOpen) closeHomeMenu();
