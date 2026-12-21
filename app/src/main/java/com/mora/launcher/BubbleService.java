@@ -57,6 +57,14 @@ import java.util.List;
  *    adalah jendela freeform ROM dan minimize HOME ikut
  *    meminimize bubble lain yang terbuka.
  *
+ * v1.72 animasi ala Android 17: bubble morph membesar saat
+ * panel buka, menyusut saat minimize, snap tepi elastis
+ * (overshoot), zona X membesar + tarikan magnetik saat bubble
+ * dekat, handle/menu fade-scale. Semua ViewPropertyAnimator/
+ * ValueAnimator vsync (mengikuti refresh 120Hz), transform/
+ * alpha saja, tanpa alokasi per frame; panel tetap jendela
+ * freeform nyata lewat root, bukan gambar panel palsu.
+ *
  * Service foreground khusus supaya bubble tidak dibunuh sistem
  * saat launcher ke background; berhenti sendiri saat bubble
  * terakhir dibuang. Tanpa timer/background berkala: root hanya
@@ -204,6 +212,7 @@ public class BubbleService extends Service {
             return;
         }
         bubbles.add(b);
+        popIn(b);
         launchBubble(b);
     }
 
@@ -254,6 +263,9 @@ public class BubbleService extends Service {
         view.setOnTouchListener((v, ev) -> {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    v.animate().cancel();
+                    v.animate().scaleX(0.92f).scaleY(0.92f)
+                            .setDuration(90).start();
                     down[0] = ev.getRawX();
                     down[1] = ev.getRawY();
                     start[0] = b.lp.x;
@@ -269,8 +281,13 @@ public class BubbleService extends Service {
                         v.performHapticFeedback(
                                 android.view.HapticFeedbackConstants
                                         .LONG_PRESS);
-                        v.setScaleX(1.12f);
-                        v.setScaleY(1.12f);
+                        v.animate().cancel();
+                        v.animate().scaleX(1.14f).scaleY(1.14f)
+                                .setDuration(140)
+                                .setInterpolator(new android.view
+                                        .animation
+                                        .OvershootInterpolator(2f))
+                                .start();
                         showDismissZone();
                     }
                     if (dragged[0]) {
@@ -285,6 +302,23 @@ public class BubbleService extends Service {
                         b.lp.y = Math.max(0, Math.min(
                                 start[1] + Math.round(dy),
                                 sh - size));
+                        // Tarikan magnetik ke X: makin dekat,
+                        // bubble makin tertarik + menyusut ke
+                        // arah X seperti Android 17.
+                        if (overDismiss(b)) {
+                            int zx = sw / 2 - size / 2;
+                            int zy = sh - dp(36) - dp(36)
+                                    - size / 2;
+                            b.lp.x += Math.round(
+                                    (zx - b.lp.x) * 0.22f);
+                            b.lp.y += Math.round(
+                                    (zy - b.lp.y) * 0.22f);
+                            v.setScaleX(0.86f);
+                            v.setScaleY(0.86f);
+                        } else {
+                            v.setScaleX(1.14f);
+                            v.setScaleY(1.14f);
+                        }
                         updateView(b);
                         highlightDismiss(b);
                     }
@@ -292,8 +326,13 @@ public class BubbleService extends Service {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    v.setScaleX(1f);
-                    v.setScaleY(1f);
+                    v.animate().cancel();
+                    v.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(200)
+                            .setInterpolator(new android.view
+                                    .animation
+                                    .OvershootInterpolator(2f))
+                            .start();
                     hideDismissZone();
                     if (!dragged[0]) {
                         if (ev.getActionMasked()
@@ -310,6 +349,77 @@ public class BubbleService extends Service {
                     return false;
             }
         });
+    }
+
+
+    // ---- Animasi v1.72 (transform/alpha, vsync) ----
+
+    /** Morph membesar: bubble memantul membesar saat panel
+     *  buka, lalu menetap. OvershootInterpolator = elastis. */
+    private void morphExpand(Bubble b) {
+        if (b.view == null) return;
+        b.view.animate().cancel();
+        b.view.setScaleX(0.72f);
+        b.view.setScaleY(0.72f);
+        b.view.setAlpha(0.6f);
+        b.view.animate().scaleX(1.18f).scaleY(1.18f).alpha(1f)
+                .setDuration(220)
+                .setInterpolator(new android.view.animation
+                        .OvershootInterpolator(2.2f))
+                .withEndAction(() -> {
+                    if (b.view != null) b.view.animate()
+                            .scaleX(1f).scaleY(1f)
+                            .setDuration(160)
+                            .setInterpolator(new android.view
+                                    .animation
+                                    .DecelerateInterpolator())
+                            .start();
+                }).start();
+    }
+
+    /** Menyusut saat minimize: bubble mengecil lalu kembali
+     *  ke ukuran tepi dengan pantulan kecil. */
+    private void morphShrink(Bubble b) {
+        if (b.view == null) return;
+        b.view.animate().cancel();
+        b.view.animate().scaleX(0.68f).scaleY(0.68f)
+                .alpha(0.55f).setDuration(190)
+                .setInterpolator(new android.view.animation
+                        .AccelerateInterpolator())
+                .withEndAction(() -> {
+                    if (b.view != null) b.view.animate()
+                            .scaleX(1f).scaleY(1f).alpha(0.85f)
+                            .setDuration(260)
+                            .setInterpolator(new android.view
+                                    .animation
+                                    .OvershootInterpolator(1.8f))
+                            .start();
+                }).start();
+    }
+
+    /** Pop masuk bubble baru dari tepi. */
+    private void popIn(Bubble b) {
+        if (b.view == null) return;
+        b.view.setScaleX(0.3f);
+        b.view.setScaleY(0.3f);
+        b.view.setAlpha(0f);
+        b.view.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(340)
+                .setInterpolator(new android.view.animation
+                        .OvershootInterpolator(2.4f)).start();
+    }
+
+    /** Fade+scale masuk untuk handle/menu overlay. */
+    private void fadeScaleIn(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.setAlpha(0f);
+        v.setScaleX(0.86f);
+        v.setScaleY(0.86f);
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(200)
+                .setInterpolator(new android.view.animation
+                        .DecelerateInterpolator()).start();
     }
 
     private void updateView(Bubble b) {
@@ -329,9 +439,10 @@ public class BubbleService extends Service {
         int fromY = b.lp.y;
         android.animation.ValueAnimator anim =
                 android.animation.ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(180);
+        anim.setDuration(320);
+        // Elastis: melewati tepi sedikit lalu kembali.
         anim.setInterpolator(new android.view.animation
-                .DecelerateInterpolator());
+                .OvershootInterpolator(1.6f));
         anim.addUpdateListener(a -> {
             float f = (Float) a.getAnimatedValue();
             b.lp.x = Math.round(fromX + (targetX - fromX) * f);
@@ -384,8 +495,16 @@ public class BubbleService extends Service {
         dismissLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         dismissLp.y = dp(36);
         dismissZone = x;
+        x.setScaleX(0.4f);
+        x.setScaleY(0.4f);
+        x.setAlpha(0f);
         try { wm.addView(dismissZone, dismissLp); }
         catch (Exception ignored) { dismissZone = null; }
+        if (dismissZone != null) dismissZone.animate()
+                .scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(220)
+                .setInterpolator(new android.view.animation
+                        .OvershootInterpolator(2.4f)).start();
     }
 
     private boolean overDismiss(Bubble b) {
@@ -400,9 +519,15 @@ public class BubbleService extends Service {
 
     private void highlightDismiss(Bubble b) {
         if (dismissZone == null) return;
-        float s = overDismiss(b) ? 1.25f : 1f;
-        dismissZone.setScaleX(s);
-        dismissZone.setScaleY(s);
+        // X membesar halus saat bubble di atasnya.
+        float s = overDismiss(b) ? 1.38f : 1f;
+        if (Math.abs(dismissZone.getScaleX() - s) > 0.01f) {
+            dismissZone.animate().cancel();
+            dismissZone.animate().scaleX(s).scaleY(s)
+                    .setDuration(150)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(2f)).start();
+        }
     }
 
     private void hideDismissZone() {
@@ -414,9 +539,29 @@ public class BubbleService extends Service {
     private void removeBubble(Bubble b, boolean announce) {
         bubbles.remove(b);
         hideHandle(b);
-        try { wm.removeView(b.view); } catch (Exception ignored) { }
-        if (announce) toast("Bubble " + b.label + " dibuang");
-        if (bubbles.isEmpty()) stopSelf();
+        if (announce && b.view != null) {
+            // Menyusut hilang ke X.
+            View v = b.view;
+            v.animate().cancel();
+            v.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f)
+                    .setDuration(200)
+                    .setInterpolator(new android.view.animation
+                            .AccelerateInterpolator())
+                    .withEndAction(() -> {
+                        try { wm.removeView(v); }
+                        catch (Exception ignored) { }
+                    }).start();
+            toast("Bubble " + b.label + " dibuang");
+        } else {
+            try { wm.removeView(b.view); }
+            catch (Exception ignored) { }
+        }
+        if (bubbles.isEmpty() && !announce) stopSelf();
+        else if (bubbles.isEmpty()) {
+            handler.postDelayed(() -> {
+                if (bubbles.isEmpty()) stopSelf();
+            }, 240);
+        }
     }
 
     /** Buka jendela freeform lewat root, verifikasi dumpsys. */
@@ -457,6 +602,7 @@ public class BubbleService extends Service {
                 if ("freeform".equals(marker)) {
                     b.expanded = true;
                     updateBubbleState(b);
+                    morphExpand(b);
                     toast(b.label + " terbuka melayang · "
                             + "seret handle di atas panel, "
                             + "ketuk ikon untuk menyembunyikan");
@@ -464,6 +610,7 @@ public class BubbleService extends Service {
                 } else if ("fullscreen".equals(marker)) {
                     b.expanded = true;
                     updateBubbleState(b);
+                    morphExpand(b);
                     toast("ROM menolak freeform: " + b.label
                             + " terbuka fullscreen, bubble tetap "
                             + "di tepi");
@@ -516,6 +663,7 @@ public class BubbleService extends Service {
                     o.expanded = false;
                     hideHandle(o);
                     updateBubbleState(o);
+                    morphShrink(o);
                 }
                 toast(b.label + " disembunyikan · ketuk "
                         + "bubble untuk membuka lagi");
@@ -591,6 +739,7 @@ public class BubbleService extends Service {
         if (b.handle.getParent() == null) {
             try { wm.addView(b.handle, b.handleLp); }
             catch (Exception ignored) { }
+            fadeScaleIn(b.handle);
         } else {
             try { wm.updateViewLayout(b.handle, b.handleLp); }
             catch (Exception ignored) { }
@@ -878,6 +1027,7 @@ public class BubbleService extends Service {
         b.menu = col;
         try { wm.addView(col, lp); }
         catch (Exception e) { b.menu = null; }
+        if (b.menu != null) fadeScaleIn(col);
     }
 
     private void hideMenu(Bubble b) {
