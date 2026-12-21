@@ -66,6 +66,13 @@ import java.util.List;
  * alpha saja, tanpa alokasi per frame; panel tetap jendela
  * freeform nyata lewat root, bukan gambar panel palsu.
  *
+ * v1.75: tumpukan tepi = SATU window overlay container
+ * berisi semua bubble + badge plus. Drag menggerakkan satu
+ * window saja per frame vsync, jadi semua ikon mengikuti
+ * bersama real-time (sebelumnya tiap bubble window sendiri
+ * dan hanya yang diseret yang bergerak) dan tanpa IPC
+ * WindowManager berulang yang bikin lag di 120Hz.
+ *
  * Service foreground khusus supaya bubble tidak dibunuh sistem
  * saat launcher ke background; berhenti sendiri saat bubble
  * terakhir dibuang. Tanpa timer/background berkala: root hanya
@@ -117,7 +124,12 @@ public class BubbleService extends Service {
     // jadi 1 tumpukan, plus badge untuk tambah bubble.
     private int stackX = -1, stackY = -1;
     private View plusView;
-    private WindowManager.LayoutParams plusLp;
+    // v1.75 container tumpukan: satu window untuk semua
+    // bubble tepi + badge plus.
+    private FrameLayout stackView;
+    private WindowManager.LayoutParams stackLp;
+    private android.animation.ValueAnimator stackAnimator;
+    private float dismissScaleTarget = 1f;
     private View outlineView;
     private WindowManager.LayoutParams outlineLp;
     private boolean bubbleFramePending;
@@ -249,14 +261,17 @@ public class BubbleService extends Service {
         }
         b.lp.x = stackX;
         b.lp.y = stackY;
-        try {
-            wm.addView(b.view, b.lp);
-        } catch (Exception e) {
-            toast("Bubble tidak bisa ditampilkan");
-            if (bubbles.isEmpty()) stopSelf();
-            return;
-        }
         bubbles.add(b);
+        if (!edgeHidden) {
+            layoutStack(false);
+            if (stackView == null
+                    || stackView.getParent() == null) {
+                bubbles.remove(b);
+                toast("Bubble tidak bisa ditampilkan");
+                if (bubbles.isEmpty()) stopSelf();
+                return;
+            }
+        }
         popIn(b);
         launchBubble(b);
     }
@@ -308,13 +323,31 @@ public class BubbleService extends Service {
         view.setOnTouchListener((v, ev) -> {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    v.animate().cancel();
-                    v.animate().scaleX(0.92f).scaleY(0.92f)
-                            .setDuration(90).start();
+                    // Batalkan snap/gather yang jalan supaya
+                    // tumpukan langsung mengikuti jari.
+                    if (stackAnimator != null) {
+                        stackAnimator.cancel();
+                        stackAnimator = null;
+                    }
+                    for (Bubble o : bubbles) {
+                        if (o.view != null) {
+                            o.view.animate().cancel();
+                            o.view.setTranslationX(0f);
+                            o.view.setTranslationY(0f);
+                        }
+                    }
+                    if (stackView != null) {
+                        stackView.animate().cancel();
+                        stackView.animate().scaleX(0.94f)
+                                .scaleY(0.94f)
+                                .setDuration(90).start();
+                    }
                     down[0] = ev.getRawX();
                     down[1] = ev.getRawY();
-                    start[0] = b.lp.x;
-                    start[1] = b.lp.y;
+                    // Jangkar tumpukan, bukan posisi bubble ini:
+                    // semua ikon bergerak bersama (v1.75).
+                    start[0] = stackX;
+                    start[1] = stackY;
                     dragged[0] = false;
                     return true;
                 case MotionEvent.ACTION_MOVE: {
@@ -327,56 +360,68 @@ public class BubbleService extends Service {
                         v.performHapticFeedback(
                                 android.view.HapticFeedbackConstants
                                         .LONG_PRESS);
-                        v.animate().cancel();
-                        v.animate().scaleX(1.14f).scaleY(1.14f)
-                                .setDuration(140)
-                                .setInterpolator(new android.view
-                                        .animation
-                                        .OvershootInterpolator(2f))
-                                .start();
+                        if (stackView != null) {
+                            stackView.animate().cancel();
+                            stackView.animate().scaleX(1.1f)
+                                    .scaleY(1.1f)
+                                    .setDuration(140)
+                                    .setInterpolator(new android.view
+                                            .animation
+                                            .OvershootInterpolator(2f))
+                                    .start();
+                        }
                         showDismissZone();
                     }
                     if (dragged[0]) {
                         int sw = screenW;
                         int sh = screenH;
                         int size = bubbleSizePx;
-                        b.lp.x = Math.max(0, Math.min(
+                        // Jangkar tumpukan mengikuti jari 1:1;
+                        // semua ikon di container ikut karena
+                        // yang pindah satu window saja.
+                        stackX = Math.max(0, Math.min(
                                 start[0] + Math.round(dx),
                                 sw - size));
-                        b.lp.y = Math.max(0, Math.min(
+                        stackY = Math.max(0, Math.min(
                                 start[1] + Math.round(dy),
                                 sh - size));
+                        syncStackLogical();
                         // Tarikan magnetik ke X: makin dekat,
-                        // bubble makin tertarik + menyusut ke
-                        // arah X seperti Android 17.
+                        // tumpukan makin tertarik + menyusut
+                        // ke arah X seperti Android 17.
                         if (overDismiss(b)) {
                             int zx = sw / 2 - size / 2;
                             int zy = sh - dp(36) - dp(36)
                                     - size / 2;
-                            b.lp.x += Math.round(
+                            stackX += Math.round(
                                     (zx - b.lp.x) * 0.22f);
-                            b.lp.y += Math.round(
+                            stackY += Math.round(
                                     (zy - b.lp.y) * 0.22f);
-                            v.setScaleX(0.86f);
-                            v.setScaleY(0.86f);
-                        } else {
-                            v.setScaleX(1.14f);
-                            v.setScaleY(1.14f);
+                            syncStackLogical();
+                            if (stackView != null) {
+                                stackView.setScaleX(0.9f);
+                                stackView.setScaleY(0.9f);
+                            }
+                        } else if (stackView != null) {
+                            stackView.setScaleX(1.1f);
+                            stackView.setScaleY(1.1f);
                         }
-                        scheduleBubbleFrame(b);
+                        scheduleStackFrame();
                         highlightDismiss(b);
                     }
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    v.animate().cancel();
-                    v.animate().scaleX(1f).scaleY(1f)
-                            .setDuration(200)
-                            .setInterpolator(new android.view
-                                    .animation
-                                    .OvershootInterpolator(2f))
-                            .start();
+                    if (stackView != null) {
+                        stackView.animate().cancel();
+                        stackView.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(200)
+                                .setInterpolator(new android.view
+                                        .animation
+                                        .OvershootInterpolator(2f))
+                                .start();
+                    }
                     hideDismissZone();
                     if (!dragged[0]) {
                         if (ev.getActionMasked()
@@ -466,93 +511,211 @@ public class BubbleService extends Service {
                         .DecelerateInterpolator()).start();
     }
 
-    private void updateView(Bubble b) {
-        try { wm.updateViewLayout(b.view, b.lp); }
-        catch (Exception ignored) { }
+    // ---- Container tumpukan tepi (v1.75) ----
+    // Satu window overlay berisi semua bubble + badge plus.
+    // stackX/stackY = posisi logis bubble teratas; bubble
+    // lain offset diagonal kecil ke arah tengah layar.
+    // Drag/snap hanya menggerakkan container ini, jadi
+    // semua ikon mengikuti bersama real-time dengan satu
+    // updateViewLayout per frame vsync (120Hz), bukan satu
+    // IPC WindowManager per bubble per MOVE.
+
+    private int stackPad() { return dp(14); }
+
+    private boolean stackRight() {
+        return stackX + bubbleSizePx / 2 >= screenW / 2;
     }
 
-    private void snapToEdge(Bubble b) {
-        int size = bubbleSizePx;
-        int targetX = b.lp.x + size / 2 < screenW / 2
-                ? dp(6) : screenW - size - dp(6);
-        int targetY = Math.max(dp(48),
-                Math.min(b.lp.y, screenH - size - dp(48)));
-        int fromX = b.lp.x;
-        int fromY = b.lp.y;
-        android.animation.ValueAnimator anim =
-                android.animation.ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(320);
-        // Elastis: melewati tepi sedikit lalu kembali.
-        anim.setInterpolator(new android.view.animation
-                .OvershootInterpolator(1.6f));
-        anim.addUpdateListener(a -> {
-            float f = (Float) a.getAnimatedValue();
-            b.lp.x = Math.round(fromX + (targetX - fromX) * f);
-            b.lp.y = Math.round(fromY + (targetY - fromY) * f);
-            updateView(b);
-        });
-        anim.addListener(new android.animation
-                .AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(
-                    android.animation.Animator a) {
-                stackX = targetX; stackY = targetY;
-                restackEdge(true);
-            }
-        });
-        anim.start();
+    /** Posisi logis tiap bubble dari jangkar tumpukan. */
+    private void syncStackLogical() {
+        boolean right = stackRight();
+        int n = bubbles.size();
+        for (int i = 0; i < n; i++) {
+            Bubble o = bubbles.get(i);
+            if (o.lp == null) continue;
+            int depth = n - 1 - i;
+            o.lp.x = stackX + (right ? -1 : 1) * depth * dp(4);
+            o.lp.y = stackY + depth * dp(4);
+        }
     }
 
-    /** Semua bubble tepi bergabung 1 tumpukan: posisi sama
-     *  dengan offset diagonal kecil, terbaru paling atas.
-     *  Plus badge jelas di pojok tumpukan. */
-    private void restackEdge(boolean animate) {
+    private void ensureStackView() {
+        if (stackView != null) return;
+        stackView = new FrameLayout(this);
+        // Anak boleh menggambar melewati batasnya sendiri
+        // (skala morph/shadow) tanpa terpotong container.
+        stackView.setClipChildren(false);
+        stackView.setClipToPadding(false);
+        stackLp = new WindowManager.LayoutParams(
+                bubbleSizePx, bubbleSizePx,
+                Build.VERSION.SDK_INT >= 26
+                        ? WindowManager.LayoutParams
+                                .TYPE_APPLICATION_OVERLAY
+                        : WindowManager.LayoutParams.TYPE_PHONE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams
+                                .FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams
+                                .FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        stackLp.gravity = Gravity.TOP | Gravity.START;
+    }
+
+    /** Tata container + anak-anaknya dari stackX/stackY.
+     *  gather=true: anak meluncur dari posisi logis lama ke
+     *  slot tumpukan (transform saja, tanpa IPC tambahan). */
+    private void layoutStack(boolean gather) {
         if (edgeHidden || bubbles.isEmpty()) return;
         refreshMetrics();
+        ensureStackView();
         int size = bubbleSizePx;
+        int pad = stackPad();
         if (stackX < 0) stackX = screenW - size - dp(6);
         if (stackY < 0) stackY = dp(140);
         stackX = Math.max(dp(6),
                 Math.min(stackX, screenW - size - dp(6)));
         stackY = Math.max(dp(48),
                 Math.min(stackY, screenH - size - dp(48)));
-        boolean right = stackX + size / 2 >= screenW / 2;
+        boolean right = stackRight();
         int n = bubbles.size();
+        int maxDepth = Math.max(0, n - 1);
+        int off = maxDepth * dp(4);
+        // Posisi logis lama untuk animasi berkumpul.
+        int[] oldX = new int[n];
+        int[] oldY = new int[n];
         for (int i = 0; i < n; i++) {
             Bubble o = bubbles.get(i);
-            if (o.removed || o.view == null || o.lp == null) continue;
+            oldX[i] = o.lp != null ? o.lp.x : stackX;
+            oldY[i] = o.lp != null ? o.lp.y : stackY;
+        }
+        syncStackLogical();
+        stackLp.width = pad * 2 + size + off;
+        stackLp.height = pad * 2 + size + off;
+        stackLp.x = stackX - pad - (right ? off : 0);
+        stackLp.y = stackY - pad;
+        for (int i = 0; i < n; i++) {
+            Bubble o = bubbles.get(i);
+            if (o.removed || o.view == null) continue;
             int depth = n - 1 - i;
-            int tx = stackX + (right ? -1 : 1) * depth * dp(4);
-            int ty = stackY + depth * dp(4);
-            if (o.view.getParent() == null) {
-                try { wm.addView(o.view, o.lp); }
-                catch (Exception ignored) { }
-            }
-            if (animate && (o.lp.x != tx || o.lp.y != ty)) {
-                int fx = o.lp.x, fy = o.lp.y;
-                android.animation.ValueAnimator a =
-                        android.animation.ValueAnimator
-                                .ofFloat(0f, 1f);
-                a.setDuration(300);
-                a.setInterpolator(new android.view.animation
-                        .DecelerateInterpolator(1.6f));
-                a.addUpdateListener(v -> {
-                    float f = (Float) v.getAnimatedValue();
-                    o.lp.x = Math.round(fx + (tx - fx) * f);
-                    o.lp.y = Math.round(fy + (ty - fy) * f);
-                    updateView(o);
-                    positionPlus();
-                });
-                a.start();
+            FrameLayout.LayoutParams clp =
+                    new FrameLayout.LayoutParams(size, size);
+            clp.leftMargin = pad + (right
+                    ? (maxDepth - depth) * dp(4)
+                    : depth * dp(4));
+            clp.topMargin = pad + depth * dp(4);
+            if (o.view.getParent() != stackView) {
+                if (o.view.getParent() instanceof android.view
+                        .ViewGroup) {
+                    ((android.view.ViewGroup) o.view.getParent())
+                            .removeView(o.view);
+                }
+                stackView.addView(o.view, clp);
             } else {
-                o.lp.x = tx; o.lp.y = ty;
-                updateView(o);
+                o.view.setLayoutParams(clp);
+            }
+            // Urutan gambar: tertua di bawah, terbaru di atas.
+            stackView.bringChildToFront(o.view);
+            if (gather) {
+                float tx = oldX[i] - o.lp.x;
+                float ty = oldY[i] - o.lp.y;
+                if (tx != 0f || ty != 0f) {
+                    o.view.animate().cancel();
+                    o.view.setTranslationX(tx);
+                    o.view.setTranslationY(ty);
+                    o.view.animate().translationX(0f)
+                            .translationY(0f)
+                            .setDuration(300)
+                            .setInterpolator(new android.view
+                                    .animation
+                                    .DecelerateInterpolator(1.6f))
+                            .start();
+                }
             }
         }
         showPlus();
+        if (plusView != null) {
+            stackView.bringChildToFront(plusView);
+        }
+        if (stackView.getParent() == null) {
+            try { wm.addView(stackView, stackLp); }
+            catch (Exception ignored) { }
+        } else {
+            try { wm.updateViewLayout(stackView, stackLp); }
+            catch (Exception ignored) { }
+        }
+    }
+
+    /** Pindahkan container mengikuti stackX/stackY sekarang
+     *  (jalur drag/snap: satu update window saja). */
+    private void moveStackWindow() {
+        if (stackView == null || stackLp == null
+                || stackView.getParent() == null) return;
+        int pad = stackPad();
+        int off = Math.max(0, bubbles.size() - 1) * dp(4);
+        stackLp.x = stackX - pad - (stackRight() ? off : 0);
+        stackLp.y = stackY - pad;
+        try { wm.updateViewLayout(stackView, stackLp); }
+        catch (Exception ignored) { }
+    }
+
+    private void hideStackWindow() {
+        if (stackAnimator != null) {
+            stackAnimator.cancel();
+            stackAnimator = null;
+        }
+        if (stackView != null && stackView.getParent() != null) {
+            try { wm.removeView(stackView); }
+            catch (Exception ignored) { }
+        }
+    }
+
+    private void snapToEdge(Bubble b) {
+        int size = bubbleSizePx;
+        int targetX = stackX + size / 2 < screenW / 2
+                ? dp(6) : screenW - size - dp(6);
+        int targetY = Math.max(dp(48),
+                Math.min(stackY, screenH - size - dp(48)));
+        int fromX = stackX;
+        int fromY = stackY;
+        if (stackAnimator != null) stackAnimator.cancel();
+        android.animation.ValueAnimator anim =
+                android.animation.ValueAnimator.ofFloat(0f, 1f);
+        stackAnimator = anim;
+        anim.setDuration(320);
+        // Elastis: melewati tepi sedikit lalu kembali.
+        anim.setInterpolator(new android.view.animation
+                .OvershootInterpolator(1.6f));
+        anim.addUpdateListener(a -> {
+            float f = (Float) a.getAnimatedValue();
+            stackX = Math.round(fromX + (targetX - fromX) * f);
+            stackY = Math.round(fromY + (targetY - fromY) * f);
+            syncStackLogical();
+            moveStackWindow();
+        });
+        anim.addListener(new android.animation
+                .AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(
+                    android.animation.Animator a) {
+                if (stackAnimator == a) stackAnimator = null;
+                stackX = targetX; stackY = targetY;
+                layoutStack(false);
+            }
+            @Override public void onAnimationCancel(
+                    android.animation.Animator a) {
+                if (stackAnimator == a) stackAnimator = null;
+            }
+        });
+        anim.start();
+    }
+
+    /** Semua bubble tepi bergabung 1 tumpukan. */
+    private void restackEdge(boolean animate) {
+        layoutStack(animate);
     }
 
     private void showPlus() {
         if (edgeHidden || bubbles.isEmpty()) return;
+        ensureStackView();
         if (plusView == null) {
             TextView t = new TextView(this);
             t.setText("+");
@@ -575,44 +738,37 @@ public class BubbleService extends Service {
                 toast("Tekan lama aplikasi lalu Bubble");
             });
             plusView = t;
-            int sz = dp(30);
-            plusLp = new WindowManager.LayoutParams(sz, sz,
-                    Build.VERSION.SDK_INT >= 26
-                            ? WindowManager.LayoutParams
-                                    .TYPE_APPLICATION_OVERLAY
-                            : WindowManager.LayoutParams.TYPE_PHONE,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams
-                                    .FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT);
-            plusLp.gravity = Gravity.TOP | Gravity.START;
         }
-        positionPlus();
-        if (plusView.getParent() == null) {
-            try { wm.addView(plusView, plusLp); }
-            catch (Exception ignored) { }
+        int sz = dp(30);
+        int pad = stackPad();
+        int off = Math.max(0, bubbles.size() - 1) * dp(4);
+        FrameLayout.LayoutParams clp =
+                new FrameLayout.LayoutParams(sz, sz);
+        // Pojok atas tumpukan, sisi menghadap tengah layar.
+        clp.leftMargin = stackRight()
+                ? pad + off - dp(10)
+                : pad + bubbleSizePx - dp(20);
+        clp.topMargin = pad - dp(10);
+        if (plusView.getParent() != stackView) {
+            if (plusView.getParent() instanceof android.view
+                    .ViewGroup) {
+                ((android.view.ViewGroup) plusView.getParent())
+                        .removeView(plusView);
+            }
+            stackView.addView(plusView, clp);
             fadeScaleIn(plusView);
+        } else {
+            plusView.setLayoutParams(clp);
         }
-    }
-
-    private void positionPlus() {
-        if (plusView == null || plusLp == null) return;
-        boolean right = stackX + bubbleSizePx / 2 >= screenW / 2;
-        plusLp.x = right ? stackX - dp(10)
-                : stackX + bubbleSizePx - dp(20);
-        plusLp.y = stackY - dp(10);
-        if (plusView.getParent() != null) {
-            try { wm.updateViewLayout(plusView, plusLp); }
-            catch (Exception ignored) { }
-        }
+        plusView.setVisibility(View.VISIBLE);
     }
 
     private void hidePlus() {
-        if (plusView != null && plusView.getParent() != null) {
-            try { wm.removeView(plusView); }
-            catch (Exception ignored) { }
+        if (plusView != null) {
+            plusView.setVisibility(View.GONE);
         }
     }
+
 
     /** Angkat bubble ke lapisan teratas overlay (v1.69): jendela
      *  freeform yang baru muncul bisa menutupi bubble sehingga
@@ -629,10 +785,11 @@ public class BubbleService extends Service {
                     wm.addView(barView, barLp);
                 } catch (Exception ignored) { }
             }
-        } else {
+        } else if (stackView != null
+                && stackView.getParent() != null) {
             try {
-                wm.removeView(b.view);
-                wm.addView(b.view, b.lp);
+                wm.removeView(stackView);
+                wm.addView(stackView, stackLp);
             } catch (Exception ignored) { }
         }
         if (b.handle != null && b.expanded
@@ -691,14 +848,16 @@ public class BubbleService extends Service {
         return dx * dx + dy * dy < r * r;
     }
 
-    /** Coalesce updateViewLayout bubble: maks sekali per frame
-     *  vsync, MOVE sentuh 120Hz+ tidak menumpuk IPC WindowManager. */
-    private void scheduleBubbleFrame(Bubble b) {
+    /** Coalesce updateViewLayout container: maks sekali per
+     *  frame vsync, MOVE sentuh 120Hz+ tidak menumpuk IPC
+     *  WindowManager. Callback membaca stackX/stackY
+     *  terbaru, jadi tidak ada posisi basi yang tertinggal. */
+    private void scheduleStackFrame() {
         if (bubbleFramePending) return;
         bubbleFramePending = true;
         Choreographer.getInstance().postFrameCallback(t -> {
             bubbleFramePending = false;
-            if (!b.removed && !edgeHidden) updateView(b);
+            if (!edgeHidden) moveStackWindow();
         });
     }
 
@@ -706,7 +865,8 @@ public class BubbleService extends Service {
         if (dismissZone == null) return;
         // X membesar halus saat bubble di atasnya.
         float s = overDismiss(b) ? 1.38f : 1f;
-        if (Math.abs(dismissZone.getScaleX() - s) > 0.01f) {
+        if (dismissScaleTarget != s) {
+            dismissScaleTarget = s;
             dismissZone.animate().cancel();
             dismissZone.animate().scaleX(s).scaleY(s)
                     .setDuration(150)
@@ -716,6 +876,7 @@ public class BubbleService extends Service {
     }
 
     private void hideDismissZone() {
+        dismissScaleTarget = 1f;
         if (dismissZone == null) return;
         try { wm.removeView(dismissZone); } catch (Exception ignored) { }
         dismissZone = null;
@@ -741,18 +902,24 @@ public class BubbleService extends Service {
                     .setInterpolator(new android.view.animation
                             .AccelerateInterpolator())
                     .withEndAction(() -> {
-                        try { wm.removeView(v); }
-                        catch (Exception ignored) { }
+                        if (stackView != null) {
+                            stackView.removeView(v);
+                        }
+                        if (!bubbles.isEmpty() && !edgeHidden) {
+                            layoutStack(true);
+                        }
                     }).start();
             toast("Bubble " + b.label + " dibuang");
         } else {
-            try { wm.removeView(b.view); }
-            catch (Exception ignored) { }
+            if (stackView != null) stackView.removeView(b.view);
+            if (!bubbles.isEmpty() && !edgeHidden) {
+                layoutStack(true);
+            }
         }
-        if (!bubbles.isEmpty() && !edgeHidden) {
-            handler.postDelayed(() -> restackEdge(true), 220);
+        if (bubbles.isEmpty()) {
+            hidePlus();
+            hideStackWindow();
         }
-        if (bubbles.isEmpty()) hidePlus();
         if (bubbles.isEmpty() && !announce) stopSelf();
         else if (bubbles.isEmpty()) {
             handler.postDelayed(() -> {
@@ -1330,12 +1497,7 @@ public class BubbleService extends Service {
         refreshMetrics();
         edgeHidden = true;
         hidePlus();
-        for (Bubble o : bubbles) {
-            if (o.view != null && o.view.getParent() != null) {
-                try { wm.removeView(o.view); }
-                catch (Exception ignored) { }
-            }
-        }
+        hideStackWindow();
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1618,8 +1780,8 @@ public class BubbleService extends Service {
         }
         for (Bubble b : new ArrayList<>(bubbles)) {
             hideHandle(b);
-            try { wm.removeView(b.view); } catch (Exception ignored) { }
         }
+        hideStackWindow();
         bubbles.clear();
         super.onDestroy();
     }
