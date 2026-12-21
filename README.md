@@ -469,3 +469,17 @@ input rusak: backup kunci asing/tipe salah, 12*8, 10 km ke
 mil, kategori sistem/game/sosial). Perilaku 100% sama, tidak
 ada fitur/preferensi baru, backup lama tetap bisa direstore.
 Belum diuji di HP.
+
+v1.47: Fase 0.4 tahap pertama, targetSdk/compileSdk 34 -> 35
+(branch mora-launcher-fitur). Edge-to-edge wajib target 35 sudah
+dipakai sejak lama (decorFitsSystemWindows false + padding inset
+di beranda/drawer/Statistik/Settings); kini inset displayCutout
+kiri/kanan ikut dihitung dan scrim kontras status bar dimatikan
+di API 35+. Akses media sebagian Android 14+
+(READ_MEDIA_VISUAL_USER_SELECTED) dideklarasikan dan dikenali
+pencarian file, jadi pilihan foto/video user tidak lagi dianggap
+belum izin. Predictive back TIDAK diaktifkan: di target 35 masih
+opt-in dan onBackPressed masih dipanggil; migrasi callback baru
+wajib di tahap target 36. Tidak ada fitur/preferensi baru, jadi
+BACKUP_KEYS dan Rust tidak berubah, backup lama tetap bisa
+direstore. Belum diuji di HP.

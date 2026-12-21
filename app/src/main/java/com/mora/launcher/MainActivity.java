@@ -255,6 +255,8 @@ public class MainActivity extends Activity
     private AppAdapter drawerAdapter;
     private int statusInset = 0;
     private int navInset = 0;
+    private int leftInset = 0;
+    private int rightInset = 0;
     private int imeInset = 0;
     private BroadcastReceiver pkgReceiver;
     private boolean refreshScheduled = false;
@@ -735,9 +737,13 @@ public class MainActivity extends Activity
             w.setStatusBarColor(Color.TRANSPARENT);
             w.setNavigationBarColor(Color.TRANSPARENT);
             if (Build.VERSION.SDK_INT >= 29) {
-                // Hanya navigation bar: setStatusBarContrastEnforced
-                // baru ada di API 35, compileSdk 34 tidak mengenalnya.
                 w.setNavigationBarContrastEnforced(false);
+            }
+            if (Build.VERSION.SDK_INT >= 35) {
+                // compileSdk 35 (Fase 0.4): scrim kontras status bar
+                // juga dimatikan, edge-to-edge wajib di target 35 dan
+                // wallpaper harus tembus tanpa strip gelap.
+                w.setStatusBarContrastEnforced(false);
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 w.setDecorFitsSystemWindows(false);
@@ -753,8 +759,12 @@ public class MainActivity extends Activity
     /** Padding dari inset sistem: isi tidak ketutup status/gesture bar/keyboard. */
     private void applyInsets() {
         int bottom = Math.max(navInset, imeInset);
+        // Kiri/kanan ikut inset cutout/nav samping (landscape), isi
+        // tidak masuk area poni kamera; potret nilainya 0.
+        int left = leftInset + dpInternal(18);
+        int right = rightInset + dpInternal(18);
         if (home != null) {
-            home.setPadding(dpInternal(18), statusInset + dpInternal(44), dpInternal(18),
+            home.setPadding(left, statusInset + dpInternal(44), right,
                     bottom + dpInternal(14));
         }
         if (drawerController.drawerView() != null) {
@@ -765,15 +775,16 @@ public class MainActivity extends Activity
             // paling bawah kepotong di tepi layar (v1.20).
             int gesture = imeInset > 0 ? bottom
                     : Math.max(bottom, dpInternal(20));
-            drawerController.drawerView().setPadding(dpInternal(14), statusInset + dpInternal(10), dpInternal(14),
+            drawerController.drawerView().setPadding(leftInset + dpInternal(14),
+                    statusInset + dpInternal(10), rightInset + dpInternal(14),
                     gesture + dpInternal(20));
         }
         if (statsContent != null) {
-            statsContent.setPadding(dpInternal(18), statusInset + dpInternal(28), dpInternal(18),
+            statsContent.setPadding(left, statusInset + dpInternal(28), right,
                     bottom + dpInternal(24));
         }
         if (settingsScreens.content() != null) {
-            settingsScreens.content().setPadding(dpInternal(18), statusInset + dpInternal(48), dpInternal(18),
+            settingsScreens.content().setPadding(left, statusInset + dpInternal(48), right,
                     bottom + dpInternal(28));
         }
     }
@@ -833,14 +844,22 @@ public class MainActivity extends Activity
         rootView = root;
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars =
-                        insets.getInsets(WindowInsets.Type.systemBars());
+                // systemBars + displayCutout: target 35 edge-to-edge
+                // wajib, poni kamera di samping (landscape) juga harus
+                // dihindari isi, bukan cuma status/gesture bar.
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout());
                 statusInset = bars.top;
                 navInset = bars.bottom;
+                leftInset = bars.left;
+                rightInset = bars.right;
                 imeInset = insets.getInsets(WindowInsets.Type.ime()).bottom;
             } else {
                 statusInset = insets.getSystemWindowInsetTop();
                 navInset = insets.getSystemWindowInsetBottom();
+                leftInset = insets.getSystemWindowInsetLeft();
+                rightInset = insets.getSystemWindowInsetRight();
                 imeInset = 0;
             }
             applyInsets();

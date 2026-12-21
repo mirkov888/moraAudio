@@ -752,9 +752,14 @@ final class DrawerController {
             }
         }
         if (host.pref("searchFiles", true)) {
+            // Akses sebagian (foto/video pilihan user, Android 14+)
+            // juga sah: query MediaStore mengembalikan pilihan itu saja,
+            // jangan tampilkan baris izin lagi seolah belum diizinkan.
             boolean mediaOk = hasPermission(Manifest.permission.READ_MEDIA_IMAGES)
                     || hasPermission(Manifest.permission.READ_MEDIA_VIDEO)
-                    || hasPermission(Manifest.permission.READ_MEDIA_AUDIO);
+                    || hasPermission(Manifest.permission.READ_MEDIA_AUDIO)
+                    || hasPermission(Manifest.permission
+                            .READ_MEDIA_VISUAL_USER_SELECTED);
             if (!mediaOk) {
                 View row = localRow("▤", "Izinkan file",
                         "Supaya foto, video, audio & unduhan ikut dicari");
