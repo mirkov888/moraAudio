@@ -61,6 +61,7 @@ final class GestureController {
         FrameLayout homeCanvas();
         LinearLayout dockRow();
         LinearLayout webSearchBar();
+        boolean hitsHomeChrome(MotionEvent ev);
         void showHomeMenu();
         void showHidden();
         /** Id folder gaya cover di titik sentuh, null bila bukan. */
@@ -85,7 +86,9 @@ final class GestureController {
             if (swipeHandled || host.drawerController().isDragging()
                     || host.isStatsDragging()
                     || host.drawerController().isOpen() || host.isStatsOpen()
-                    || host.isHomeMenuOpen() || host.isFolderOpen()) return;
+                    || host.isHomeMenuOpen() || host.isFolderOpen()
+                    || host.isAppMenuOpen() || host.isIntroOpen()
+                    || host.settingsScreens().isOpen()) return;
             longPressFired = true;
             if (host.homeView() != null) host.homeView().performHapticFeedback(
                     HapticFeedbackConstants.LONG_PRESS);
@@ -114,6 +117,7 @@ final class GestureController {
     private boolean iconGestureHasUp = false;
     private boolean iconGestureHasDown = false;
     private boolean resizeStreamSwallow = false;
+    private boolean touchStreamActive = false;
     private boolean multiActive = false;
     private boolean multiFired = false;
     private float multiSpan0 = 0f;
@@ -122,6 +126,12 @@ final class GestureController {
     /** Titik sentuh terakhir turun: jangkar menu tekan lama. */
     float downX() { return downX; }
     float downY() { return downY; }
+
+    /** Rebuild canvas/dock ditunda: jari menahan sel yang belum
+     *  jadi swipe, rebuild akan melepas target sentuh. */
+    boolean deferRebuild() {
+        return touchStreamActive && !swipeHandled && !multiActive;
+    }
 
     /** Batalkan tekan lama yang tertunda (intro tampil). */
     void cancelLongPress() {
@@ -166,6 +176,7 @@ final class GestureController {
      * ketuk dan scroll drawer tidak ikut terpicu.
      */
     private boolean hitsAppCell(MotionEvent ev) {
+        if (host.hitsHomeChrome(ev)) return true;
         int[] loc = new int[2];
         if (host.webSearchBar() != null) {
             host.webSearchBar().getLocationOnScreen(loc);
@@ -228,6 +239,24 @@ final class GestureController {
         }
         if (host.settingsScreens().isOpen() || host.isHomeMenuOpen() || host.isAppMenuOpen() || host.isFolderOpen()
                 || host.isDraggingIcon()) {
+            // Aksi gestur/pinch/tekan lama membuka overlay di
+            // tengah stream: sisa sentuhan (termasuk UP terakhir)
+            // ditelan, jangan jatuh ke sel ikon di belakangnya
+            // (launch ganda di belakang Settings/drawer/folder).
+            if ((swipeHandled || longPressFired)
+                    && ev.getActionMasked()
+                            != MotionEvent.ACTION_DOWN) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_UP
+                        || ev.getActionMasked()
+                                == MotionEvent.ACTION_CANCEL) {
+                    swipeHandled = false;
+                    longPressFired = false;
+                    multiActive = false;
+                    multiFired = false;
+                    touchStreamActive = false;
+                }
+                return true;
+            }
             return host.superDispatchTouch(ev);
         }
         switch (ev.getActionMasked()) {
@@ -258,6 +287,9 @@ final class GestureController {
                 velocityX = 0f;
                 swipeHandled = false;
                 longPressFired = false;
+                multiActive = false;
+                multiFired = false;
+                touchStreamActive = true;
                 folderSwipeId = host.folderSwipeTarget(ev);
                 String igTarget = host.drawerController().isOpen()
                         || host.isStatsOpen() ? null
@@ -539,44 +571,59 @@ final class GestureController {
                 if (host.drawerController().isScrubberActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
                 host.handler().removeCallbacks(longPressRunnable);
+                // Jari ketiga / pinch menyusul swipe yang sudah
+                // jalan: telan, jangan reset multiFired (aksi cubit
+                // bisa jalan dua kali) dan jangan mulai pinch baru.
+                if (multiActive || swipeHandled || longPressFired) {
+                    swipeHandled = true;
+                    return true;
+                }
                 if (!host.drawerController().isOpen() && !host.isStatsOpen()
                         && ev.getPointerCount() >= 2) {
                     // Gestur cubit / dua jari ala Nova di beranda.
+                    // Batalkan target sel dulu: tanpa ini timer
+                    // tekan lama drag/menu ikon tetap jalan di
+                    // tengah cubit dan UP terakhir bisa launch.
                     multiActive = true;
                     multiFired = false;
+                    swipeHandled = true;
                     multiSpan0 = (float) Math.hypot(
                             ev.getX(0) - ev.getX(1),
                             ev.getY(0) - ev.getY(1));
                     multiCentroidY0 = (ev.getY(0) + ev.getY(1)) / 2f;
+                    sendCancel(ev);
                     return true;
                 }
                 if (host.isStatsDragging()) {
                     host.settleStats(host.statsProgress()
                             > (host.statsDragWasOpen() ? 0.65f : 0.28f), 2.2f);
-                    swipeHandled = false;
+                    // Sisa stream ditelan sampai UP final: jari sisa
+                    // tidak boleh memulai drag/swipe baru dari
+                    // titik DOWN lama.
+                    swipeHandled = true;
                     return true;
                 }
                 if (host.drawerController().isDragging()) {
                     host.drawerController().settleDrawer(host.drawerController().drawerProgress()
                             > (host.drawerController().dragWasOpen() ? 0.65f : 0.28f), 2.2f);
-                    swipeHandled = false;
+                    swipeHandled = true;
                     return true;
                 }
                 break;
             case MotionEvent.ACTION_POINTER_UP:
                 if (multiActive) {
+                    // Satu jari lepas bukan akhir stream: tetap
+                    // telan sampai UP/CANCEL final.
                     multiActive = false;
-                    if (multiFired) {
-                        multiFired = false;
-                        swipeHandled = false;
-                        return true;
-                    }
+                    return true;
                 }
+                if (swipeHandled) return true;
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
                 folderSwipeId = null;
                 iconGestureKey = null;
+                touchStreamActive = false;
                 if (host.widgetController().isTouchActive()) {
                     host.widgetController().setTouchActive(false);
                     host.handler().removeCallbacks(longPressRunnable);

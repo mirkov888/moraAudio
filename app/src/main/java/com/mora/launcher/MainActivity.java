@@ -235,6 +235,10 @@ public class MainActivity extends Activity
     private Runnable undoDismissRunnable;
     private LinearLayout home, dockRow;
     private LinearLayout pageDots;
+    private TextView homeSearchPill;
+    private int pendingHomePage = -1;
+    private boolean canvasRebuildDeferred = false;
+    private boolean dockRebindDeferred = false;
     private int homePage = 0; // 0-based, maks homePages()-1 (2..8)
     private boolean pageAnimating = false;
     private FrameLayout folderOverlay;
@@ -987,6 +991,7 @@ public class MainActivity extends Activity
         });
 
         TextView searchPill = makeText("  Cari aplikasi…", 15, Color.argb(210, 255, 255, 255), false);
+        homeSearchPill = searchPill;
         searchPill.setBackground(glassInternal(110, 28));
         searchPill.setPadding(dpInternal(16), dpInternal(12), dpInternal(16), dpInternal(12));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
@@ -3885,7 +3890,14 @@ public class MainActivity extends Activity
 
     private void setHomePageInternal(int page, boolean animate) {
         page = Math.max(0, Math.min(homePagesInternal() - 1, page));
-        if (page == homePage || pageAnimating || draggingIcon) return;
+        if (draggingIcon) return;
+        if (pageAnimating) {
+            // Swipe/ketuk titik kedua saat animasi halaman:
+            // antre target terakhir, jangan dimakan diam-diam.
+            pendingHomePage = page == homePage ? -1 : page;
+            return;
+        }
+        if (page == homePage) return;
         int dir = page > homePage ? 1 : -1;
         homePage = page;
         updatePageDotsInternal();
@@ -3910,6 +3922,12 @@ public class MainActivity extends Activity
                                 pageAnimating = false;
                                 homeCanvas.setLayerType(
                                         View.LAYER_TYPE_NONE, null);
+                                int pending = pendingHomePage;
+                                pendingHomePage = -1;
+                                if (pending >= 0
+                                        && pending != homePage) {
+                                    setHomePageInternal(pending, true);
+                                }
                             }).start();
                 }).start();
     }
@@ -3925,7 +3943,8 @@ public class MainActivity extends Activity
             int page;
             try { page = Integer.parseInt(f[1]); }
             catch (NumberFormatException e) { continue; }
-            Folder folder = new Folder(f[0], f[2],
+            Folder folder = new Folder(f[0],
+                    CoreLogic.sanitizeFolderName(f[2]),
                     CoreLogic.clampPage(page));
             if (!f[3].isEmpty()) {
                 for (String pkg : f[3].split(",", -1)) {
@@ -3949,10 +3968,7 @@ public class MainActivity extends Activity
     }
 
     private static String sanitizeFolderName(String name) {
-        if (name == null) return "Folder";
-        String clean = name.replaceAll("[~;=\\r\\n]", " ").trim();
-        if (clean.isEmpty()) clean = "Folder";
-        return clean.length() > 40 ? clean.substring(0, 40).trim() : clean;
+        return CoreLogic.sanitizeFolderName(name);
     }
 
     private Folder folderById(String id) {
@@ -4032,6 +4048,7 @@ public class MainActivity extends Activity
     }
 
     private void chooseFolderApps(String folderId) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
         Folder folder = folderById(folderId);
         if (folder == null || allApps.isEmpty()) return;
         Set<String> hidden = csvSetInternal("hidden");
@@ -4052,9 +4069,21 @@ public class MainActivity extends Activity
                 .setMultiChoiceItems(labels, checked,
                         (d, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton("Simpan", (d, w) -> {
-                    int chosen = 0;
-                    for (boolean c : checked) if (c) chosen++;
-                    if (chosen > 256) {
+                    List<String> entryKeys = new ArrayList<>();
+                    List<String> checkedKeys = new ArrayList<>();
+                    for (int i = 0; i < entries.size(); i++) {
+                        entryKeys.add(entries.get(i).key);
+                        if (checked[i]) {
+                            checkedKeys.add(entries.get(i).key);
+                        }
+                    }
+                    // Anggota tersembunyi/tidak terpasang dan
+                    // urutan lama (cover) dipertahankan.
+                    java.util.LinkedHashSet<String> merged =
+                            CoreLogic.mergeFolderMembers(
+                                    folder.pkgs, entryKeys,
+                                    checkedKeys);
+                    if (merged.size() > 256) {
                         toast("Satu folder maksimal 256 aplikasi");
                         return;
                     }
@@ -4062,9 +4091,7 @@ public class MainActivity extends Activity
                     for (Folder f : list) {
                         if (!f.id.equals(folderId)) continue;
                         f.pkgs.clear();
-                        for (int i = 0; i < entries.size(); i++) {
-                            if (checked[i]) f.pkgs.add(entries.get(i).key);
-                        }
+                        f.pkgs.addAll(merged);
                     }
                     saveFolders(list);
                     refreshHomeViews();
@@ -4081,6 +4108,7 @@ public class MainActivity extends Activity
     }
 
     private void renameFolderDialog(String folderId) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
         Folder folder = folderById(folderId);
         if (folder == null) return;
         EditText input = new EditText(this);
@@ -4115,6 +4143,7 @@ public class MainActivity extends Activity
     }
 
     private void deleteFolderDialog(String folderId) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
         Folder folder = folderById(folderId);
         if (folder == null) return;
         new AlertDialog.Builder(this)
@@ -4129,10 +4158,16 @@ public class MainActivity extends Activity
                     if (dock.remove("folder_" + folderId)) {
                         putCsv("dock", dock);
                     }
-                    // Gestur ikon folder ini ikut dibuang; aksi
-                    // ikon lain yang menarget folder ini tetap ada
-                    // dan gagal jujur saat dipakai.
+                    // Gestur ikon folder ini ikut dibuang, posisi
+                    // bebas token folder dibersihkan, dan aksi
+                    // ikon lain yang menarget folder ini jadi
+                    // Tidak ada (id folder tidak dipakai ulang,
+                    // targetnya pasti mati selamanya).
                     removeIconGestureRecord("folder_" + folderId);
+                    for (int p = 0; p < 8; p++) {
+                        removeHomePosition(p, "folder_" + folderId);
+                    }
+                    clearIconGestureFolderTarget(folderId);
                     if (folderOpen && folderId.equals(openFolderId)) {
                         closeFolder(true);
                     }
@@ -4273,6 +4308,88 @@ public class MainActivity extends Activity
         prefs.edit().putString("iconGestures", encoded).apply();
         iconGesturesRaw = encoded;
         iconGesturesCache = CoreLogic.parseIconGestures(encoded);
+    }
+
+    /** Aksi gestur yang menarget folder terhapus jadi none. */
+    private void clearIconGestureFolderTarget(String folderId) {
+        String target = "folder:" + folderId;
+        java.util.Map<String, CoreLogic.IconGesture> map =
+                iconGestureMap();
+        boolean changed = false;
+        java.util.Iterator<CoreLogic.IconGesture> it =
+                map.values().iterator();
+        while (it.hasNext()) {
+            CoreLogic.IconGesture g = it.next();
+            if (target.equals(g.up)) { g.up = "none"; changed = true; }
+            if (target.equals(g.down)) {
+                g.down = "none";
+                changed = true;
+            }
+            if (g.isEmpty()) it.remove();
+        }
+        if (!changed) return;
+        String encoded = CoreLogic.encodeIconGestures(map);
+        prefs.edit().putString("iconGestures", encoded).apply();
+        iconGesturesRaw = encoded;
+        iconGesturesCache = CoreLogic.parseIconGestures(encoded);
+    }
+
+    /**
+     * Sesudah restore: buang referensi folder yatim (token dock,
+     * posisi bebas, kunci/target gestur ikon) yang foldernya tidak
+     * ada di data folders hasil restore. Tanpa ini token yatim
+     * tidak tampil, tidak punya UI untuk dilepas, tapi tetap
+     * memakan slot dock dan ikut export berikutnya.
+     */
+    private void pruneOrphanFolderRefs() {
+        Set<String> folderIds = new HashSet<>();
+        for (Folder f : loadFolders()) folderIds.add(f.id);
+        Set<String> dock = csvSetInternal("dock");
+        boolean dockChanged = dock.removeIf(t ->
+                CoreLogic.isFolderToken(t)
+                        && !folderIds.contains(t.substring(7)));
+        if (dockChanged) putCsv("dock", dock);
+        for (int p = 0; p < 8; p++) {
+            for (String token
+                    : new ArrayList<>(homePositions(p).keySet())) {
+                if (CoreLogic.isFolderToken(token)
+                        && !folderIds.contains(token.substring(7))) {
+                    removeHomePosition(p, token);
+                }
+            }
+        }
+        java.util.Map<String, CoreLogic.IconGesture> map =
+                iconGestureMap();
+        boolean changed = false;
+        java.util.Iterator<CoreLogic.IconGesture> it =
+                map.values().iterator();
+        while (it.hasNext()) {
+            CoreLogic.IconGesture g = it.next();
+            if (CoreLogic.isFolderToken(g.key)
+                    && !folderIds.contains(g.key.substring(7))) {
+                it.remove();
+                changed = true;
+                continue;
+            }
+            if (g.up.startsWith("folder:")
+                    && !folderIds.contains(g.up.substring(7))) {
+                g.up = "none";
+                changed = true;
+            }
+            if (g.down.startsWith("folder:")
+                    && !folderIds.contains(g.down.substring(7))) {
+                g.down = "none";
+                changed = true;
+            }
+            if (g.isEmpty()) it.remove();
+        }
+        if (changed) {
+            String encoded = CoreLogic.encodeIconGestures(map);
+            prefs.edit().putString("iconGestures", encoded).apply();
+            iconGesturesRaw = encoded;
+            iconGesturesCache =
+                    CoreLogic.parseIconGestures(encoded);
+        }
     }
 
     /** Label aksi gestur ikon untuk dialog. */
@@ -4560,15 +4677,13 @@ public class MainActivity extends Activity
     }
 
     /**
-     * Ikon beranda/dock beraksi di titik sentuh untuk arbitrase
-     * GestureController. Sel teratas (terakhir ditambah) menang
-     * bila ikon bebas bertumpuk.
+     * Sel beranda/dock teratas di titik sentuh, null bila tidak
+     * ada. Satu arbitrase untuk gestur ikon + swipe folder:
+     * sel teratas yang bukan target memblokir sel di bawahnya
+     * (ikon bebas/shortcut/widget menimpa folder tidak boleh
+     * memicu gestur milik sel di bawah).
      */
-    @Override public String iconGestureTarget(MotionEvent ev) {
-        if (drawerController.isOpen() || statsOpen || folderOpen
-                || homeMenuOpen || appMenuOpen || draggingIcon) {
-            return null;
-        }
+    private View topHomeCellAt(MotionEvent ev) {
         int[] loc = new int[2];
         ViewGroup[] groups = {dockRow, homeCanvas};
         for (ViewGroup group : groups) {
@@ -4577,35 +4692,47 @@ public class MainActivity extends Activity
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
                 View child = group.getChildAt(i);
                 if (child.getVisibility() != View.VISIBLE
-                        || child.getWidth() == 0) continue;
-                String key = null;
-                Object tag = child.getTag();
-                if (tag instanceof Holder
-                        && ((Holder) tag).entry != null
-                        && ((Holder) tag).gestureSurface) {
-                    key = ((Holder) tag).entry.key;
-                } else if (tag instanceof String
-                        && ((String) tag).startsWith("folder:")) {
-                    key = "folder_" + ((String) tag).substring(7);
-                }
-                if (key == null) continue;
+                        || child.getWidth() == 0
+                        || child.getHeight() == 0) continue;
                 child.getLocationOnScreen(loc);
                 float x = ev.getRawX(), y = ev.getRawY();
-                if (x < loc[0] || x >= loc[0] + child.getWidth()
-                        || y < loc[1]
-                        || y >= loc[1] + child.getHeight()) continue;
-                CoreLogic.IconGesture g = iconGestureFor(key);
-                if (g == null || g.isEmpty()) return null;
-                boolean hasUp = !"none".equals(g.up);
-                boolean hasDown = !"none".equals(g.down);
-                // Folder gaya cover tanpa aksi atas: swipe-up
-                // tetap milik panel folder (Fase 2.3), gestur
-                // ikon hanya mengklaim arah bawah.
-                return (hasUp && hasDown ? "B"
-                        : hasUp ? "U" : "D") + key;
+                if (x >= loc[0] && x < loc[0] + child.getWidth()
+                        && y >= loc[1]
+                        && y < loc[1] + child.getHeight()) {
+                    return child;
+                }
             }
         }
         return null;
+    }
+
+    @Override public String iconGestureTarget(MotionEvent ev) {
+        if (drawerController.isOpen() || statsOpen || folderOpen
+                || homeMenuOpen || appMenuOpen || draggingIcon) {
+            return null;
+        }
+        View child = topHomeCellAt(ev);
+        if (child == null) return null;
+        String key = null;
+        Object tag = child.getTag();
+        if (tag instanceof Holder
+                && ((Holder) tag).entry != null
+                && ((Holder) tag).gestureSurface) {
+            key = ((Holder) tag).entry.key;
+        } else if (tag instanceof String
+                && ((String) tag).startsWith("folder:")) {
+            key = "folder_" + ((String) tag).substring(7);
+        }
+        if (key == null) return null;
+        CoreLogic.IconGesture g = iconGestureFor(key);
+        if (g == null || g.isEmpty()) return null;
+        boolean hasUp = !"none".equals(g.up);
+        boolean hasDown = !"none".equals(g.down);
+        // Folder gaya cover tanpa aksi atas: swipe-up
+        // tetap milik panel folder (Fase 2.3), gestur
+        // ikon hanya mengklaim arah bawah.
+        return (hasUp && hasDown ? "B"
+                : hasUp ? "U" : "D") + key;
     }
 
     /** 0 ketuk = panel (default), 1 ketuk = aplikasi pertama. */
@@ -4647,7 +4774,14 @@ public class MainActivity extends Activity
             return;
         }
         int max = prefs.getInt("dockMax", 4);
-        if (dock.size() >= max) {
+        // Token folder yatim dibersihkan, token aplikasi basi/
+        // tersembunyi tidak memakan slot yang terlihat.
+        Set<String> folderIds = new HashSet<>();
+        for (Folder f : loadFolders()) folderIds.add(f.id);
+        dock.removeIf(t -> CoreLogic.isFolderToken(t)
+                && !folderIds.contains(t.substring(7)));
+        if (presentDockTokens(new ArrayList<>(dock)).size()
+                >= max) {
             toast("Dock penuh (maks " + max
                     + ") · lepas satu dulu atau naikkan Jumlah ikon dock");
             return;
@@ -4879,6 +5013,10 @@ public class MainActivity extends Activity
                                         handler.postDelayed(
                                                 () -> launch(e, v), 90);
                                     } else if (which == 1) {
+                                        if (lockDesktopInternal()) {
+                                            toastLockedInternal();
+                                            return;
+                                        }
                                         List<Folder> list = loadFolders();
                                         for (Folder f : list) {
                                             if (f.id.equals(folderId)) {
@@ -4980,6 +5118,21 @@ public class MainActivity extends Activity
         if (homeCanvas == null || draggingIcon
                 || widgetController.isDragging()
                 || widgetController.isResizeActive()) return;
+        // Badge/ikon selesai dimuat saat jari menahan sel: rebuild
+        // melepas target sentuh (tap/tekan lama/gestur hilang).
+        // Tunda sampai stream selesai; swipe yang sudah jalan
+        // (swipeHandled) tidak ditunda.
+        if (gestureController != null
+                && gestureController.deferRebuild()) {
+            if (!canvasRebuildDeferred) {
+                canvasRebuildDeferred = true;
+                handler.postDelayed(() -> {
+                    canvasRebuildDeferred = false;
+                    rebuildHomeCanvasInternal();
+                }, 800);
+            }
+            return;
+        }
         if (widgetController.deferRebuildIfTouch(
                 this::rebuildHomeCanvasInternal)) return;
         if (homeCanvas.getWidth() == 0) {
@@ -5575,6 +5728,17 @@ public class MainActivity extends Activity
                             } catch (Exception ex) {
                                 toast("Tidak bisa mencopot " + e.label);
                             }
+                        } else if (ev.getActionMasked()
+                                == MotionEvent.ACTION_CANCEL) {
+                            // Stream dibatalkan sistem di tengah
+                            // drag: ikon kembali ke posisi asal,
+                            // posisi tengah tidak disimpan.
+                            FrameLayout.LayoutParams lp =
+                                    (FrameLayout.LayoutParams)
+                                            cell.getLayoutParams();
+                            lp.leftMargin = origMargin[0];
+                            lp.topMargin = origMargin[1];
+                            cell.setLayoutParams(lp);
                         } else {
                             FrameLayout.LayoutParams lp =
                                     (FrameLayout.LayoutParams)
@@ -5624,20 +5788,21 @@ public class MainActivity extends Activity
      * tidak ditimpa, jadi mematikan dock otomatis mengembalikan
      * dock manual persis seperti semula.
      */
-    private List<String> effectiveDockPkgs() {
-        int dockMax = prefs.getInt("dockMax", 4);
+    /**
+     * Token dock manual yang benar-benar tampil: folder yang
+     * masih ada, aplikasi terpasang (atau token paket lama tepat
+     * satu ikon), tidak tersembunyi. Kapasitas dock dihitung dari
+     * ini, bukan data mentah: token basi/yatim tidak memakan slot.
+     */
+    private Set<String> presentDockTokens(List<String> manual) {
         Set<String> hidden = csvSetInternal("hidden");
         Set<String> installed = new HashSet<>();
         for (AppEntry e : allApps) installed.add(e.key);
-        List<String> manual = new ArrayList<>(csvSetInternal("dock"));
-        // Token manual yang hadir: kunci komponen terpasang, atau
-        // token paket lama yang tepat satu ikonnya (perilaku lama).
         Set<String> folderIds = new HashSet<>();
         for (Folder f : loadFolders()) folderIds.add(f.id);
         Set<String> present = new HashSet<>();
         for (String pkg : manual) {
-            // Folder terpin manual hadir bila foldernya masih ada;
-            // folder terhapus dibuang dari dock efektif.
+            if (hidden.contains(pkg)) continue;
             if (CoreLogic.isFolderToken(pkg)) {
                 if (folderIds.contains(pkg.substring(7))) {
                     present.add(pkg);
@@ -5649,6 +5814,16 @@ public class MainActivity extends Activity
                 present.add(pkg);
             }
         }
+        return present;
+    }
+
+    private List<String> effectiveDockPkgs() {
+        int dockMax = prefs.getInt("dockMax", 4);
+        Set<String> hidden = csvSetInternal("hidden");
+        Set<String> installed = new HashSet<>();
+        for (AppEntry e : allApps) installed.add(e.key);
+        List<String> manual = new ArrayList<>(csvSetInternal("dock"));
+        Set<String> present = presentDockTokens(manual);
         boolean dockAuto = prefInternal("dockAuto", true);
         return CoreLogic.effectiveDock(manual, present, hidden, dockMax,
                 dockAuto,
@@ -5727,6 +5902,17 @@ public class MainActivity extends Activity
 
     private void rebindDockInPlace() {
         if (dockRow == null) return;
+        if (gestureController != null
+                && gestureController.deferRebuild()) {
+            if (!dockRebindDeferred) {
+                dockRebindDeferred = true;
+                handler.postDelayed(() -> {
+                    dockRebindDeferred = false;
+                    rebindDockInPlace();
+                }, 800);
+            }
+            return;
+        }
         for (int i = 0; i < dockRow.getChildCount(); i++) {
             View cell = dockRow.getChildAt(i);
             Object tag = cell.getTag();
@@ -7153,7 +7339,10 @@ public class MainActivity extends Activity
         }
         String clean = CoreLogic.sanitizeShortcutLabel(
                 label == null ? "" : label.toString());
-        return clean.isEmpty() ? sc.getId() : clean;
+        if (clean.isEmpty()) {
+            clean = CoreLogic.sanitizeShortcutLabel(sc.getId());
+        }
+        return clean.isEmpty() ? "Shortcut" : clean;
     }
 
     /** ShortcutInfo live untuk pin ini, atau null bila aplikasi
@@ -7765,6 +7954,14 @@ public class MainActivity extends Activity
                                     .withEndAction(() ->
                                             removePinnedShortcut(pin))
                                     .start();
+                        } else if (ev.getActionMasked()
+                                == MotionEvent.ACTION_CANCEL) {
+                            FrameLayout.LayoutParams lp =
+                                    (FrameLayout.LayoutParams)
+                                            cell.getLayoutParams();
+                            lp.leftMargin = origMargin[0];
+                            lp.topMargin = origMargin[1];
+                            cell.setLayoutParams(lp);
                         } else {
                             FrameLayout.LayoutParams lp =
                                     (FrameLayout.LayoutParams)
@@ -7943,23 +8140,47 @@ public class MainActivity extends Activity
                 if (dock.contains(e.key)) dock.remove(e.key);
                 else {
                     int max = prefs.getInt("dockMax", 4);
-                    // Folder manual tidak diusir diam-diam (Fase 2.3):
-                    // yang digeser keluar hanya aplikasi tertua.
-                    while (dock.size() >= max) {
+                    // Token folder yatim dibersihkan dulu; kapasitas
+                    // dari dock yang tampil, bukan data mentah.
+                    Set<String> folderIds = new HashSet<>();
+                    for (Folder f : loadFolders()) {
+                        folderIds.add(f.id);
+                    }
+                    dock.removeIf(t -> CoreLogic.isFolderToken(t)
+                            && !folderIds.contains(t.substring(7)));
+                    Set<String> present = presentDockTokens(
+                            new ArrayList<>(dock));
+                    if (present.size() > max) {
+                        // Dock mentah melebihi maks (mis. Jumlah
+                        // ikon dock diturunkan): jangan usir banyak
+                        // pin diam-diam, user lepas manual dulu.
+                        toast("Dock melebihi maks " + max
+                                + " · lepas ikon dock dulu");
+                        break;
+                    }
+                    if (present.size() == max) {
+                        // Folder manual tidak diusir (Fase 2.3):
+                        // hanya aplikasi tampil tertua, satu saja.
                         String evict = null;
                         for (String t : dock) {
-                            if (!CoreLogic.isFolderToken(t)) {
+                            if (!CoreLogic.isFolderToken(t)
+                                    && present.contains(t)) {
                                 evict = t;
                                 break;
                             }
                         }
-                        if (evict == null) break;
+                        if (evict == null) {
+                            toast("Dock penuh folder (maks " + max
+                                    + ") · lepas satu folder dulu");
+                            break;
+                        }
                         dock.remove(evict);
-                    }
-                    if (dock.size() >= max) {
-                        toast("Dock penuh folder (maks " + max
-                                + ") · lepas satu folder dulu");
-                        break;
+                        List<AppEntry> gone = entriesFor(
+                                new LinkedHashSet<>(
+                                        Arrays.asList(evict)));
+                        toast((gone.isEmpty() ? evict
+                                : gone.get(0).label)
+                                + " lepas dari dock");
                     }
                     dock.add(e.key);
                 }
@@ -8812,6 +9033,7 @@ public class MainActivity extends Activity
         // memigrasi saat daftar tiba.
         migratePageKeys();
         migrateIdentityKeys(allApps);
+        pruneOrphanFolderRefs();
         refreshCustomFromPrefs();
         // Shortcut terpin hasil restore: daftarkan lagi ke sistem
         // supaya shortcut dinamis tidak hilang (background).
@@ -9005,26 +9227,16 @@ public class MainActivity extends Activity
     @Override public String folderSwipeTarget(MotionEvent ev) {
         // Hanya gaya cover: swipe-up folder membuka panel, ketuk
         // menjalankan aplikasi pertama. Gaya panel: swipe-up
-        // tetap membuka drawer seperti sebelumnya.
+        // tetap membuka drawer seperti sebelumnya. Folder hanya
+        // klaim bila selnya memang teratas di titik sentuh.
         if (folderStyleInternal() != 1 || drawerController.isOpen()
                 || statsOpen) return null;
-        int[] loc = new int[2];
-        ViewGroup[] groups = {homeCanvas, dockRow};
-        for (ViewGroup g : groups) {
-            if (g == null || g.getVisibility() != View.VISIBLE) continue;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View child = g.getChildAt(i);
-                Object tag = child.getTag();
-                if (!(tag instanceof String)
-                        || !((String) tag).startsWith("folder:")) continue;
-                child.getLocationOnScreen(loc);
-                float x = ev.getRawX(), y = ev.getRawY();
-                if (x >= loc[0] && x < loc[0] + child.getWidth()
-                        && y >= loc[1]
-                        && y < loc[1] + child.getHeight()) {
-                    return ((String) tag).substring(7);
-                }
-            }
+        View child = topHomeCellAt(ev);
+        if (child == null) return null;
+        Object tag = child.getTag();
+        if (tag instanceof String
+                && ((String) tag).startsWith("folder:")) {
+            return ((String) tag).substring(7);
         }
         return null;
     }
@@ -9032,6 +9244,24 @@ public class MainActivity extends Activity
         openFolder(folderId);
     }
     @Override public LinearLayout webSearchBar() { return webSearchBar; }
+    @Override public boolean hitsHomeChrome(MotionEvent ev) {
+        // Glance/search pill/titik halaman punya klik sendiri:
+        // tekan lama di atasnya jangan juga membuka menu beranda.
+        int[] loc = new int[2];
+        View[] chrome = {glanceView, homeSearchPill, pageDots};
+        for (View v : chrome) {
+            if (v == null || v.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            v.getLocationOnScreen(loc);
+            float x = ev.getRawX(), y = ev.getRawY();
+            if (x >= loc[0] && x < loc[0] + v.getWidth()
+                    && y >= loc[1] && y < loc[1] + v.getHeight()) {
+                return true;
+            }
+        }
+        return false;
+    }
     @Override public void showHomeMenu() { showHomeMenuInternal(); }
     @Override public boolean superDispatchTouch(MotionEvent ev) {
         return super.dispatchTouchEvent(ev);
@@ -9132,6 +9362,9 @@ public class MainActivity extends Activity
 
     @Override protected void onPause() {
         activityResumed = false;
+        if (gestureController != null) {
+            gestureController.cancelLongPress();
+        }
         handler.removeCallbacks(tickRunnable);
         // Host widget berhenti mendengar update saat launcher tidak
         // terlihat; hidup lagi di onResume.
@@ -9142,6 +9375,19 @@ public class MainActivity extends Activity
     @Override protected void onResume() {
         super.onResume();
         activityResumed = true;
+        // Animator halaman yang dibatalkan detach/power jangan
+        // mengunci swipe/titik/Back halaman selamanya.
+        if (pageAnimating) {
+            pageAnimating = false;
+            pendingHomePage = -1;
+            if (homeCanvas != null) {
+                homeCanvas.animate().cancel();
+                homeCanvas.setAlpha(1f);
+                homeCanvas.setTranslationX(0f);
+                homeCanvas.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+            rebuildHomeCanvasInternal();
+        }
         widgetController.startListening();
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.
@@ -9175,6 +9421,7 @@ public class MainActivity extends Activity
         if (appMenuOpen) closeAppMenu();
         if (homeMenuOpen) closeHomeMenu();
         if (folderOpen) closeFolder(false);
+        pendingHomePage = -1;
         if (homePage != 0) {
             homePage = 0;
             updatePageDotsInternal();

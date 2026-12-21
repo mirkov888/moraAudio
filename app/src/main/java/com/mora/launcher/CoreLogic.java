@@ -186,6 +186,62 @@ final class CoreLogic {
         return dy < -thresholdPx && Math.abs(dy) > Math.abs(dx) * 1.15f;
     }
 
+    /**
+     * Nama folder aman backup: karakter pemisah format dan semua
+     * karakter kontrol (termasuk tab hasil paste) jadi spasi,
+     * maks 40 char tanpa memotong pasangan surrogate. Tanpa ini
+     * backup hasil export sendiri ditolak validator restore.
+     */
+    static String sanitizeFolderName(String name) {
+        if (name == null) return "Folder";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            sb.append(c == '~' || c == ';' || c == '='
+                    || Character.isISOControl(c) ? ' ' : c);
+        }
+        String clean = sb.toString().trim();
+        if (clean.isEmpty()) clean = "Folder";
+        if (clean.length() > 40) {
+            clean = clean.substring(0, 40);
+            if (Character.isHighSurrogate(
+                    clean.charAt(clean.length() - 1))) {
+                clean = clean.substring(0, clean.length() - 1);
+            }
+            clean = clean.trim();
+            if (clean.isEmpty()) clean = "Folder";
+        }
+        return clean;
+    }
+
+    /**
+     * Hasil edit isi folder: urutan lama dipertahankan (aplikasi
+     * pertama gaya cover tidak berubah jadi alfabetis), anggota
+     * lama yang tidak ada di daftar pilihan (tersembunyi / sedang
+     * dicopot) tidak dibuang, pilihan baru ditambah di akhir
+     * sesuai urutan daftar pilihan.
+     */
+    static java.util.LinkedHashSet<String> mergeFolderMembers(
+            java.util.Collection<String> oldPkgs,
+            java.util.Collection<String> entryKeys,
+            java.util.Collection<String> checkedKeys) {
+        java.util.LinkedHashSet<String> out =
+                new java.util.LinkedHashSet<>();
+        java.util.Set<String> entries =
+                new java.util.HashSet<>(entryKeys);
+        java.util.Set<String> checked =
+                new java.util.HashSet<>(checkedKeys);
+        for (String token : oldPkgs) {
+            if (!entries.contains(token) || checked.contains(token)) {
+                out.add(token);
+            }
+        }
+        for (String key : entryKeys) {
+            if (checked.contains(key)) out.add(key);
+        }
+        return out;
+    }
+
     // ---------- Resize widget tarik tepi (Fase 2.2, v1.56) ----------
 
     static final int RESIZE_LEFT = 0;
@@ -742,7 +798,11 @@ final class CoreLogic {
     }
 
     static boolean validIconGestureKey(String t) {
-        return validFolderToken(t) || validAppKeyToken(t);
+        // Token berawalan folder_ wajib folder valid, bukan lolos
+        // sebagai nama paket (folder_ / folder_<id terlalu panjang
+        // adalah record mati), sama seperti token dock.
+        if (isFolderToken(t)) return validFolderToken(t);
+        return validAppKeyToken(t);
     }
 
     static boolean validIconGestureAction(String action) {
@@ -757,7 +817,9 @@ final class CoreLogic {
                 break;
         }
         if (action.startsWith("app:")) {
-            return validAppKeyToken(action.substring(4));
+            String target = action.substring(4);
+            return !isFolderToken(target)
+                    && validAppKeyToken(target);
         }
         if (action.startsWith("folder:")) {
             return validFolderToken("folder_" + action.substring(7));

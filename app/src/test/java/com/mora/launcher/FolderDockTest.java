@@ -78,6 +78,36 @@ public class FolderDockTest {
         assertEquals(Arrays.asList("a"), dock);
     }
 
+    @Test public void namaFolderKontrolAmanBackup() {
+        // Tab/kontrol hasil paste tidak boleh membuat backup
+        // hasil export sendiri ditolak validator restore.
+        assertEquals("Chat Ku",
+                CoreLogic.sanitizeFolderName("Chat\tKu"));
+        assertEquals("Folder",
+                CoreLogic.sanitizeFolderName("\u0001\u0002"));
+        assertEquals("a b c",
+                CoreLogic.sanitizeFolderName("a~b;c"));
+        String longName = CoreLogic.sanitizeFolderName(
+                "123456789012345678901234567890123456789\uD83D\uDE00x");
+        assertTrue(longName.length() <= 40);
+        assertFalse(Character.isHighSurrogate(
+                longName.charAt(longName.length() - 1)));
+    }
+
+    @Test public void editFolderPertahankanAnggotaDanUrutan() {
+        // Anggota tersembunyi/tidak terpasang (tidak ada di daftar
+        // pilihan) dipertahankan, urutan lama menang atas
+        // alfabetis (cover), pilihan baru di akhir, yang
+        // di-uncheck dari daftar pilihan dibuang.
+        java.util.LinkedHashSet<String> merged =
+                CoreLogic.mergeFolderMembers(
+                        Arrays.asList("z.app", "hidden.app", "a.app"),
+                        Arrays.asList("a.app", "m.app", "z.app"),
+                        Arrays.asList("a.app", "m.app"));
+        assertEquals(Arrays.asList("hidden.app", "a.app", "m.app"),
+                new java.util.ArrayList<>(merged));
+    }
+
     @Test public void gayaFolderDanSwipeUp() {
         assertEquals(0, CoreLogic.folderTapAction(0, true));
         assertEquals(1, CoreLogic.folderTapAction(1, true));

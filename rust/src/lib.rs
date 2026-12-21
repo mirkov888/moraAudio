@@ -653,7 +653,9 @@ fn valid_icon_gesture_action(action: &str) -> bool {
         _ => {}
     }
     if let Some(rest) = action.strip_prefix("app:") {
-        return valid_app_key_token(rest);
+        // Token folder bukan target aplikasi (record mati).
+        return !rest.starts_with("folder_")
+            && valid_app_key_token(rest);
     }
     if let Some(rest) = action.strip_prefix("folder:") {
         return valid_folder_token(&format!("folder_{}", rest));
@@ -679,8 +681,11 @@ fn validate_icon_gestures(value: &str) -> Option<String> {
     for rec in records {
         let f: Vec<&str> = rec.split('|').collect();
         if f.len() != 3
-                || !(valid_folder_token(f[0])
-                    || valid_app_key_token(f[0]))
+                || !(if f[0].starts_with("folder_") {
+                        valid_folder_token(f[0])
+                    } else {
+                        valid_app_key_token(f[0])
+                    })
                 || !keys.insert(f[0])
                 || !valid_icon_gesture_action(f[1])
                 || !valid_icon_gesture_action(f[2])
@@ -1253,6 +1258,8 @@ mod tests {
             "# Mora Launcher backup\niconGestures=s:com.whatsapp|launcher:search|none;com.whatsapp|none|launcher:stats\n",
             "# Mora Launcher backup\niconGestures=s:com.whatsapp|shortcut:com.whatsapp:!!!:Q2hhdA|none\n",
             "# Mora Launcher backup\niconGestures=s:folder_bad-id|launcher:search|none\n",
+            "# Mora Launcher backup\niconGestures=s:folder_|launcher:search|none\n",
+            "# Mora Launcher backup\niconGestures=s:com.whatsapp|app:folder_f1|none\n",
             "# Mora Launcher backup\niconGestureDot=i:1\n",
         ] {
             assert!(validate_backup(bad).starts_with("ERR:"),

@@ -33,6 +33,12 @@ public class IconGestureTest {
                 "shortcut:com.whatsapp:!!!:Q2hhdA"));
         assertFalse(CoreLogic.validIconGestureAction(null));
         assertTrue(CoreLogic.validIconGestureKey("folder_f1"));
+        // Token folder rusak tidak lolos sebagai nama paket.
+        assertFalse(CoreLogic.validIconGestureKey("folder_"));
+        assertFalse(CoreLogic.validIconGestureKey(
+                "folder_123456789012345678901234567890123"));
+        assertFalse(CoreLogic.validIconGestureAction(
+                "app:folder_f1"));
         assertTrue(CoreLogic.validIconGestureKey(
                 "com.whatsapp/com.whatsapp.Main#0"));
         assertFalse(CoreLogic.validIconGestureKey("folder_bad-id"));

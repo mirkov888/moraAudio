@@ -713,3 +713,18 @@ token lama/bentuk pendek dimigrasi. Kunci desktop mengunci
 pengaturan gestur; folder terhapus membuang record gesturnya
 dan target yang hilang gagal jujur via toast. Belum diuji
 di HP.
+
+v1.60: patch audit v1.57-v1.59 (branch mora-launcher-fitur).
+Pinch/two-finger di atas ikon atau folder dock tidak lagi
+membuka aplikasi sendiri saat jari terakhir lepas. Kunci
+desktop kini juga mengunci hapus/edit folder dari panel.
+Edit isi folder mempertahankan urutan lama dan tidak
+membuang anggota tersembunyi/dicopot, nama folder dibersihkan
+agar backup ekspor sendiri selalu bisa direstore, dan token
+folder yatim tidak lagi makan slot dock atau lolos restore.
+Menurunkan Jumlah ikon dock lalu pin aplikasi tidak lagi
+mengusir pin lain diam-diam, swipe dari ikon yang menimpa
+folder cover tidak membuka folder di bawahnya, dan tekan
+lama glance/search pill tidak lagi memicu menu plus klik.
+Tidak ada preferensi baru, backup lama tetap bisa direstore.
+Belum diuji di HP.
