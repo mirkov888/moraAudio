@@ -106,7 +106,7 @@ final class DrawerController {
 
     private final Host host;
     private float lastDrawerProgress = -1f;
-    private LinearLayout drawer, suggestionsRow;
+    private LinearLayout drawer, suggestionsRow, drawerHeader;
     private HorizontalScrollView categoryBubblesScroll;
     private LinearLayout categoryBubblesRow;
     private LinearLayout webSuggestBox;
@@ -138,7 +138,7 @@ final class DrawerController {
     private float dragStartDy = 0f;
     private float dragBaseTranslation = 0f;
     private boolean drawerDirty = true;
-    private GradientDrawable drawerBgRef;
+    private GradientDrawable drawerBgRef, drawerHeaderBgRef;
     // Scrubber huruf drawer (Fase 1.1, v1.49): index huruf pertama
     // dihitung sekali tiap daftar berubah (applyFilter), bukan
     // per sentuhan/frame.
@@ -172,6 +172,7 @@ final class DrawerController {
     LinearLayout suggestionsRow() { return suggestionsRow; }
     GridView grid() { return drawerGrid; }
     GradientDrawable drawerBackground() { return drawerBgRef; }
+    GradientDrawable drawerHeaderBackground() { return drawerHeaderBgRef; }
     void markDirty() { drawerDirty = true; }
     void resetTab() { drawerTab = 0; }
     void hideWebSuggestions() {
@@ -402,20 +403,29 @@ final class DrawerController {
         drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // v1.78 virtualisasi drawer: header (tab/saran/All apps/
-        // hasil pencarian) tetap di atas, GridView sendiri yang
-        // scroll setinggi viewport. Sebelumnya GridView full-height
-        // di dalam ScrollView: ~110 sel ter-attach + ter-layout +
-        // ter-draw sekaligus (283 view, jank 3,56% di HP user).
-        // Sekarang AbsListView recycle: hanya sel terlihat
-        // (~28) yang ada. Perilaku berubah kecil: header tidak
-        // ikut scroll pergi, grid yang scroll di bawahnya.
+        // v1.78 virtualisasi drawer: GridView sendiri yang scroll
+        // setinggi viewport (AbsListView recycle ~28 sel, bukan
+        // ScrollView full-height ~110 sel). v1.80: header (tab/
+        // saran/All apps/hasil pencarian) overlay di atas grid
+        // dan ikut bergeser naik mengikuti scroll grid, seperti
+        // perilaku lama: ikon terpotong di bawah search bar,
+        // bukan di bawah All apps. Grid diberi padding atas
+        // setinggi header supaya baris pertama tidak tertimpa.
         LinearLayout drawerContent = new LinearLayout(host.activity());
+        drawerHeader = drawerContent;
         drawerContent.setOrientation(LinearLayout.VERTICAL);
-        drawerContent.setPadding(0, host.dp(18), 0, 0);
-        drawer.addView(drawerContent, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        drawerContent.setPadding(0, host.dp(18), 0, host.dp(4));
+        drawerHeaderBgRef = new GradientDrawable();
+        drawerHeaderBgRef.setColor(Color.rgb(19, 47, 53));
+        drawerContent.setBackground(drawerHeaderBgRef);
+        drawerContent.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) -> {
+                    int h = b - t;
+                    if (drawerGrid != null && h > 0
+                            && drawerGrid.getPaddingTop() != h) {
+                        drawerGrid.setPadding(0, h, 0, host.dp(28));
+                    }
+                });
 
         // v1.35: tab kategori drawer ala Nova (Semua/Sering/Sosial/
         // Media/Game/Sistem/Lainnya), chip bisa digeser horizontal.
@@ -489,15 +499,32 @@ final class DrawerController {
         drawerGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
         drawerGrid.setNestedScrollingEnabled(false);
         drawerGrid.setClipToPadding(false);
-        drawerGrid.setPadding(0, host.dp(8), 0, host.dp(28));
+        // Perkiraan awal tinggi header; listener layout header
+        // menyetelnya persis sesudah terukur.
+        drawerGrid.setPadding(0, host.dp(host.pref("drawerTabs", true)
+                ? 196 : 144), 0, host.dp(28));
         drawerAdapter = host.createDrawerAdapter(host.filtered());
         drawerGrid.setAdapter(drawerAdapter);
+        drawerGrid.setOnScrollListener(
+                new android.widget.AbsListView.OnScrollListener() {
+                    public void onScrollStateChanged(
+                            android.widget.AbsListView view, int state) { }
+                    public void onScroll(android.widget.AbsListView view,
+                            int firstVisible, int visible, int total) {
+                        syncDrawerHeader(firstVisible);
+                    }
+                });
         // Grid + scrubber overlay dalam satu FrameLayout setinggi
         // sisa layar; scrubber menumpang tepi grid.
         FrameLayout scrollWrap = new FrameLayout(host.activity());
         scrollWrap.addView(drawerGrid, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams headerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        headerLp.gravity = Gravity.TOP;
+        scrollWrap.addView(drawerContent, headerLp);
         scrubber = new ScrubberView();
         scrubber.setVisibility(View.GONE);
         FrameLayout.LayoutParams scrubLp = new FrameLayout.LayoutParams(
@@ -780,7 +807,33 @@ final class DrawerController {
         drawerGrid.setSelection(target);
     }
 
+    /** Header drawer mengikuti scroll grid (v1.80): bergeser
+     *  naik sejauh baris pertama, hilang sesudah lewat, supaya
+     *  ikon terpotong di bawah search bar seperti semula.
+     *  Hanya transform, tanpa layout/alokasi per frame. */
+    private void syncDrawerHeader(int firstVisible) {
+        if (drawerHeader == null || drawerGrid == null) return;
+        int headerH = drawerHeader.getHeight();
+        if (headerH <= 0) return;
+        float ty;
+        if (firstVisible >= Math.max(1, drawerGrid.getNumColumns())) {
+            ty = -headerH;
+        } else {
+            View first = drawerGrid.getChildAt(0);
+            ty = first == null ? 0f
+                    : Math.max(-headerH, Math.min(0f,
+                            first.getTop() - drawerGrid.getPaddingTop()));
+        }
+        drawerHeader.setTranslationY(ty);
+        drawerHeader.setVisibility(ty <= -headerH
+                ? View.INVISIBLE : View.VISIBLE);
+    }
+
     private void scrollDrawerTop() {
+        if (drawerHeader != null) {
+            drawerHeader.setTranslationY(0f);
+            drawerHeader.setVisibility(View.VISIBLE);
+        }
         if (drawerGrid != null) drawerGrid.setSelection(0);
     }
 

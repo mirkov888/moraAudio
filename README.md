@@ -1,3 +1,13 @@
+## v1.80
+- Fix drawer: header (tab/saran/All apps) overlay ikut
+  bergeser mengikuti scroll grid, ikon terpotong di bawah
+  search bar seperti semula, bukan di bawah All apps;
+  padding atas grid = tinggi header persis, baris pertama
+  tidak tertimpa. Virtualisasi v1.78 dipertahankan.
+- Optimasi spike dari data v1.79 (jank 2,40%, p95 9ms,
+  p99 40ms, slow UI 50, 273 view): konten Settings
+  dibersihkan saat ditutup, dibangun ulang saat dibuka.
+
 ## v1.79
 - Optimasi dari data HP v1.78 (3710 frame, jank 2,08%,
   p95 8ms, p99 32ms, slow UI 49, 149 view, buffer ikon

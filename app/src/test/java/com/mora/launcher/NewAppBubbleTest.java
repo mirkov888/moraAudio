@@ -125,21 +125,21 @@ public class NewAppBubbleTest {
                 100, 200, 900, 1600);
         assertNotNull(minS);
         assertTrue(minS.contains(
-                "am task resize 42 1080 200 1880 1600"));
+                "cmd activity task move-to-back 42"));
         assertFalse(minS.contains("keyevent"));
         assertTrue(CoreLogic.bubbleMinimizeAttemptScript(
-                "com.whatsapp", 42, 1, 1080, 2400,
+                "com.whatsapp", 42, 3, 1080, 2400,
                 100, 200, 900, 1600).contains(
-                "am task resize 42 -800 200 0 1600"));
+                "am task resize 42 1080 200 1880 1600"));
         assertTrue(CoreLogic.bubbleMinimizeAttemptScript(
                 "com.whatsapp", 42, 2, 1080, 2400,
                 100, 200, 900, 1600).contains(
-                "am task resize 42 1080 200 1081 201"));
+                "am task resize 42 1079 2399 1080 2400"));
         assertNull(CoreLogic.bubbleMinimizeAttemptScript(
                 "com.x;reboot", 42, 0, 1080, 2400,
                 0, 0, 800, 1400));
         assertNull(CoreLogic.bubbleMinimizeAttemptScript(
-                "com.whatsapp", 42, 5, 1080, 2400,
+                "com.whatsapp", 42, 8, 1080, 2400,
                 0, 0, 800, 1400));
         assertTrue(CoreLogic.bubbleBoundsHidden(
                 new int[]{42, 1080, 200, 1880, 1600},
@@ -154,6 +154,12 @@ public class NewAppBubbleTest {
                 1080, 2400));
         assertFalse(CoreLogic.bubbleBoundsHidden(
                 new int[]{42, 1079, 200, 1080, 201},
+                1080, 2400));
+        assertTrue(CoreLogic.bubbleBoundsHidden(
+                new int[]{42, 1079, 2399, 1080, 2400},
+                1080, 2400));
+        assertTrue(CoreLogic.bubbleBoundsHidden(
+                new int[]{42, 100, 200, 900, 1600, 0, 0},
                 1080, 2400));
         // Query task satu dumpsys saja.
         String q = CoreLogic.bubbleTaskScript("com.whatsapp");

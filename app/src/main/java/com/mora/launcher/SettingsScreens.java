@@ -160,6 +160,11 @@ final class SettingsScreens {
         host.refreshWallpaperBlur();
         settingsCategory = null;
         settingsPage.setVisibility(View.GONE);
+        // v1.80: konten Settings dibuang saat ditutup (dibangun
+        // ulang showSettingsList saat dibuka) supaya view
+        // terpasang tidak menumpuk di hierarki (273 view di
+        // data v1.79) dan layout/draw beranda lebih ringan.
+        if (settingsContent != null) settingsContent.removeAllViews();
         host.refreshHome();
         host.tickClock();
     }
@@ -994,7 +999,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.79 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.80 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

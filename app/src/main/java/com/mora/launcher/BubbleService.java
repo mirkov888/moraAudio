@@ -1144,7 +1144,7 @@ public class BubbleService extends Service {
                     screenH)) {
                 return; // tersembunyi total, terverifikasi
             }
-            if (attempt < 4) {
+            if (attempt < 7) {
                 minimizeTaskOffscreen(b, restore, attempt + 1);
                 return;
             }

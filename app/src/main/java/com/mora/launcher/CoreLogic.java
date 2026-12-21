@@ -288,24 +288,37 @@ final class CoreLogic {
                 || screenH <= 0 || w <= 0 || h <= 0) return null;
         int top = Math.max(0, t);
         int left = Math.max(0, l);
-        String bounds;
+        // v1.80 metode lain dulu sebelum resize offscreen
+        // yang dijepit ROM (panel terlihat di kanan):
+        // 0-1 move-to-back per-task (bila ROM mendukung),
+        // 2 panel 1px di pojok kanan-bawah (tertutup tepi),
+        // 3-7 resize keluar layar seperti v1.78.
+        String cmd;
         switch (attempt) {
-            case 0: bounds = screenW + " " + top + " "
-                    + (screenW + w) + " " + (top + h); break;
-            case 1: bounds = (-w) + " " + top + " 0 "
-                    + (top + h); break;
-            case 2: bounds = screenW + " " + top + " "
-                    + (screenW + 1) + " " + (top + 1); break;
-            case 3: bounds = left + " " + screenH + " "
-                    + (left + 1) + " " + (screenH + 1); break;
-            case 4: bounds = "-1 " + top + " 0 "
-                    + (top + 1); break;
+            case 0: cmd = "cmd activity task move-to-back "
+                    + taskId; break;
+            case 1: cmd = "am task move-to-back " + taskId; break;
+            case 2: cmd = "am task resize " + taskId + " "
+                    + (screenW - 1) + " " + (screenH - 1) + " "
+                    + screenW + " " + screenH; break;
+            case 3: cmd = "am task resize " + taskId + " "
+                    + screenW + " " + top + " " + (screenW + w)
+                    + " " + (top + h); break;
+            case 4: cmd = "am task resize " + taskId + " "
+                    + (-w) + " " + top + " 0 " + (top + h); break;
+            case 5: cmd = "am task resize " + taskId + " "
+                    + screenW + " " + top + " " + (screenW + 1)
+                    + " " + (top + 1); break;
+            case 6: cmd = "am task resize " + taskId + " "
+                    + left + " " + screenH + " " + (left + 1)
+                    + " " + (screenH + 1); break;
+            case 7: cmd = "am task resize " + taskId
+                    + " -1 " + top + " 0 " + (top + 1); break;
             default: return null;
         }
         // sleep singkat: resize async, dumpsys langsung bisa
         // membaca bounds lama dan verifikasi jadi bohong.
-        return "am task resize " + taskId + " " + bounds
-                + " >/dev/null 2>&1; sleep 0.2; " + q;
+        return cmd + " >/dev/null 2>&1; sleep 0.2; " + q;
     }
 
     /** Tersembunyi total: bounds sepenuhnya di luar layar. */
@@ -315,7 +328,12 @@ final class CoreLogic {
                 || task[3] <= task[1] || task[4] <= task[2]) {
             return false;
         }
-        return task[3] <= 0 || task[1] >= screenW
+        if (task.length > 6 && task[6] == 0) return true;
+        boolean tinyCorner = task[3] - task[1] <= 1
+                && task[4] - task[2] <= 1
+                && task[3] >= screenW - 1
+                && task[4] >= screenH - 1;
+        return tinyCorner || task[3] <= 0 || task[1] >= screenW
                 || task[4] <= 0 || task[2] >= screenH;
     }
 
@@ -332,6 +350,7 @@ final class CoreLogic {
         int taskId = -1;
         int[] bounds = null;
         int visible = -1;
+        int explicitVisible = -1;
         boolean inTask = false;
         for (String line : out.split("\n")) {
             if (line.contains("topResumedActivity")) {
@@ -369,6 +388,7 @@ final class CoreLogic {
                                 .matcher(line);
                 if (vm.find()) {
                     visible = "true".equals(vm.group(1)) ? 1 : 0;
+                    explicitVisible = visible;
                 }
             }
         }
@@ -377,10 +397,11 @@ final class CoreLogic {
                     ? new int[]{-1, 0, 0, 0, 0, 1} : null;
         }
         if (visible < 0 && topKnown) visible = topResumed ? 1 : 0;
-        int[] r = new int[6];
+        int[] r = new int[7];
         r[0] = taskId;
         if (bounds != null) System.arraycopy(bounds, 0, r, 1, 4);
         r[5] = visible;
+        r[6] = explicitVisible;
         return r;
     }
 

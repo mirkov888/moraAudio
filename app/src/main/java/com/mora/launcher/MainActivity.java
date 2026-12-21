@@ -3118,6 +3118,10 @@ public class MainActivity extends Activity
         if (drawerController.drawerBackground() != null) {
             drawerController.drawerBackground().setColor(Color.argb(alpha, 19, 47, 53));
         }
+        if (drawerController.drawerHeaderBackground() != null) {
+            drawerController.drawerHeaderBackground()
+                    .setColor(Color.argb(alpha, 19, 47, 53));
+        }
         if (statsBgRef != null) {
             statsBgRef.setColor(Color.argb(alpha, 19, 47, 53));
         }
