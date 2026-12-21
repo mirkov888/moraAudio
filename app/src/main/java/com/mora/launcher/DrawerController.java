@@ -385,11 +385,25 @@ final class DrawerController {
     private int searchScore(MainActivity.AppEntry e, String q,
                             java.util.Map<String, Integer> counts,
                             Set<String> pinned, Set<String> dock) {
-        int nativeScore = NativeCore.searchScore(e.label, e.pkg, q,
+        // Nama custom dicari, nama asli tetap bisa dicari (v1.51):
+        // skor tertinggi dari keduanya.
+        int score = searchScoreLabel(e.label, e, q, counts, pinned, dock);
+        if (e.origLabel != null && !e.origLabel.equals(e.label)) {
+            score = Math.max(score,
+                    searchScoreLabel(e.origLabel, e, q, counts, pinned, dock));
+        }
+        return score;
+    }
+
+    private int searchScoreLabel(String label, MainActivity.AppEntry e,
+                            String q,
+                            java.util.Map<String, Integer> counts,
+                            Set<String> pinned, Set<String> dock) {
+        int nativeScore = NativeCore.searchScore(label, e.pkg, q,
                 counts.getOrDefault(e.key, 0),
                 pinned.contains(e.key), dock.contains(e.key));
         if (nativeScore != Integer.MIN_VALUE) return nativeScore;
-        return CoreLogic.searchScoreFallback(e.label, e.pkg, e.key, q,
+        return CoreLogic.searchScoreFallback(label, e.pkg, e.key, q,
                 counts, pinned, dock);
     }
 
@@ -474,6 +488,7 @@ final class DrawerController {
             for (MainActivity.AppEntry e : host.allApps()) {
                 if (hidden.contains(e.key)) continue;
                 if (normalizeSearch(e.label).contains(q)
+                        || normalizeSearch(e.origLabel).contains(q)
                         || normalizeSearch(e.pkg).contains(q)) host.filtered().add(e);
             }
         }
@@ -1253,7 +1268,7 @@ final class DrawerController {
         // berubah selama entri hidup, jadi tidak perlu concat +
         // lowercase + puluhan hasAny tiap refresh/search.
         if (e.drawerCat >= 0) return e.drawerCat;
-        int cat = CoreLogic.computeDrawerCategory(e.pkg, e.label,
+        int cat = CoreLogic.computeDrawerCategory(e.pkg, e.origLabel,
                 e.category, e.system);
         e.drawerCat = cat;
         return cat;

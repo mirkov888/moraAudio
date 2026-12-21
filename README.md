@@ -534,3 +534,24 @@ posisi kanan/kiri memakai gravity absolut supaya label tetap
 benar di locale RTL. Tidak ada fitur/preferensi baru, jadi
 BACKUP_KEYS dan Rust tidak berubah, backup lama tetap bisa
 direstore.
+
+v1.51: Fase 1.2, ganti nama + ikon per aplikasi (branch
+mora-launcher-fitur). Tekan lama aplikasi -> "Ubah nama &
+ikon": label custom (maks 40 karakter, nama asli tetap bisa
+dicari di pencarian) dan sumber ikon per aplikasi (ikut tema
+global, asli, mono, icon pack terpasang tertentu, gambar
+galeri, atau Reset). Label custom dipakai di drawer, beranda,
+dock, folder, dan saran; urutan alfabet + scrubber mengikuti
+nama tampil, kategori tab tetap dari nama asli. Data di pref
+appCustom (peta kunci komponen -> label/sumber, label
+base64url) ikut backup dengan whitelist Java + Rust dan test
+di kedua sisi; backup lama tanpa appCustom tetap bisa
+direstore, record kunci paket lama dimigrasi ke komponen.
+Gambar galeri dipotong persegi + dikecilkan 192px di
+background (downsample + orientasi EXIF, tanpa izin media)
+dan disimpan sebagai PNG kecil di filesDir/custom-icons;
+gambarnya TIDAK ikut backup (dijelaskan di dialog), restore
+tanpa file itu jatuh ke tema global. Hanya cache ikon
+aplikasi yang berubah yang dibuang (iconVersion per entri,
+cache 24MB tetap). Kunci desktop mengunci dialog Ubah.
+Belum diuji di HP.

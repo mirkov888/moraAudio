@@ -33,6 +33,8 @@ import android.util.Log;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -82,6 +84,7 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -113,7 +116,16 @@ public class MainActivity extends Activity
         GestureController.Host {
 
     static class AppEntry {
-        String label, pkg, cls;
+        // label = nama tampil (custom bila ada), origLabel = nama
+        // asli sistem (tetap dicari + dasar kategori/glyph mono).
+        String label, origLabel, pkg, cls;
+        // Kustomisasi per aplikasi (v1.51): "", orig, mono, pack,
+        // gallery. Kosong = ikut tema ikon global.
+        String iconSource = "";
+        String iconPackCustom = "";
+        // Naik tiap kustomisasi ikon aplikasi ini berubah: cache
+        // sel drawer + hasil load background lama tidak dipakai.
+        volatile int iconVersion = 0;
         // v1.39 (Fase 0.1): identitas per ikon launcher, bukan per
         // paket. Format pkg/class#userId; userId selalu 0 untuk
         // sekarang, disiapkan agar kelak siap work profile.
@@ -125,7 +137,7 @@ public class MainActivity extends Activity
         int category = -1; // ApplicationInfo.category (API 26+)
         int drawerCat = -1; // cache kategori tab drawer (v1.38)
         AppEntry(String l, String p, String c) {
-            label = l; pkg = p; cls = c; key = appKey(p, c);
+            label = l; origLabel = l; pkg = p; cls = c; key = appKey(p, c);
         }
     }
 
@@ -315,6 +327,12 @@ public class MainActivity extends Activity
     private String iconPackBack = null, iconPackMask = null;
     private String iconPackUpon = null;
     private float iconPackScale = 1f;
+    // Cache parse pref appCustom (v1.51): parse sekali per nilai
+    // pref, bukan per ikon yang dimuat.
+    private final Object appCustomLock = new Object();
+    private String appCustomRaw = null;
+    private java.util.Map<String, CoreLogic.AppCustom> appCustomCache = null;
+    private static final int REQ_CUSTOM_GALLERY = 43;
 
     private int homeColsInternal() { return prefs.getInt("cols", 5); }
     private int homeIconDp() { return prefs.getInt("iconDp", 56); }
@@ -2705,13 +2723,24 @@ public class MainActivity extends Activity
     }
 
     private void preloadIconPackAsync() {
-        String pkg = currentIconPackPkg();
-        if (pkg.isEmpty()) return;
+        preloadIconPackAsync(currentIconPackPkg(), null);
+    }
+
+    private void preloadIconPackAsync(String pkg, AppEntry only) {
+        if (pkg == null || pkg.isEmpty()) return;
         iconExecutor.execute(() -> {
             boolean ok = loadIconPackSync(pkg);
             handler.post(() -> {
-                if (ok && pkg.equals(currentIconPackPkg())) applyIconThemeInternal();
-                else if (!ok) {
+                if (ok && only != null) {
+                    // Pack per aplikasi siap: buang ikon fallback
+                    // aplikasi itu saja, bukan seluruh cache.
+                    only.iconVersion++;
+                    iconCache.remove(only.key);
+                    scheduleIconRefresh();
+                    refreshHomeViews();
+                } else if (ok && pkg.equals(currentIconPackPkg())) {
+                    applyIconThemeInternal();
+                } else if (!ok) {
                     Log.w("MoraLauncher",
                             "icon pack gagal dimuat: " + pkg);
                 }
@@ -2818,15 +2847,18 @@ public class MainActivity extends Activity
         return bmp;
     }
 
-    /** Ikon dari pack eksternal; null = fallback mono/asli. */
     private Bitmap loadPackIcon(AppEntry e) {
-        String pkg = currentIconPackPkg();
-        if (pkg.isEmpty()) return null;
+        return loadPackIcon(e, currentIconPackPkg());
+    }
+
+    /** Ikon dari pack eksternal tertentu; null = fallback. */
+    private Bitmap loadPackIcon(AppEntry e, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return null;
         if (!pkg.equals(iconPackLoadedPkg)
                 && Looper.myLooper() == Looper.getMainLooper()) {
             // Parse appfilter jangan di thread utama: fallback dulu,
             // preload background yang menyegarkan ikon setelah siap.
-            preloadIconPackAsync();
+            preloadIconPackAsync(pkg, e);
             return null;
         }
         if (!loadIconPackSync(pkg)) return null;
@@ -2910,6 +2942,97 @@ public class MainActivity extends Activity
         }, "mora-load-apps").start();
     }
 
+
+    // ---------- v1.51: kustomisasi nama + ikon per aplikasi ----------
+    // Data kecil di pref appCustom (peta kunci komponen -> label/
+    // sumber ikon, format CoreLogic), ikut backup. Gambar galeri
+    // disimpan sebagai PNG kecil di filesDir/custom-icons, TIDAK
+    // ikut backup (dijelaskan di dialog Ubah): restore di perangkat
+    // lain tanpa file itu jatuh ke tema global, bukan ikon kosong.
+
+    private java.util.Map<String, CoreLogic.AppCustom> appCustomMap() {
+        String raw = prefs == null ? "" : prefs.getString("appCustom", "");
+        if (raw == null) raw = "";
+        synchronized (appCustomLock) {
+            if (!raw.equals(appCustomRaw) || appCustomCache == null) {
+                appCustomRaw = raw;
+                appCustomCache = CoreLogic.parseAppCustom(raw);
+            }
+            return new java.util.LinkedHashMap<>(appCustomCache);
+        }
+    }
+
+    private void applyCustomToEntry(AppEntry e,
+            java.util.Map<String, CoreLogic.AppCustom> map) {
+        CoreLogic.AppCustom c = map.get(e.key);
+        if (c == null) c = map.get(e.pkg); // token lama, pra-migrasi
+        e.label = c != null && !c.label.isEmpty() ? c.label : e.origLabel;
+        e.iconSource = c == null ? "" : c.source;
+        e.iconPackCustom = c == null ? "" : c.pack;
+    }
+
+    private File customIconFile(String key) {
+        File dir = new File(getFilesDir(), "custom-icons");
+        // Nama file dari hash kunci: kunci komponen tidak aman
+        // jadi nama file apa adanya (slash, titik).
+        try {
+            byte[] digest = java.security.MessageDigest
+                    .getInstance("SHA-256").digest(key.getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder name = new StringBuilder();
+            for (byte b : digest) name.append(String.format("%02x", b));
+            return new File(dir, name + ".png");
+        } catch (Exception e) {
+            return new File(dir,
+                    Integer.toHexString(key.hashCode()) + ".png");
+        }
+    }
+
+    /**
+     * Simpan kustomisasi satu aplikasi lalu segarkan semua
+     * permukaan. Hanya cache ikon aplikasi itu yang dibuang.
+     */
+    private void saveAppCustom(AppEntry e, String label,
+            String source, String pack) {
+        java.util.Map<String, CoreLogic.AppCustom> map = appCustomMap();
+        String clean = CoreLogic.sanitizeCustomLabel(label);
+        if (clean.equals(e.origLabel)) clean = "";
+        CoreLogic.AppCustom custom =
+                new CoreLogic.AppCustom(e.key, source, clean, pack);
+        if (custom.isEmpty()) map.remove(e.key);
+        else map.put(e.key, custom);
+        String encoded = CoreLogic.encodeAppCustom(map);
+        prefs.edit().putString("appCustom", encoded).apply();
+        synchronized (appCustomLock) {
+            appCustomRaw = encoded;
+            appCustomCache = CoreLogic.parseAppCustom(encoded);
+        }
+        applyCustomToEntry(e, map);
+        e.iconVersion++;
+        iconCache.remove(e.key);
+        Collections.sort(allApps,
+                (a, b) -> a.label.compareToIgnoreCase(b.label));
+        drawerController.markFilterDirty();
+        drawerController.applyFilter();
+        refreshHomeViews();
+        if (folderOpen && openFolderId != null) {
+            String id = openFolderId;
+            closeFolder(false);
+            openFolder(id);
+        }
+    }
+
+    /** Terapkan ulang appCustom ke daftar terload (sesudah restore). */
+    private void refreshCustomFromPrefs() {
+        java.util.Map<String, CoreLogic.AppCustom> map = appCustomMap();
+        for (AppEntry e : allApps) {
+            applyCustomToEntry(e, map);
+            e.iconVersion++;
+        }
+        Collections.sort(allApps,
+                (a, b) -> a.label.compareToIgnoreCase(b.label));
+    }
+
     private List<AppEntry> queryApps() {
         PackageManager pm = getPackageManager();
         Intent intent = new Intent(Intent.ACTION_MAIN);
@@ -2932,6 +3055,8 @@ public class MainActivity extends Activity
             }
             out.add(entry);
         }
+        java.util.Map<String, CoreLogic.AppCustom> custom = appCustomMap();
+        for (AppEntry e : out) applyCustomToEntry(e, custom);
         Collections.sort(out, (a, b) -> a.label.compareToIgnoreCase(b.label));
         return out;
     }
@@ -3074,6 +3199,36 @@ public class MainActivity extends Activity
             if (editor == null) editor = prefs.edit();
             editor.putString("launchCounts", sb.toString());
             frequentCache = null;
+        }
+        // appCustom (v1.51): kunci token lama/bentuk pendek
+        // dinormalisasi sama seperti pin/dock. Dua pass: record
+        // komponen kanonis menang atas token paket lama.
+        java.util.Map<String, CoreLogic.AppCustom> custom = appCustomMap();
+        if (!custom.isEmpty()) {
+            java.util.Map<String, CoreLogic.AppCustom> afterCustom =
+                    new java.util.LinkedHashMap<>();
+            boolean customChanged = false;
+            for (int pass = 0; pass < 2; pass++) {
+                for (CoreLogic.AppCustom c : custom.values()) {
+                    boolean bare = c.key.indexOf('/') < 0;
+                    if ((pass == 0) == bare) continue;
+                    String next = normalizeAppKeyToken(c.key, primary);
+                    if (!next.equals(c.key)) customChanged = true;
+                    afterCustom.putIfAbsent(next,
+                            new CoreLogic.AppCustom(next, c.source,
+                                    c.label, c.pack));
+                }
+            }
+            if (customChanged) {
+                String encoded = CoreLogic.encodeAppCustom(afterCustom);
+                if (editor == null) editor = prefs.edit();
+                editor.putString("appCustom", encoded);
+                synchronized (iconPackLock) {
+                    appCustomRaw = encoded;
+                    appCustomCache = CoreLogic.parseAppCustom(encoded);
+                }
+                for (AppEntry e : loaded) applyCustomToEntry(e, afterCustom);
+            }
         }
         if (editor != null) editor.apply();
     }
@@ -4685,14 +4840,7 @@ public class MainActivity extends Activity
         return out;
     }
 
-    private Bitmap loadIconSync(AppEntry e) {
-        // Icon pack eksternal menang bila dipilih; gagal/tak
-        // terpetakan jatuh ke mono/asli, tidak pernah ikon kosong.
-        Bitmap packIcon = loadPackIcon(e);
-        if (packIcon != null) return shapedIcon(packIcon);
-        // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
-        // bisa dimatikan di Settings > General).
-        if (monoIconsEnabled()) return shapedIcon(MonoIcons.render(e.pkg, e.label));
+    private Bitmap loadOriginalIcon(AppEntry e) {
         try {
             // Ikon per activity: aplikasi dua ikon bisa beda ikon.
             Drawable icon;
@@ -4706,17 +4854,77 @@ public class MainActivity extends Activity
         } catch (Exception ex) { return null; }
     }
 
+    /** Ikon galeri custom dari filesDir; null bila file hilang. */
+    private Bitmap loadGalleryIcon(AppEntry e) {
+        File file = customIconFile(e.key);
+        if (!file.isFile()) return null;
+        try {
+            Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath());
+            if (bmp == null) return null;
+            // File sudah dipotong persegi 192px saat dipilih;
+            // bentuk ikon tetap diterapkan seperti tema lain.
+            return shapedIcon(makeCircular(
+                    new android.graphics.drawable.BitmapDrawable(
+                            getResources(), bmp)));
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Bitmap loadIconSync(AppEntry e) {
+        // Kustomisasi per aplikasi (v1.51) menang atas tema global.
+        // Sumber yang gagal (pack dicopot, file galeri hilang
+        // sesudah restore) jatuh ke tema global di bawah, tidak
+        // pernah ikon kosong.
+        switch (e.iconSource == null ? "" : e.iconSource) {
+            case "orig": {
+                Bitmap orig = loadOriginalIcon(e);
+                if (orig != null) return orig;
+                break;
+            }
+            case "mono":
+                return shapedIcon(MonoIcons.render(e.pkg, e.origLabel));
+            case "pack": {
+                Bitmap pack = loadPackIcon(e, e.iconPackCustom);
+                if (pack != null) return shapedIcon(pack);
+                break;
+            }
+            case "gallery": {
+                Bitmap gallery = loadGalleryIcon(e);
+                if (gallery != null) return gallery;
+                break;
+            }
+            default:
+                break;
+        }
+        // Icon pack eksternal menang bila dipilih; gagal/tak
+        // terpetakan jatuh ke mono/asli, tidak pernah ikon kosong.
+        Bitmap packIcon = loadPackIcon(e);
+        if (packIcon != null) return shapedIcon(packIcon);
+        // Ikon mono GrapheneOS untuk semua aplikasi (default nyala,
+        // bisa dimatikan di Settings > General).
+        if (monoIconsEnabled()) {
+            return shapedIcon(MonoIcons.render(e.pkg, e.origLabel));
+        }
+        return loadOriginalIcon(e);
+    }
+
     /** Ikon dimuat di background: bind sel tidak lagi blokir thread utama. */
     private Bitmap iconFor(AppEntry e) {
         Bitmap bmp = iconCache.get(e.key);
         if (bmp != null) return bmp;
-        if (pendingIcons.add(e.key)) {
+        final int version = e.iconVersion;
+        final String pendingKey = e.key + "@" + version;
+        if (pendingIcons.add(pendingKey)) {
             final int gen = iconGen;
             iconExecutor.execute(() -> {
                 Bitmap loaded = loadIconSync(e);
                 handler.post(() -> {
-                    pendingIcons.remove(e.key);
+                    pendingIcons.remove(pendingKey);
                     if (gen != iconGen) return; // tema sudah ganti
+                    // Kustomisasi berubah di tengah load: hasil lama
+                    // jangan menimpa ikon baru di cache.
+                    if (version != e.iconVersion) return;
                     if (loaded != null) iconCache.put(e.key, loaded);
                     scheduleIconRefresh();
                 });
@@ -4766,6 +4974,7 @@ public class MainActivity extends Activity
         boolean showDrawerLabel = false;
         private Bitmap cachedIcon;
         private int cachedGen = -1;
+        private int cachedVersion = -1;
         private int sizePx;
         private int topPx;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
@@ -4786,6 +4995,7 @@ public class MainActivity extends Activity
             badgeColor = currentAccentColor();
             cachedIcon = null;
             cachedGen = -1;
+            cachedVersion = -1;
             // Sel recycle bisa masih berskala feedback tekan/tekan lama
             // (animasi batal saat detach/launch): reset supaya ikon
             // aplikasi berikutnya tidak tampil mengecil/membesar.
@@ -4813,9 +5023,11 @@ public class MainActivity extends Activity
             // Bitmap di-cache di sel: onDraw scroll tidak lagi lookup
             // LruCache sinkron per sel per frame. Gen berubah saat
             // tema ikon diganti, cache lama dibuang.
-            if (cachedIcon == null || cachedGen != iconGen) {
+            if (cachedIcon == null || cachedGen != iconGen
+                    || cachedVersion != entry.iconVersion) {
                 cachedIcon = iconFor(entry);
                 cachedGen = iconGen;
+                cachedVersion = entry.iconVersion;
                 // Placeholder jangan di-cache permanen: ikon asli
                 // dimuat background lalu sel di-invalidate.
                 if (cachedIcon == placeholderIcon) cachedGen = -1;
@@ -5155,11 +5367,12 @@ public class MainActivity extends Activity
                 dock.contains(e.key) ? "Lepas dari dock" : "Pin ke dock",
                 hidden ? "Tampilkan aplikasi" : "Sembunyikan aplikasi",
                 "Uninstall",
+                "Ubah nama & ikon",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
         String[] icons = {"ⓘ", pinned.contains(e.key) ? "✕" : "＋",
                 pinned2.contains(e.key) ? "✕" : "＋", "▭",
-                "▦", "◐", "🗑", "✎"};
+                "▦", "◐", "🗑", "✎", "◑"};
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
         List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
@@ -5250,9 +5463,12 @@ public class MainActivity extends Activity
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
             row.setOnClickListener(v -> {
-                if (which == 7) {
+                if (which == 8) {
                     closeAppMenu();
                     handler.postDelayed(settingsScreens::chooseIconPack, 90);
+                } else if (which == 7) {
+                    closeAppMenu();
+                    handler.postDelayed(() -> showAppCustomDialog(e), 90);
                 } else {
                     closeAppMenu();
                     handler.postDelayed(() -> appMenuPick(e, which), 90);
@@ -5266,7 +5482,7 @@ public class MainActivity extends Activity
                 divLp.leftMargin = dpInternal(16);
                 menu.addView(div, divLp);
             }
-            menu.addView(row, new LinearLayout.LayoutParams(menuW, dpInternal(52)));
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, dpInternal(48)));
             row.setAlpha(0f);
             row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
@@ -5274,7 +5490,7 @@ public class MainActivity extends Activity
                     .start();
         }
 
-        int menuH = shortcutRows * dpInternal(48) + items.length * dpInternal(52)
+        int menuH = shortcutRows * dpInternal(48) + items.length * dpInternal(48)
                 + shortcutRows + items.length - 1;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
@@ -5316,6 +5532,336 @@ public class MainActivity extends Activity
                 .start();
     }
 
+
+
+    /**
+     * Dialog Ubah nama & ikon per aplikasi (Fase 1.2, v1.51).
+     * Pilihan ikon: ikut tema global, asli, mono, icon pack
+     * terpasang, gambar galeri, atau Reset. Simpan menerapkan
+     * label + sumber sekaligus; Batal tidak mengubah apa pun
+     * (kecuali gambar galeri yang dipilih, itu langsung tersimpan
+     * bersama label yang sedang diketik).
+     */
+    private void showAppCustomDialog(AppEntry e) {
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        final String[] source = {e.iconSource == null ? "" : e.iconSource};
+        final String[] pack = {e.iconPackCustom == null
+                ? "" : e.iconPackCustom};
+        final boolean[] resetFile = {false};
+        final String initialLabel = e.label;
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dpInternal(20);
+        box.setPadding(pad, dpInternal(8), pad, 0);
+
+        EditText input = new EditText(this);
+        input.setHint("Nama aplikasi");
+        input.setText(e.label);
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        input.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(40)});
+        box.addView(input);
+
+        TextView note = makeText(
+                "Nama asli tetap bisa dicari. Gambar galeri disimpan "
+                        + "di perangkat ini dan tidak ikut backup.",
+                12, Color.rgb(120, 130, 132), false);
+        note.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteLp.topMargin = dpInternal(6);
+        noteLp.bottomMargin = dpInternal(8);
+        box.addView(note, noteLp);
+
+        final List<TextView> rows = new ArrayList<>();
+        final String[][] choices = {
+                {"", "Ikut tema ikon global"},
+                {"orig", "Ikon asli"},
+                {"mono", "Ikon mono"},
+                {"pack", "Icon pack terpasang…"},
+                {"gallery", "Gambar dari galeri…"},
+        };
+        final Runnable[] refreshRows = new Runnable[1];
+        refreshRows[0] = () -> {
+            for (int i = 0; i < rows.size(); i++) {
+                String text = choices[i][1];
+                if ("pack".equals(choices[i][0]) && !pack[0].isEmpty()) {
+                    text = "Icon pack: " + labelForIconPack(pack[0]);
+                }
+                rows.get(i).setText(
+                        (choices[i][0].equals(source[0]) ? "✓  " : "     ")
+                                + text);
+            }
+        };
+        for (String[] choice : choices) {
+            TextView row = makeText(choice[1], 15,
+                    Color.rgb(30, 40, 42), false);
+            row.setShadowLayer(0, 0, 0, 0);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinHeight(dpInternal(48));
+            row.setPadding(dpInternal(4), 0, dpInternal(4), 0);
+            row.setOnClickListener(v -> {
+                if ("pack".equals(choice[0])) {
+                    chooseCustomIconPack(e, chosen -> {
+                        source[0] = "pack";
+                        pack[0] = chosen;
+                        resetFile[0] = false;
+                        refreshRows[0].run();
+                    });
+                } else if ("gallery".equals(choice[0])) {
+                    String typed = input.getText().toString();
+                    // Label asli >40 karakter terpotong filter input:
+                    // teks tak berubah berarti label tetap seperti
+                    // semula, bukan label custom hasil potongan.
+                    if (typed.equals(initialLabel)
+                            || initialLabel.startsWith(typed)
+                                    && typed.length() == 40) {
+                        typed = e.label;
+                    }
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    pickCustomGalleryIcon(e, typed);
+                } else {
+                    source[0] = choice[0];
+                    if (!"pack".equals(source[0])) pack[0] = "";
+                    resetFile[0] = false;
+                    refreshRows[0].run();
+                }
+            });
+            rows.add(row);
+            box.addView(row);
+        }
+        TextView reset = makeText("     Reset kustomisasi", 15,
+                Color.rgb(176, 48, 48), false);
+        reset.setShadowLayer(0, 0, 0, 0);
+        reset.setGravity(Gravity.CENTER_VERTICAL);
+        reset.setMinHeight(dpInternal(48));
+        reset.setPadding(dpInternal(4), 0, dpInternal(4), 0);
+        reset.setOnClickListener(v -> {
+            input.setText(e.origLabel);
+            source[0] = "";
+            pack[0] = "";
+            resetFile[0] = true;
+            refreshRows[0].run();
+            toast("Reset siap, ketuk Simpan");
+        });
+        box.addView(reset);
+        refreshRows[0].run();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        dialogRef[0] = new AlertDialog.Builder(this)
+                .setTitle("Ubah " + e.origLabel)
+                .setView(scroll)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    String typed = input.getText().toString();
+                    if (typed.equals(initialLabel)
+                            || initialLabel.startsWith(typed)
+                                    && typed.length() == 40) {
+                        typed = e.label;
+                    }
+                    saveAppCustom(e, typed, source[0], pack[0]);
+                    if (resetFile[0] && !"gallery".equals(source[0])) {
+                        File file = customIconFile(e.key);
+                        iconExecutor.execute(() -> {
+                            try { file.delete(); } catch (Exception ignored) { }
+                        });
+                    }
+                    toast("Kustomisasi " + e.label + " tersimpan");
+                })
+                .setNegativeButton("Batal", null)
+                .create();
+        dialogRef[0].show();
+    }
+
+    private void chooseCustomIconPack(AppEntry e,
+            java.util.function.Consumer<String> onChosen) {
+        toast("Mencari icon pack terpasang…");
+        iconExecutor.execute(() -> {
+            List<String[]> packs = findIconPacks();
+            handler.post(() -> {
+                if (packs.isEmpty()) {
+                    toast("Tidak ada icon pack terpasang");
+                    return;
+                }
+                String[] labels = new String[packs.size()];
+                for (int i = 0; i < packs.size(); i++) {
+                    labels[i] = packs.get(i)[1]
+                            + (packs.get(i)[0].equals(e.iconPackCustom)
+                                    ? "  ✓" : "");
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Icon pack untuk " + e.label)
+                        .setItems(labels, (d, which) ->
+                                onChosen.accept(packs.get(which)[0]))
+                        .show();
+            });
+        });
+    }
+
+    private void pickCustomGalleryIcon(AppEntry e, String typedLabel) {
+        // Pending disimpan di prefs: proses bisa mati selagi
+        // picker galeri terbuka (pola pending widget).
+        prefs.edit()
+                .putString("pendingCustomGalleryKey", e.key)
+                .putString("pendingCustomGalleryLabel",
+                        CoreLogic.sanitizeCustomLabel(typedLabel))
+                .apply();
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, REQ_CUSTOM_GALLERY);
+        } catch (Exception ex) {
+            prefs.edit().remove("pendingCustomGalleryKey")
+                    .remove("pendingCustomGalleryLabel").apply();
+            toast("Tidak bisa membuka galeri");
+        }
+    }
+
+    /** Hasil picker gambar galeri untuk ikon custom. */
+    private boolean handleCustomGalleryResult(int requestCode,
+            int resultCode, Intent data) {
+        if (requestCode != REQ_CUSTOM_GALLERY) return false;
+        String key = prefs.getString("pendingCustomGalleryKey", "");
+        String typedLabel =
+                prefs.getString("pendingCustomGalleryLabel", "");
+        prefs.edit().remove("pendingCustomGalleryKey")
+                .remove("pendingCustomGalleryLabel").apply();
+        if (resultCode != RESULT_OK || data == null
+                || data.getData() == null || key == null || key.isEmpty()) {
+            return true; // batal: kustomisasi tidak berubah
+        }
+        final Uri uri = data.getData();
+        toast("Memproses gambar ikon…");
+        iconExecutor.execute(() -> {
+            boolean ok = saveGalleryIconFile(key, uri);
+            handler.post(() -> {
+                if (!ok) {
+                    toast("Gambar tidak bisa dipakai sebagai ikon");
+                    return;
+                }
+                AppEntry entry = null;
+                for (AppEntry candidate : allApps) {
+                    if (candidate.key.equals(key)) {
+                        entry = candidate;
+                        break;
+                    }
+                }
+                if (entry == null) {
+                    // Daftar aplikasi belum termuat / aplikasi
+                    // dicopot: simpan record-nya saja, label asli
+                    // menyusul saat aplikasi muncul lagi.
+                    String pkg = pkgOfAppKey(key);
+                    int slash = key.indexOf('/');
+                    int hash = key.lastIndexOf('#');
+                    String cls = slash >= 0
+                            ? key.substring(slash + 1,
+                                    hash > slash ? hash : key.length())
+                            : pkg;
+                    entry = new AppEntry(pkg, pkg, cls);
+                }
+                saveAppCustom(entry, typedLabel, "gallery", "");
+                toast("Ikon galeri " + entry.label + " tersimpan");
+            });
+        });
+        return true;
+    }
+
+    /**
+     * Decode gambar pilihan di background: downsample, hormati
+     * orientasi EXIF, potong persegi tengah, kecilkan 192px,
+     * simpan PNG kecil di filesDir. Tanpa izin media: URI dari
+     * picker dokumen memberi akses baca sekali pakai.
+     */
+    private boolean saveGalleryIconFile(String key, Uri uri) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return false;
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+            int sample = 1;
+            while (Math.min(bounds.outWidth, bounds.outHeight)
+                    / (sample * 2) >= 384) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap decoded;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return false;
+                decoded = BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (decoded == null) return false;
+            Bitmap oriented = applyExifOrientation(uri, decoded);
+            int side = Math.min(oriented.getWidth(), oriented.getHeight());
+            Bitmap square = Bitmap.createBitmap(oriented,
+                    (oriented.getWidth() - side) / 2,
+                    (oriented.getHeight() - side) / 2, side, side);
+            Bitmap small = Bitmap.createScaledBitmap(square, 192, 192, true);
+            File file = customIconFile(key);
+            File dir = file.getParentFile();
+            if (dir != null && !dir.exists() && !dir.mkdirs()) return false;
+            File tmp = new File(dir, file.getName() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                if (!small.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    return false;
+                }
+            }
+            if (!tmp.renameTo(file)) {
+                try (InputStream in = new java.io.FileInputStream(tmp);
+                     FileOutputStream out = new FileOutputStream(file)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                tmp.delete();
+            }
+            return true;
+        } catch (Exception e) {
+            Log.w("MoraLauncher", "simpan ikon galeri gagal", e);
+            return false;
+        }
+    }
+
+    private Bitmap applyExifOrientation(Uri uri, Bitmap bmp) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return bmp;
+            int orientation = new android.media.ExifInterface(in)
+                    .getAttributeInt(
+                            android.media.ExifInterface.TAG_ORIENTATION,
+                            android.media.ExifInterface.ORIENTATION_NORMAL);
+            Matrix matrix = new Matrix();
+            switch (orientation) {
+                case android.media.ExifInterface.ORIENTATION_ROTATE_90:
+                    matrix.postRotate(90); break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_180:
+                    matrix.postRotate(180); break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_270:
+                    matrix.postRotate(270); break;
+                case android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                    matrix.postScale(-1, 1); break;
+                case android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                    matrix.postScale(1, -1); break;
+                case android.media.ExifInterface.ORIENTATION_TRANSPOSE:
+                    matrix.postRotate(90); matrix.postScale(-1, 1); break;
+                case android.media.ExifInterface.ORIENTATION_TRANSVERSE:
+                    matrix.postRotate(270); matrix.postScale(-1, 1); break;
+                default:
+                    return bmp;
+            }
+            return Bitmap.createBitmap(bmp, 0, 0,
+                    bmp.getWidth(), bmp.getHeight(), matrix, true);
+        } catch (Exception e) {
+            return bmp;
+        }
+    }
 
     private List<ShortcutInfo> appShortcuts(String pkg) {
         List<ShortcutInfo> out = new ArrayList<>();
@@ -6271,6 +6817,7 @@ public class MainActivity extends Activity
         // bila daftar aplikasi belum termuat, loadAppsAsync
         // memigrasi saat daftar tiba.
         migrateIdentityKeys(allApps);
+        refreshCustomFromPrefs();
         drawerController.resetTab();
         refreshAmbientColorInternal();
         drawerController.buildDrawerTabs();
@@ -6469,6 +7016,9 @@ public class MainActivity extends Activity
         // Bind/configure widget: data sering null walau RESULT_OK,
         // jadi ditangani sebelum guard file backup di bawah.
         if (widgetController.handleActivityResult(requestCode, resultCode)) {
+            return;
+        }
+        if (handleCustomGalleryResult(requestCode, resultCode, data)) {
             return;
         }
         backupManager.handleActivityResult(requestCode, resultCode, data);

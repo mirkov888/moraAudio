@@ -104,6 +104,7 @@ final class CoreLogic {
             {"drawerLabels", "b", "false"},
             {"drawerScrubber", "b", "false"},
             {"drawerScrubberSide", "i", "0"},
+            {"appCustom", "s", ""},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -209,6 +210,8 @@ final class CoreLogic {
                 }
                 return value;
             }
+            case "appCustom":
+                return validateAppCustom(value);
             case "iconPackPkg":
                 return value.isEmpty() || validPkgToken(value)
                         ? value : null;
@@ -234,6 +237,148 @@ final class CoreLogic {
         }
     }
 
+
+
+    /** Kustomisasi per aplikasi (Fase 1.2, v1.51). */
+    static final class AppCustom {
+        final String key;
+        String source; // "", orig, mono, pack, gallery
+        String label;  // "" = label asli
+        String pack;   // hanya untuk source=pack
+        AppCustom(String key, String source, String label, String pack) {
+            this.key = key;
+            this.source = source == null ? "" : source;
+            this.label = label == null ? "" : label;
+            this.pack = pack == null ? "" : pack;
+        }
+        boolean isEmpty() { return source.isEmpty() && label.isEmpty(); }
+    }
+
+    /** Label custom aman: satu baris, maks 40 karakter. */
+    static String sanitizeCustomLabel(String raw) {
+        if (raw == null) return "";
+        String clean = raw.replaceAll("\\s+", " ").trim();
+        if (clean.length() > 40) {
+            clean = clean.substring(0, 40);
+            if (Character.isHighSurrogate(clean.charAt(clean.length() - 1))) {
+                clean = clean.substring(0, clean.length() - 1);
+            }
+            clean = clean.trim();
+        }
+        return clean;
+    }
+
+    private static String encodeCustomLabel(String label) {
+        if (label == null || label.isEmpty()) return "";
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(label.getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Label terdekode, atau null bila base64/UTF-8 tidak valid. */
+    static String decodeCustomLabel(String encoded) {
+        if (encoded == null || encoded.isEmpty()) return "";
+        if (encoded.length() > 220 || encoded.length() % 4 == 1) return null;
+        for (int i = 0; i < encoded.length(); i++) {
+            char c = encoded.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) return null;
+        }
+        try {
+            String padded = encoded;
+            while (padded.length() % 4 != 0) padded += "=";
+            byte[] bytes = java.util.Base64.getUrlDecoder().decode(padded);
+            if (bytes.length > 160) return null;
+            String label = new String(bytes,
+                    java.nio.charset.StandardCharsets.UTF_8);
+            // Tolak UTF-8 rusak (replacement char hasil decode paksa
+            // hanya bila memang tidak ter-encode ulang sama).
+            if (!encodeCustomLabel(label).equals(encoded)) return null;
+            if (label.isEmpty() || label.length() > 40) return null;
+            for (int i = 0; i < label.length(); i++) {
+                if (Character.isISOControl(label.charAt(i))) return null;
+            }
+            return label;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Format appCustom: record dipisah ';', tiap record
+     * kunci|source|labelBase64Url|packPkg. Label di-encode supaya
+     * nama bebas (spasi, simbol, Unicode) tidak merusak format
+     * backup satu baris. Gambar galeri tidak ikut backup: hanya
+     * source=gallery yang tersimpan, file-nya di filesDir.
+     */
+    static String validateAppCustom(String value) {
+        if (value == null) return null;
+        if (value.isEmpty()) return value;
+        String[] records = value.split(";", -1);
+        if (records.length > 512) return null;
+        Set<String> keys = new HashSet<>();
+        for (String rec : records) {
+            String[] f = rec.split("\\|", -1);
+            if (f.length != 4 || !validAppKeyToken(f[0])
+                    || !keys.add(f[0])) return null;
+            switch (f[1]) {
+                case "": case "orig": case "mono": case "gallery":
+                    if (!f[3].isEmpty()) return null;
+                    break;
+                case "pack":
+                    if (!validPkgToken(f[3])) return null;
+                    break;
+                default:
+                    return null;
+            }
+            if (decodeCustomLabel(f[2]) == null) return null;
+            if (f[1].isEmpty() && f[2].isEmpty()) return null;
+        }
+        return value;
+    }
+
+    /** Parse appCustom; record rusak dilewati (prefs lama aman). */
+    static Map<String, AppCustom> parseAppCustom(String raw) {
+        Map<String, AppCustom> out = new LinkedHashMap<>();
+        if (raw == null || raw.isEmpty()) return out;
+        for (String rec : raw.split(";", -1)) {
+            String[] f = rec.split("\\|", -1);
+            if (f.length != 4 || !validAppKeyToken(f[0])) continue;
+            String label = decodeCustomLabel(f[2]);
+            if (label == null) continue;
+            switch (f[1]) {
+                case "": case "orig": case "mono": case "gallery":
+                    if (!f[3].isEmpty()) continue;
+                    break;
+                case "pack":
+                    if (!validPkgToken(f[3])) continue;
+                    break;
+                default:
+                    continue;
+            }
+            AppCustom custom = new AppCustom(f[0], f[1], label, f[3]);
+            if (!custom.isEmpty()) out.put(f[0], custom);
+        }
+        return out;
+    }
+
+    static String encodeAppCustom(Map<String, AppCustom> map) {
+        StringBuilder sb = new StringBuilder();
+        if (map != null) {
+            for (AppCustom c : map.values()) {
+                if (c == null || c.isEmpty()
+                        || !validAppKeyToken(c.key)) continue;
+                if (sb.length() > 0) sb.append(';');
+                sb.append(c.key).append('|').append(c.source).append('|')
+                        .append(encodeCustomLabel(
+                                sanitizeCustomLabel(c.label)))
+                        .append('|')
+                        .append("pack".equals(c.source) ? c.pack : "");
+            }
+        }
+        return sb.toString();
+    }
 
     /** Hasil parse backup Java: nilai valid atau pesan error. */
     static final class BackupParse {

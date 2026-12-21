@@ -409,6 +409,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("lockDesktop", 'b'), ("drawerTabs", 'b'), ("drawerLabels", 'b'),
     ("ambientAccent", 'b'), ("smartBubbles", 'b'), ("smartCalc", 'b'),
     ("drawerScrubber", 'b'), ("drawerScrubberSide", 'i'),
+    ("appCustom", 's'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -468,6 +469,104 @@ fn valid_app_key_token(t: &str) -> bool {
             c.is_ascii_alphanumeric() || c == '_' || c == '$'
         })
     })
+}
+
+
+/// Label custom base64url tanpa padding (Fase 1.2, v1.51):
+/// decode manual supaya validator Rust sama ketatnya dengan Java
+/// (UTF-8 valid, maks 40 karakter, tanpa karakter kontrol).
+fn decode_custom_label(encoded: &str) -> Option<String> {
+    if encoded.is_empty() {
+        return Some(String::new());
+    }
+    if encoded.len() > 220 || encoded.len() % 4 == 1 {
+        return None;
+    }
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'-' => Some(62),
+            b'_' => Some(63),
+            _ => None,
+        }
+    };
+    let bytes = encoded.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        let n = (val(bytes[i])? << 18) | (val(bytes[i + 1])? << 12)
+            | (val(bytes[i + 2])? << 6) | val(bytes[i + 3])?;
+        out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+        i += 4;
+    }
+    match bytes.len() - i {
+        0 => {}
+        2 => {
+            let n = (val(bytes[i])? << 18) | (val(bytes[i + 1])? << 12);
+            // Bit sisa harus nol, sama seperti encoder kanonis Java.
+            if n & 0xffff != 0 {
+                return None;
+            }
+            out.push((n >> 16) as u8);
+        }
+        3 => {
+            let n = (val(bytes[i])? << 18) | (val(bytes[i + 1])? << 12)
+                | (val(bytes[i + 2])? << 6);
+            if n & 0xff != 0 {
+                return None;
+            }
+            out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8]);
+        }
+        _ => return None,
+    }
+    if out.len() > 160 {
+        return None;
+    }
+    let label = String::from_utf8(out).ok()?;
+    if label.is_empty() || label.chars().count() > 40
+            || label.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(label)
+}
+
+/// Format sama dengan CoreLogic.validateAppCustom di Java:
+/// record ';', field kunci|source|labelBase64Url|packPkg.
+fn validate_app_custom(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return Some(value.to_string());
+    }
+    let records: Vec<&str> = value.split(';').collect();
+    if records.len() > 512 {
+        return None;
+    }
+    let mut keys = std::collections::HashSet::new();
+    for rec in records {
+        let f: Vec<&str> = rec.split('|').collect();
+        if f.len() != 4 || !valid_app_key_token(f[0]) || !keys.insert(f[0]) {
+            return None;
+        }
+        match f[1] {
+            "" | "orig" | "mono" | "gallery" => {
+                if !f[3].is_empty() {
+                    return None;
+                }
+            }
+            "pack" => {
+                if !valid_pkg_token(f[3]) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        decode_custom_label(f[2])?;
+        if f[1].is_empty() && f[2].is_empty() {
+            return None;
+        }
+    }
+    Some(value.to_string())
 }
 
 fn validate_backup_string(key: &str, value: &str) -> Option<String> {
@@ -563,6 +662,7 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
             }
             Some(value.to_string())
         }
+        "appCustom" => validate_app_custom(value),
         "iconPackPkg" => {
             if value.is_empty() || valid_pkg_token(value) {
                 Some(value.to_string())
@@ -859,6 +959,29 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\ndrawerScrubberSide=b:true\n")
             .starts_with("ERR:tipe salah"));
+        // v1.51: kustomisasi per aplikasi. Label "Chat Ku" =
+        // Q2hhdCBLdQ (base64url tanpa padding).
+        let v151 = "# Mora Launcher backup\nappCustom=s:com.whatsapp/com.whatsapp.Main#0|mono|Q2hhdCBLdQ|;org.mozilla.fennec_fdroid/org.mozilla.fennec_fdroid.App#0|pack||com.example.iconpack;com.example/com.example.Main#0|gallery||\n";
+        let out151 = validate_backup(v151);
+        assert!(out151.starts_with("OK\n"), "{}", out151);
+        assert!(out151.contains("appCustom=s:com.whatsapp"), "{}", out151);
+        assert_eq!(decode_custom_label("Q2hhdCBLdQ").as_deref(),
+                   Some("Chat Ku"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nappCustom=s:com.example/com.example.Main#0|evil||\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nappCustom=s:com.example/com.example.Main#0|pack||bad-pkg!\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nappCustom=s:com.example/com.example.Main#0|mono|!!!|\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nappCustom=s:com.example/com.example.Main#0|mono||;com.example/com.example.Main#0|orig||\n")
+            .starts_with("ERR:nilai tidak valid"));
+        assert!(validate_backup(
+            "# Mora Launcher backup\nappCustom=s:com.example/com.example.Main#0|||\n")
+            .starts_with("ERR:nilai tidak valid"));
     }
 
     #[test]
