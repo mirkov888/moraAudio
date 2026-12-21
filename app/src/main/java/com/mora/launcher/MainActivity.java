@@ -788,7 +788,19 @@ public class MainActivity extends Activity
     }
 
     private boolean prefInternal(String k, boolean def) { return prefs.getBoolean(k, def); }
-    private int dpInternal(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    // v1.73: density di-cache sekali. dpInternal dipanggil
+    // ratusan kali di jalur gambar/scroll; getResources()+
+    // getDisplayMetrics() per panggilan adalah sampah frame
+    // di 120Hz sweet2.
+    private float cachedDensity = 0f;
+    private java.lang.reflect.Method setFrameRateMethod;
+    private int dpInternal(float v) {
+        if (cachedDensity == 0f) {
+            cachedDensity = getResources()
+                    .getDisplayMetrics().density;
+        }
+        return Math.round(v * cachedDensity);
+    }
 
     private Set<String> csvSetInternal(String key) {
         String s = prefs.getString(key, "");
@@ -1255,11 +1267,16 @@ public class MainActivity extends Activity
             }
             w.setAttributes(lp);
             try {
-                // API 35+: minta frame rate 120 eksplisit ke compositor.
-                w.getDecorView().getClass()
-                        .getMethod("setFrameRate", float.class, int.class)
-                        .invoke(w.getDecorView(),
-                                prefs.getBoolean("hz120", true) ? 120f : 60f, 1);
+                // API 35+: minta frame rate 120 eksplisit ke
+                // compositor. Method reflection di-cache:
+                // applyRefreshRate bisa dipanggil tiap resume.
+                if (setFrameRateMethod == null) {
+                    setFrameRateMethod = w.getDecorView().getClass()
+                            .getMethod("setFrameRate",
+                                    float.class, int.class);
+                }
+                setFrameRateMethod.invoke(w.getDecorView(),
+                        prefs.getBoolean("hz120", true) ? 120f : 60f, 1);
             } catch (Exception ignored) { }
         } catch (Exception ignored) { }
     }
