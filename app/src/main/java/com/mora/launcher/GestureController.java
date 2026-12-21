@@ -187,6 +187,13 @@ final class GestureController {
         }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                // Pemulihan: ACTION_DOWN baru berarti stream lama
+                // sudah berakhir; scrubber yang masih aktif berarti
+                // UP/CANCEL-nya hilang (power/telepon/gesture sistem),
+                // jangan sampai MOVE berikutnya selalu dilewati.
+                if (host.drawerController().isScrubberActive()) {
+                    host.drawerController().forceEndScrub();
+                }
                 // Pemulihan: drag lama yang UP-nya hilang (gesture sistem)
                 // jangan sampai mengunci swipe berikutnya.
                 if (host.isStatsDragging()) {

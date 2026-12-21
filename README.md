@@ -521,3 +521,16 @@ dikonsumsi penuh dan GestureController melewati MOVE selama
 scrubber aktif, jadi tidak bentrok scroll/drag tutup drawer.
 Logika huruf/tujuan murni di CoreLogic + ScrubberTest, test
 Rust backup diperbarui. Belum diuji di HP.
+
+v1.50: patch audit scrubber huruf drawer (lokal, belum diuji
+di HP). endScrub di tengah sentuhan (drawer ditutup Back/Home
+atau tab diganti jari kedua saat jari masih di strip) kini
+mempertahankan kepemilikan sentuh sampai UP/CANCEL, jadi MOVE
+sisa tidak ditafsirkan gestur sebagai drag buka/tutup drawer;
+state scrubber yang UP/CANCEL-nya hilang dipulihkan di
+ACTION_DOWN berikutnya. Warna bubble dibaca live dari aksen
+(tidak basi, tanpa alokasi GradientDrawable per applyFilter),
+posisi kanan/kiri memakai gravity absolut supaya label tetap
+benar di locale RTL. Tidak ada fitur/preferensi baru, jadi
+BACKUP_KEYS dan Rust tidak berubah, backup lama tetap bisa
+direstore.

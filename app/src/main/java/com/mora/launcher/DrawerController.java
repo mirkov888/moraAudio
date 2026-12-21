@@ -139,6 +139,7 @@ final class DrawerController {
     // per sentuhan/frame.
     private ScrubberView scrubber;
     private TextView scrubberBubble;
+    private GradientDrawable scrubberBubbleBg;
     private final int[] scrubberFirst = new int[27];
     private boolean scrubberActive = false;
     private boolean scrubberEnded = false;
@@ -274,17 +275,19 @@ final class DrawerController {
         scrubber.setVisibility(View.GONE);
         FrameLayout.LayoutParams scrubLp = new FrameLayout.LayoutParams(
                 host.dp(28), ViewGroup.LayoutParams.MATCH_PARENT);
-        scrubLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        // RIGHT/LEFT absolut, bukan END/START: label pengaturan
+        // "Kanan/Kiri" harus tetap benar di locale RTL.
+        scrubLp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
         scrubLp.topMargin = host.dp(6);
         scrubLp.bottomMargin = host.dp(6);
         scrollWrap.addView(scrubber, scrubLp);
         scrubberBubble = host.text("", 34, Color.WHITE, true);
         scrubberBubble.setShadowLayer(0, 0, 0, 0);
         scrubberBubble.setGravity(Gravity.CENTER);
-        GradientDrawable bubbleBg = new GradientDrawable();
-        bubbleBg.setShape(GradientDrawable.OVAL);
-        bubbleBg.setColor(host.accentColor());
-        scrubberBubble.setBackground(bubbleBg);
+        scrubberBubbleBg = new GradientDrawable();
+        scrubberBubbleBg.setShape(GradientDrawable.OVAL);
+        scrubberBubbleBg.setColor(host.accentColor());
+        scrubberBubble.setBackground(scrubberBubbleBg);
         scrubberBubble.setVisibility(View.GONE);
         FrameLayout.LayoutParams bubbleLp = new FrameLayout.LayoutParams(
                 host.dp(76), host.dp(76));
@@ -539,18 +542,35 @@ final class DrawerController {
         FrameLayout.LayoutParams lp =
                 (FrameLayout.LayoutParams) scrubber.getLayoutParams();
         int side = host.prefs().getInt("drawerScrubberSide", 0);
-        lp.gravity = (side == 1 ? Gravity.START : Gravity.END)
+        lp.gravity = (side == 1 ? Gravity.LEFT : Gravity.RIGHT)
                 | Gravity.CENTER_VERTICAL;
         scrubber.setLayoutParams(lp);
-        GradientDrawable bubbleBg = new GradientDrawable();
-        bubbleBg.setShape(GradientDrawable.OVAL);
-        bubbleBg.setColor(host.accentColor());
-        scrubberBubble.setBackground(bubbleBg);
+        if (scrubberBubbleBg != null) {
+            scrubberBubbleBg.setColor(host.accentColor());
+        }
         scrubber.setVisibility(View.VISIBLE);
         scrubber.invalidate();
     }
 
+    /**
+     * Akhiri tampilan scrub (bubble/highlight mati). Bila jari
+     * masih turun di strip (drawer ditutup Back/Home atau tab
+     * diganti jari kedua di tengah scrub), scrubberActive
+     * dipertahankan sampai UP/CANCEL: MOVE sisa jari itu milik
+     * scrubber, jangan ditafsirkan GestureController sebagai
+     * drag buka/tutup drawer. UP/CANCEL memanggil forceEndScrub.
+     */
     private void endScrub() {
+        scrubberEnded = scrubberActive;
+        if (scrubber != null) scrubber.clearLetter();
+        if (scrubberBubble != null) {
+            scrubberBubble.setVisibility(View.GONE);
+        }
+    }
+
+    /** Reset penuh state scrubber (UP/CANCEL, atau pemulihan
+     *  stream sentuh lama yang UP/CANCEL-nya hilang). */
+    void forceEndScrub() {
         scrubberActive = false;
         scrubberEnded = false;
         if (scrubber != null) scrubber.clearLetter();
@@ -660,6 +680,11 @@ final class DrawerController {
                             Math.min(LETTERS.length - 1, letter));
                     if (letter != currentLetter) {
                         currentLetter = letter;
+                        // Warna aksen dibaca live: bubble tidak basi
+                        // bila aksen diganti sejak applyFilter terakhir.
+                        if (scrubberBubbleBg != null) {
+                            scrubberBubbleBg.setColor(host.accentColor());
+                        }
                         scrubberBubble.setText(LETTERS[letter]);
                         scrubberBubble.setVisibility(View.VISIBLE);
                         performHapticFeedback(
@@ -679,7 +704,7 @@ final class DrawerController {
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    endScrub();
+                    forceEndScrub();
                     return true;
                 default:
                     return true;
@@ -1445,6 +1470,7 @@ final class DrawerController {
         if (drawer.getVisibility() != View.VISIBLE) {
             drawerOpen = false;
             drawerDragging = false;
+            endScrub();
             return;
         }
         hideKeyboard();
