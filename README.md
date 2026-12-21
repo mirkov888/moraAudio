@@ -445,3 +445,13 @@ kotak pencarian, token saran/lokal, executor pencarian) kini
 milik DrawerController. Perilaku 100% sama, tidak ada
 fitur/preferensi baru, backup lama tetap bisa direstore.
 MainActivity 8.378 -> 7.043 baris. Belum diuji di HP.
+
+v1.45: Fase 0.2 langkah 5, refactor GestureController (branch
+mora-launcher-fitur). dispatchTouchEvent level Activity, aksi
+gestur, cubit masuk/keluar, dua jari geser atas/bawah, ketuk
+dua kali, dan tekan lama menu beranda dipindah utuh dari
+MainActivity ke GestureController.java lewat interface Host;
+state sentuh (titik turun, kecepatan, swipeHandled, tekan lama,
+multi-jari) kini milik GestureController. Perilaku 100% sama,
+tidak ada fitur/preferensi baru, backup lama tetap bisa
+direstore. MainActivity 7.043 -> 6.617 baris. Belum diuji di HP.

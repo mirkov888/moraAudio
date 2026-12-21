@@ -55,7 +55,6 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.LruCache;
 import android.view.Display;
-import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.animation.DecelerateInterpolator;
@@ -108,7 +107,8 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity
         implements BackupManager.Host, SettingsScreens.Host,
-        WidgetController.Host, DrawerController.Host {
+        WidgetController.Host, DrawerController.Host,
+        GestureController.Host {
 
     static class AppEntry {
         String label, pkg, cls;
@@ -188,6 +188,7 @@ public class MainActivity extends Activity
     private SettingsScreens settingsScreens;
     private WidgetController widgetController;
     private DrawerController drawerController;
+    private GestureController gestureController;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
     // v1.38: cache ikon dibatasi byte (24MB), bukan jumlah entri.
@@ -221,10 +222,6 @@ public class MainActivity extends Activity
     private FrameLayout folderOverlay;
     private boolean folderOpen = false;
     private String openFolderId = null;
-    private boolean multiActive = false;
-    private boolean multiFired = false;
-    private float multiSpan0 = 0f;
-    private float multiCentroidY0 = 0f;
     private LinearLayout webSearchBar;
     private ImageView webSearchIcon;
     private FrameLayout homeCanvas;
@@ -262,11 +259,6 @@ public class MainActivity extends Activity
     private BroadcastReceiver pkgReceiver;
     private boolean refreshScheduled = false;
     private boolean iconRefreshScheduled = false;
-    private float downX, downY;
-    private boolean swipeHandled = false;
-    private float lastTouchY = 0f;
-    private long lastTouchTime = 0L;
-    private float velocityY = 0f; // px per ms, negatif = ke atas
     private List<String> frequentCache = null;
     // Halaman statistik (geser kiri dari beranda)
     private LinearLayout statsPage, statsContent;
@@ -275,8 +267,6 @@ public class MainActivity extends Activity
     private boolean statsDragWasOpen = false;
     private boolean statsSettling = false;
     private int statsAnimGen = 0;
-    private float velocityX = 0f;
-    private float lastTouchX = 0f;
     private float dragStartDx = 0f;
     private float dragBaseTranslationX = 0f;
     private long prevCpuTotal = -1L;
@@ -287,15 +277,6 @@ public class MainActivity extends Activity
     private boolean introOpen = false;
     private final Runnable introFinishRunnable = () -> finishOpeningIntro(false);
     private boolean clearCacheRunning = false;
-    private boolean longPressFired = false;
-    private final Runnable longPressRunnable = () -> {
-        if (swipeHandled || drawerController.isDragging() || statsDragging
-                || drawerController.isOpen() || statsOpen || homeMenuOpen || folderOpen) return;
-        longPressFired = true;
-        if (home != null) home.performHapticFeedback(
-                android.view.HapticFeedbackConstants.LONG_PRESS);
-        showHomeMenu();
-    };
     private Bitmap placeholderIcon;
     // Naik tiap ganti tema ikon: hasil load background tema lama dibuang,
     // tidak mengotori cache tema baru.
@@ -389,6 +370,7 @@ public class MainActivity extends Activity
         settingsScreens = new SettingsScreens(this);
         widgetController = new WidgetController(this);
         drawerController = new DrawerController(this);
+        gestureController = new GestureController(this);
         backupManager.sanitizePrefs();
         cleanupRemovedRecentData();
         migrateV123();
@@ -453,7 +435,7 @@ public class MainActivity extends Activity
     private void showOpeningIntroInternal() {
         if (introOpen || rootView == null) return;
         introOpen = true;
-        handler.removeCallbacks(longPressRunnable);
+        gestureController.cancelLongPress();
 
         FrameLayout overlay = new FrameLayout(this);
         introOverlay = overlay;
@@ -992,15 +974,7 @@ public class MainActivity extends Activity
         // Swipe drawer/notifikasi ditangani di dispatchTouchEvent supaya
         // tetap jalan walau swipe mulai di atas grid/dock (sebelumnya
         // listener hanya di latar beranda, jadi ketutup grid = tidak bisa).
-        GestureDetector gestures = new GestureDetector(this,
-                new GestureDetector.SimpleOnGestureListener() {
-                    @Override public boolean onDown(MotionEvent e) { return true; }
-                    @Override public boolean onDoubleTap(MotionEvent e) {
-                        if (!drawerController.isOpen() && prefInternal("gestureDoubleTap", true)) { performGestureAction(prefs.getString("gestureDoubleTapAction", "sleep")); return true; }
-                        return false;
-                    }
-                });
-        home.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
+        gestureController.attachDoubleTap(home);
 
         buildStatsPage(root);
 
@@ -1562,13 +1536,13 @@ public class MainActivity extends Activity
         return Math.max(1, w);
     }
 
-    private float statsProgress() {
+    private float statsProgressInternal() {
         float p = 1f - statsPage.getTranslationX() / statsTravel();
         return Math.max(0f, Math.min(1f, p));
     }
 
     private void applyStatsProgress() {
-        float p = statsProgress();
+        float p = statsProgressInternal();
         if (home != null && !drawerController.isOpen()) {
             float scale = 1f - 0.04f * p;
             home.setScaleX(scale);
@@ -1578,7 +1552,7 @@ public class MainActivity extends Activity
         }
     }
 
-    private void settleStats(boolean open, float velocity) {
+    private void settleStatsInternal(boolean open, float velocity) {
         statsDragging = false;
         statsOpen = open;
         final int gen = ++statsAnimGen;
@@ -1638,7 +1612,7 @@ public class MainActivity extends Activity
         }
     }
 
-    private void openStats() {
+    private void openStatsInternal() {
         updateWallpaperBlur();
         if (statsOpen && !statsDragging && !statsSettling) return;
         boolean wasGone = statsPage.getVisibility() != View.VISIBLE;
@@ -1647,25 +1621,25 @@ public class MainActivity extends Activity
         statsPage.setVisibility(View.VISIBLE);
         if (wasGone) statsPage.setTranslationX(statsTravel());
         applyStatsProgress();
-        settleStats(true, 3.2f);
+        settleStatsInternal(true, 3.2f);
     }
 
-    private void closeStats() {
+    private void closeStatsInternal() {
         if (statsPage.getVisibility() != View.VISIBLE) {
             statsOpen = false;
             statsDragging = false;
             return;
         }
-        settleStats(false, 3.6f);
+        settleStatsInternal(false, 3.6f);
     }
 
-    private void beginStatsDrag(float dx) {
+    private void beginStatsDragInternal(float dx) {
         statsAnimGen++;
         statsSettling = false;
         statsPage.animate().cancel();
         handler.removeCallbacks(statsRunnable);
         statsDragWasOpen = statsPage.getVisibility() == View.VISIBLE
-                && statsProgress() > 0.85f;
+                && statsProgressInternal() > 0.85f;
         if (statsPage.getVisibility() != View.VISIBLE) {
             statsPage.setVisibility(View.VISIBLE);
             statsPage.setTranslationX(statsTravel());
@@ -1684,7 +1658,7 @@ public class MainActivity extends Activity
         applyStatsProgress();
     }
 
-    private void dragStatsTo(float dx) {
+    private void dragStatsToInternal(float dx) {
         float t = dragBaseTranslationX + (dx - dragStartDx);
         t = Math.max(0f, Math.min(statsTravel(), t));
         statsPage.setTranslationX(t);
@@ -4409,37 +4383,6 @@ public class MainActivity extends Activity
         cell.setOnLongClickListener(null);
     }
 
-    // ---------- Gestur khusus ----------
-    private void performGestureAction(String action) {
-        if (action == null) action = "none";
-        switch (action) {
-            case "sleep": doubleTapSleep(); break;
-            case "drawer": drawerController.openDrawer(false); break;
-            case "search": drawerController.openDrawer(true); break;
-            case "notifications": expandNotifications(); break;
-            case "settings": settingsScreens.openSettings(); break;
-            case "stats": openStats(); break;
-            case "hidden": showHiddenApps(); break;
-            default: break;
-        }
-    }
-
-    private String labelForGestureAction(String action) {
-        if (action == null) return "Tidak ada";
-        switch (action) {
-            case "sleep": return "Tidur";
-            case "drawer": return "App drawer";
-            case "search": return "Pencarian aplikasi";
-            case "notifications": return "Panel notifikasi";
-            case "settings": return "Pengaturan launcher";
-            case "stats": return "Statistik";
-            case "hidden": return "Aplikasi tersembunyi";
-            default: return "Tidak ada";
-        }
-    }
-
-
-
     /**
      * Dock efektif: mulai dari pin manual, lalu aplikasi tersering
      * (min. 2x dibuka) yang belum di dock menggantikan ikon dock
@@ -5326,7 +5269,7 @@ public class MainActivity extends Activity
                 + shortcutRows + items.length - 1;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        float anchorX = downX, anchorY = downY;
+        float anchorX = gestureController.downX(), anchorY = gestureController.downY();
         int anchorH = dpInternal(64);
         if (anchor != null) {
             int[] loc = new int[2];
@@ -5910,7 +5853,7 @@ public class MainActivity extends Activity
      * Bug lama diperbaiki: kunci desktop dulu langsung toggle
      * saat menu dibuka; sekarang hanya saat chip diketuk.
      */
-    private void showHomeMenu() {
+    private void showHomeMenuInternal() {
         if (homeMenuOpen || rootView == null) return;
         homeMenuOpen = true;
         updateWallpaperBlur();
@@ -6043,10 +5986,10 @@ public class MainActivity extends Activity
                         View.MeasureSpec.UNSPECIFIED));
         int menuH = menu.getMeasuredHeight();
         int left = Math.round(Math.max(dpInternal(14),
-                Math.min(downX - menuW / 2f, screenW - menuW - dpInternal(14))));
-        boolean below = downY + menuH + dpInternal(28) < screenH - navInset;
-        int top = Math.round(below ? downY + dpInternal(14)
-                : Math.max(statusInset + dpInternal(14), downY - menuH - dpInternal(14)));
+                Math.min(gestureController.downX() - menuW / 2f, screenW - menuW - dpInternal(14))));
+        boolean below = gestureController.downY() + menuH + dpInternal(28) < screenH - navInset;
+        int top = Math.round(below ? gestureController.downY() + dpInternal(14)
+                : Math.max(statusInset + dpInternal(14), gestureController.downY() - menuH - dpInternal(14)));
         // Jepit juga bila menu lebih tinggi dari ruang di atas.
         top = Math.max(statusInset + dpInternal(8),
                 Math.min(top, Math.max(statusInset + dpInternal(8),
@@ -6060,7 +6003,7 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        menu.setPivotX(Math.max(0, Math.min(menuW, downX - left)));
+        menu.setPivotX(Math.max(0, Math.min(menuW, gestureController.downX() - left)));
         menu.setPivotY(below ? 0 : menuH);
         menu.setScaleX(0.92f);
         menu.setScaleY(0.92f);
@@ -6372,7 +6315,7 @@ public class MainActivity extends Activity
     @Override public int iconShape() { return currentIconShape(); }
     @Override public int ambientColor() { return ambientColor; }
     @Override public void setAmbientColor(int c) { ambientColor = c; }
-    @Override public String gestureActionLabel(String a) { return labelForGestureAction(a); }
+    @Override public String gestureActionLabel(String a) { return gestureController.labelForGestureAction(a); }
     @Override public String weatherStatusLabel() { return currentWeatherStatusLabel(); }
     @Override public boolean hasPerm(String perm) { return drawerController.hasPermission(perm); }
     @Override public Set<String> csvSet(String key) { return csvSetInternal(key); }
@@ -6462,6 +6405,38 @@ public class MainActivity extends Activity
     @Override public boolean isHomeMenuOpen() { return homeMenuOpen; }
     @Override public void rebindDock() { rebindDockInPlace(); }
 
+    // GestureController.Host (Fase 0.2 langkah 5); activity/prefs/
+    // handler/dp/pref/toast/settingsScreens/homeView/homeCanvas/
+    // currentHomePage/setHomePage/showHidden di atas juga memenuhi
+    // interface ini.
+    @Override public DrawerController drawerController() { return drawerController; }
+    @Override public WidgetController widgetController() { return widgetController; }
+    @Override public boolean isIntroOpen() { return introOpen; }
+    @Override public boolean isAppMenuOpen() { return appMenuOpen; }
+    @Override public boolean isFolderOpen() { return folderOpen; }
+    @Override public boolean isDraggingIcon() { return draggingIcon; }
+    @Override public void cancelIconDrag() {
+        if (dragCancelAction != null) dragCancelAction.run();
+    }
+    @Override public boolean isStatsOpen() { return statsOpen; }
+    @Override public boolean isStatsDragging() { return statsDragging; }
+    @Override public boolean statsDragWasOpen() { return statsDragWasOpen; }
+    @Override public float statsProgress() { return statsProgressInternal(); }
+    @Override public void settleStats(boolean open, float velocity) {
+        settleStatsInternal(open, velocity);
+    }
+    @Override public void beginStatsDrag(float dx) { beginStatsDragInternal(dx); }
+    @Override public void dragStatsTo(float dx) { dragStatsToInternal(dx); }
+    @Override public void openStats() { openStatsInternal(); }
+    @Override public void closeStats() { closeStatsInternal(); }
+    @Override public View statsPageView() { return statsPage; }
+    @Override public LinearLayout dockRow() { return dockRow; }
+    @Override public LinearLayout webSearchBar() { return webSearchBar; }
+    @Override public void showHomeMenu() { showHomeMenuInternal(); }
+    @Override public boolean superDispatchTouch(MotionEvent ev) {
+        return super.dispatchTouchEvent(ev);
+    }
+
 
 
 
@@ -6492,372 +6467,8 @@ public class MainActivity extends Activity
 
 
 
-    /**
-     * Swipe vertikal dideteksi di level Activity, jadi jalan dari mana pun
-     * (grid beranda, dock, latar). Ambang 56dp + dominan vertikal supaya
-     * ketuk dan scroll drawer tidak ikut terpicu.
-     */
-    private boolean hitsAppCell(MotionEvent ev) {
-        int[] loc = new int[2];
-        if (webSearchBar != null) {
-            webSearchBar.getLocationOnScreen(loc);
-            float x = ev.getRawX(), y = ev.getRawY();
-            if (x >= loc[0] && x < loc[0] + webSearchBar.getWidth()
-                    && y >= loc[1] && y < loc[1] + webSearchBar.getHeight()) return true;
-        }
-        // Baris saran hanya ada di drawer: koordinat lamanya jangan
-        // memblokir tekan lama beranda saat drawer tertutup.
-        ViewGroup[] groups = drawerController.isOpen()
-                ? new ViewGroup[]{homeCanvas, dockRow, drawerController.suggestionsRow()}
-                : new ViewGroup[]{homeCanvas, dockRow};
-        for (ViewGroup g : groups) {
-            if (g == null || g.getVisibility() != View.VISIBLE) continue;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View child = g.getChildAt(i);
-                child.getLocationOnScreen(loc);
-                float x = ev.getRawX(), y = ev.getRawY();
-                if (x >= loc[0] && x < loc[0] + child.getWidth()
-                        && y >= loc[1] && y < loc[1] + child.getHeight()) return true;
-            }
-        }
-        return false;
-    }
-
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-        // Intro di atas segalanya: sentuhan hanya untuk skip,
-        // tidak boleh memicu swipe/long-press beranda di belakangnya.
-        if (introOpen) return super.dispatchTouchEvent(ev);
-        // Jari kedua saat drag ikon: batalkan drag dengan aman dan
-        // telan sentuhannya, supaya tidak mengetuk ikon lain /
-        // meninggalkan overlay + draggingIcon nyangkut (v1.23).
-        if (draggingIcon && ev.getActionMasked()
-                == MotionEvent.ACTION_POINTER_DOWN) {
-            if (dragCancelAction != null) dragCancelAction.run();
-            swipeHandled = true;
-            handler.removeCallbacks(longPressRunnable);
-            return true;
-        }
-        if (settingsScreens.isOpen() || homeMenuOpen || appMenuOpen || folderOpen
-                || draggingIcon) {
-            return super.dispatchTouchEvent(ev);
-        }
-        switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                // Pemulihan: drag lama yang UP-nya hilang (gesture sistem)
-                // jangan sampai mengunci swipe berikutnya.
-                if (statsDragging) {
-                    settleStats(statsProgress() > 0.35f, 2.2f);
-                }
-                if (drawerController.isDragging()) {
-                    drawerController.settleDrawer(drawerController.drawerProgress() > 0.35f, 2.2f);
-                }
-                widgetController.setTouchActive(!drawerController.isOpen() && !statsOpen
-                        && widgetController.hitsWidget(ev));
-                downX = ev.getX();
-                downY = ev.getY();
-                lastTouchY = ev.getY();
-                lastTouchX = ev.getX();
-                lastTouchTime = ev.getEventTime();
-                velocityY = 0f;
-                velocityX = 0f;
-                swipeHandled = false;
-                longPressFired = false;
-                handler.removeCallbacks(longPressRunnable);
-                // Input tanpa buffering: drag terasa 1:1 di 120Hz.
-                if (drawerController.isOpen() && drawerController.drawerView() != null) drawerController.drawerView().requestUnbufferedDispatch(ev);
-                else if (statsOpen && statsPage != null) statsPage.requestUnbufferedDispatch(ev);
-                else if (home != null) home.requestUnbufferedDispatch(ev);
-                if (!drawerController.isOpen() && !statsOpen && !settingsScreens.isOpen() && prefInternal("gestureLongPress", true)
-                        && !hitsAppCell(ev)) {
-                    handler.postDelayed(longPressRunnable,
-                            prefs.getInt("longPressMs", 450));
-                }
-                break;
-            case MotionEvent.ACTION_MOVE: {
-                // Sentuhan mulai di widget: widget yang punya gestur
-                // (scroll/ketuk/geser tekan lama), bukan drawer/halaman.
-                if (widgetController.isTouchActive()) break;
-                if (multiActive && ev.getPointerCount() >= 2) {
-                    if (!multiFired) {
-                        float span = (float) Math.hypot(
-                                ev.getX(0) - ev.getX(1),
-                                ev.getY(0) - ev.getY(1));
-                        float centroidY = (ev.getY(0) + ev.getY(1)) / 2f;
-                        float ratio = multiSpan0 > 1f
-                                ? span / multiSpan0 : 1f;
-                        String action = null;
-                        if (ratio < 0.72f) {
-                            action = prefs.getString(
-                                    "gesturePinchInAction", "settings");
-                        } else if (ratio > 1.38f) {
-                            action = prefs.getString(
-                                    "gesturePinchOutAction", "drawer");
-                        } else if (centroidY - multiCentroidY0 > dpInternal(56)) {
-                            action = prefs.getString(
-                                    "gestureTwoDownAction", "notifications");
-                        } else if (multiCentroidY0 - centroidY > dpInternal(56)) {
-                            action = prefs.getString(
-                                    "gestureTwoUpAction", "search");
-                        }
-                        if (action != null) {
-                            multiFired = true;
-                            swipeHandled = true;
-                            handler.removeCallbacks(longPressRunnable);
-                            sendCancel(ev);
-                            performGestureAction(action);
-                        }
-                    }
-                    return true;
-                }
-                float dx = ev.getX() - downX;
-                float dy = ev.getY() - downY;
-                long dt = Math.max(1L, ev.getEventTime() - lastTouchTime);
-                float instVel = (ev.getY() - lastTouchY) / dt;
-                velocityY = velocityY * 0.65f + instVel * 0.35f;
-                float instVelX = (ev.getX() - lastTouchX) / dt;
-                velocityX = velocityX * 0.65f + instVelX * 0.35f;
-                lastTouchY = ev.getY();
-                lastTouchX = ev.getX();
-                lastTouchTime = ev.getEventTime();
-                if (Math.abs(dx) > dpInternal(8) || Math.abs(dy) > dpInternal(8)) {
-                    handler.removeCallbacks(longPressRunnable);
-                }
-                if (longPressFired) return true;
-                if (statsDragging) {
-                    dragStatsTo(dx);
-                    return true;
-                }
-                if (drawerController.isDragging()) {
-                    drawerController.dragDrawerTo(dy);
-                    return true;
-                }
-                if (swipeHandled) return true;
-                // Geser kiri dari beranda = halaman statistik,
-                // geser kanan di statistik = kembali, mengikuti jari.
-                boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
-                // Halaman 2 -> geser kanan kembali halaman 1.
-                if (horizontal && !drawerController.isOpen() && !statsOpen
-                        && homePage == 1 && dx > dpInternal(56)) {
-                    setHomePageInternal(0, true);
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                // Halaman 1 -> geser kiri halaman 2 dulu; dari
-                // halaman 2 geser kiri lagi baru Statistik.
-                if (horizontal && !drawerController.isOpen() && !statsOpen
-                        && homePage == 0 && dx < -dpInternal(56)
-                        && "stats".equals(prefs.getString(
-                                "gestureSwipeLeftAction", "stats"))) {
-                    setHomePageInternal(1, true);
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                // Geser kanan dari beranda: aksi pilihan user
-                // (default pencarian aplikasi).
-                if (horizontal && !drawerController.isOpen() && !statsOpen && dx > dpInternal(56)
-                        && prefInternal("gestureSwipeRight", true)) {
-                    performGestureAction(prefs.getString(
-                            "gestureSwipeRightAction", "none"));
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                // Geser kiri selain Statistik: tunggu ambang, lalu aksi.
-                if (horizontal && !drawerController.isOpen() && !statsOpen && dx < -dpInternal(56)
-                        && !"stats".equals(prefs.getString(
-                                "gestureSwipeLeftAction", "stats"))) {
-                    performGestureAction(prefs.getString(
-                            "gestureSwipeLeftAction", "stats"));
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                if (horizontal && !drawerController.isOpen() && prefInternal("drawerAnim", true)) {
-                    if (!statsOpen && homePage == 1 && dx < -dpInternal(10)
-                            && "stats".equals(prefs.getString(
-                                    "gestureSwipeLeftAction", "stats"))) {
-                        beginStatsDrag(dx);
-                        dragStatsTo(dx);
-                        swipeHandled = true;
-                        sendCancel(ev);
-                        return true;
-                    }
-                    if (statsOpen && dx > dpInternal(10)) {
-                        beginStatsDrag(dx);
-                        dragStatsTo(dx);
-                        swipeHandled = true;
-                        sendCancel(ev);
-                        return true;
-                    }
-                }
-                if (horizontal && !drawerController.isOpen() && !prefInternal("drawerAnim", true)
-                        && Math.abs(dx) > dpInternal(56)) {
-                    if (!statsOpen && dx < 0) {
-                        if (homePage == 0 && "stats".equals(prefs.getString(
-                                "gestureSwipeLeftAction", "stats"))) {
-                            setHomePageInternal(1, true);
-                        } else {
-                            openStats();
-                        }
-                    }
-                    else if (statsOpen && dx > 0) closeStats();
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                boolean vertical = Math.abs(dy) > Math.abs(dx) * 1.15f;
-                if (!vertical) break;
-                // Buka drawer: drag mengikuti jari sejak slop kecil,
-                // seperti Lawnchair, bukan menunggu ambang besar.
-                if (!drawerController.isOpen() && !statsOpen && dy < -dpInternal(10)
-                        && prefInternal("gestureSwipeUp", true)
-                        && prefInternal("drawerAnim", true)) {
-                    drawerController.beginDrawerDrag(dy);
-                    drawerController.dragDrawerTo(dy);
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                if (!drawerController.isOpen() && !statsOpen && dy < -dpInternal(48)
-                        && prefInternal("gestureSwipeUp", true)) {
-                    drawerController.openDrawer(false);
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                // Tutup drawer: tarik ke bawah saat di paling atas.
-                // Tarikan kecil lalu lepas = kembali terbuka (settle),
-                // jadi tidak sensitif seperti keluhan sebelumnya.
-                if (drawerController.isOpen() && dy > dpInternal(10) && drawerController.drawerAtTop()
-                        && prefInternal("drawerAnim", true)) {
-                    if (drawerController.searchActive()) {
-                        if (dy > dpInternal(24)) {
-                            drawerController.cancelSearch();
-                            swipeHandled = true;
-                            sendCancel(ev);
-                            return true;
-                        }
-                    } else {
-                        drawerController.beginDrawerDrag(dy);
-                        drawerController.dragDrawerTo(dy);
-                        swipeHandled = true;
-                        sendCancel(ev);
-                        return true;
-                    }
-                }
-                if (!drawerController.isOpen() && !statsOpen && dy > dpInternal(48)
-                        && prefInternal("gestureSwipeDown", true)
-                        && downY < home.getHeight() * 0.4f) {
-                    expandNotifications();
-                    swipeHandled = true;
-                    sendCancel(ev);
-                    return true;
-                }
-                break;
-            }
-            case MotionEvent.ACTION_POINTER_DOWN:
-                if (widgetController.isTouchActive()) break;
-                // Jari kedua: akhiri drag dengan settle, jangan stuck.
-                handler.removeCallbacks(longPressRunnable);
-                if (!drawerController.isOpen() && !statsOpen
-                        && ev.getPointerCount() >= 2) {
-                    // Gestur cubit / dua jari ala Nova di beranda.
-                    multiActive = true;
-                    multiFired = false;
-                    multiSpan0 = (float) Math.hypot(
-                            ev.getX(0) - ev.getX(1),
-                            ev.getY(0) - ev.getY(1));
-                    multiCentroidY0 = (ev.getY(0) + ev.getY(1)) / 2f;
-                    return true;
-                }
-                if (statsDragging) {
-                    settleStats(statsProgress()
-                            > (statsDragWasOpen ? 0.65f : 0.28f), 2.2f);
-                    swipeHandled = false;
-                    return true;
-                }
-                if (drawerController.isDragging()) {
-                    drawerController.settleDrawer(drawerController.drawerProgress()
-                            > (drawerController.dragWasOpen() ? 0.65f : 0.28f), 2.2f);
-                    swipeHandled = false;
-                    return true;
-                }
-                break;
-            case MotionEvent.ACTION_POINTER_UP:
-                if (multiActive) {
-                    multiActive = false;
-                    if (multiFired) {
-                        multiFired = false;
-                        swipeHandled = false;
-                        return true;
-                    }
-                }
-                break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL: {
-                if (widgetController.isTouchActive()) {
-                    widgetController.setTouchActive(false);
-                    handler.removeCallbacks(longPressRunnable);
-                    break;
-                }
-                multiActive = false;
-                multiFired = false;
-                handler.removeCallbacks(longPressRunnable);
-                boolean cancelled =
-                        ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
-                // Jari berhenti sebelum lepas: kecepatan lama tidak
-                // boleh melempar halaman sendiri.
-                if (cancelled
-                        || ev.getEventTime() - lastTouchTime > 90L) {
-                    velocityX = 0f;
-                    velocityY = 0f;
-                }
-                if (statsDragging) {
-                    boolean open;
-                    if (velocityX < -0.35f) open = true;
-                    else if (velocityX > 0.35f) open = false;
-                    else open = statsProgress()
-                            > (statsDragWasOpen ? 0.65f : 0.28f);
-                    settleStats(open, Math.abs(velocityX) + 1.2f);
-                    swipeHandled = false;
-                    longPressFired = false;
-                    return true;
-                }
-                if (drawerController.isDragging()) {
-                    // Keputusan dari kecepatan lemparan + progress,
-                    // sama seperti fling Lawnchair.
-                    boolean open;
-                    if (velocityY < -0.35f) open = true;
-                    else if (velocityY > 0.35f) open = false;
-                    else open = drawerController.drawerProgress()
-                            > (drawerController.dragWasOpen() ? 0.65f : 0.28f);
-                    if (!open) {
-                        drawerController.hideKeyboard();
-                        drawerController.hideWebSuggestions();
-                    }
-                    drawerController.settleDrawer(open, Math.abs(velocityY) + 1.2f);
-                    swipeHandled = false;
-                    longPressFired = false;
-                    return true;
-                }
-                if (swipeHandled || longPressFired) {
-                    swipeHandled = false;
-                    longPressFired = false;
-                    return true;
-                }
-                break;
-            }
-        }
-        return super.dispatchTouchEvent(ev);
-    }
-
-    private void sendCancel(MotionEvent ev) {
-        MotionEvent cancel = MotionEvent.obtain(ev);
-        cancel.setAction(MotionEvent.ACTION_CANCEL);
-        super.dispatchTouchEvent(cancel);
-        cancel.recycle();
+        return gestureController.dispatchTouchEvent(ev);
     }
 
     private void openFennecSearch() {
@@ -6879,43 +6490,6 @@ public class MainActivity extends Activity
         }
         Toast.makeText(this, "Fennec F-Droid tidak terpasang", Toast.LENGTH_SHORT).show();
     }
-
-    private void expandNotifications() {
-        try {
-            Object sb = getSystemService("statusbar");
-            sb.getClass().getMethod("expandNotificationsPanel").invoke(sb);
-        } catch (Exception e) {
-            Toast.makeText(this, "Panel notifikasi tidak bisa dibuka dari sini",
-                    Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void doubleTapSleep() {
-        try {
-            Object pm = getSystemService(POWER_SERVICE);
-            pm.getClass().getMethod("goToSleep", long.class)
-                    .invoke(pm, System.currentTimeMillis());
-        } catch (Exception e) {
-            // ROM menolak API sistem: bila root launcher sudah pernah
-            // diizinkan (Ekosistem Mora / clear cache), pakai keyevent
-            // sleep lewat root. Tanpa root jangan memunculkan prompt
-            // tiba-tiba hanya karena ketuk dua kali.
-            if (settingsScreens.rootGranted()) {
-                settingsScreens.runRoot("input keyevent 223", (ok, out) -> {
-                    if (!ok) {
-                        Toast.makeText(this,
-                                "Ketuk dua kali untuk tidur gagal",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                });
-            } else {
-                Toast.makeText(this,
-                        "Ketuk dua kali untuk tidur butuh izin sistem/root di ROM ini",
-                        Toast.LENGTH_SHORT).show();
-            }
-        }
-    }
-
 
     private void registerPkgReceiver() {
         pkgReceiver = new BroadcastReceiver() {
@@ -6991,7 +6565,7 @@ public class MainActivity extends Activity
             updatePageDotsInternal();
             rebuildHomeCanvasInternal();
         }
-        closeStats();
+        closeStatsInternal();
         drawerController.closeDrawer();
         // Tekan Home dari drawer/statistik: segarkan jam sekarang,
         // jangan tunggu tick terjadwal (detik Mono bisa basi).
@@ -7008,7 +6582,7 @@ public class MainActivity extends Activity
         else if (settingsScreens.isOpen()) {
             if (settingsScreens.category() != null) settingsScreens.showSettingsList();
             else settingsScreens.closeSettings();
-        } else if (statsOpen) closeStats();
+        } else if (statsOpen) closeStatsInternal();
         else if (drawerController.isOpen() && drawerController.searchActive()) drawerController.cancelSearch();
         else if (drawerController.isOpen()) drawerController.closeDrawer();
         else if (homePage == 1) setHomePageInternal(0, true);
