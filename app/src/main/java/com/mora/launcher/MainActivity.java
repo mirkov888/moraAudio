@@ -19,6 +19,7 @@ import android.content.pm.ShortcutInfo;
 import android.database.Cursor;
 import android.os.UserHandle;
 import android.provider.ContactsContract;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.content.Context;
 import android.content.Intent;
@@ -44,6 +45,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Outline;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -334,6 +336,20 @@ public class MainActivity extends Activity
                 t.setDaemon(true);
                 return t;
             });
+    // Wallpaper terjadwal (T.5, v1.68): scan folder SAF + decode
+    // + setBitmap di thread sendiri; tanpa WorkManager/service/
+    // timer, jatuh tempo hanya dicek saat foreground (onResume).
+    private static final int REQ_WALLPAPER_FOLDER = 44;
+    private final ExecutorService wallpaperExecutor =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "mora-wallpaper");
+                t.setDaemon(true);
+                return t;
+            });
+    private volatile boolean wallpaperBusy = false;
+    // Percobaan otomatis terakhir (in-memory): folder rusak/
+    // izin hilang tidak di-scan ulang tiap onResume.
+    private volatile long wallpaperAttemptMs = 0L;
     private final Object iconPackLock = new Object();
     // Cache appfilter PER paket (maks 4): pack global dan pack
     // per aplikasi (v1.51) tidak lagi saling menimpa satu slot
@@ -446,6 +462,331 @@ public class MainActivity extends Activity
             }
         } catch (Exception ignored) { }
     }
+    // ---------- Wallpaper terjadwal (T.5, v1.68) ----------
+    // Folder gambar dipilih lewat SAF (izin baca persisten),
+    // interval dicek hanya saat launcher masuk foreground
+    // (onResume): tanpa WorkManager, tanpa service jalan terus,
+    // tanpa timer. Gambar digilir urut nama dari folder
+    // (termasuk subfolder maks 3 tingkat, maks 500 gambar),
+    // di-decode downsample di background sesuai ukuran layar,
+    // lalu WallpaperManager untuk layar utama + kunci. Warna
+    // ambient mengikuti wallpaper baru lewat
+    // refreshAmbientColorInternal sesudah berhasil.
+
+    private String wallpaperFolderUri() {
+        String s = prefs.getString("wallpaperFolder", "");
+        return s == null ? "" : s;
+    }
+
+    /** Label folder untuk Settings, mis. Pictures/Wallpaper. */
+    private String wallpaperFolderLabelInternal() {
+        String uri = wallpaperFolderUri();
+        if (uri.isEmpty()) {
+            return "Belum dipilih · ketuk untuk pilih folder gambar";
+        }
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(
+                    Uri.parse(uri));
+            int colon = docId.indexOf(':');
+            String path = colon >= 0 ? docId.substring(colon + 1)
+                    : docId;
+            if (path.isEmpty()) path = docId;
+            return path + " · ketuk untuk ganti folder";
+        } catch (Exception e) {
+            return "Folder tersimpan · ketuk untuk pilih ulang";
+        }
+    }
+
+    private String wallpaperStatusLabelInternal() {
+        long last = CoreLogic.parseWallpaperLastMs(
+                prefs.getString("wallpaperLastMs", "0"));
+        if (last <= 0L) return "Belum pernah diganti dari folder ini";
+        String when = new SimpleDateFormat("d MMM yyyy HH:mm",
+                new Locale("id", "ID")).format(new Date(last));
+        return "Terakhir diganti " + when;
+    }
+
+    private void pickWallpaperFolderInternal() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_WALLPAPER_FOLDER);
+        } catch (Exception e) {
+            toast("Tidak bisa membuka pemilih folder");
+        }
+    }
+
+    /** Hasil picker folder wallpaper; true bila request ini. */
+    private boolean handleWallpaperFolderResult(int requestCode,
+            int resultCode, Intent data) {
+        if (requestCode != REQ_WALLPAPER_FOLDER) return false;
+        if (resultCode != RESULT_OK || data == null
+                || data.getData() == null) {
+            return true; // batal: folder lama tidak berubah
+        }
+        final Uri tree = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception e) {
+            toast("Izin folder tidak bisa disimpan, pilih folder lain");
+            return true;
+        }
+        // Folder baru: giliran mulai dari gambar pertama lagi.
+        prefs.edit().putString("wallpaperFolder", tree.toString())
+                .putString("wallpaperLastUri", "")
+                .putString("wallpaperLastMs", "0").apply();
+        wallpaperAttemptMs = 0L;
+        if (settingsScreens.isOpen()) {
+            settingsScreens.showSettingsCategory("general");
+        }
+        if (prefInternal("wallpaperAuto", false)) {
+            // Auto nyala: langsung terapkan gambar pertama supaya
+            // hasil pilihan folder langsung terlihat.
+            changeWallpaperInternal(true);
+        } else {
+            toast("Folder wallpaper tersimpan");
+        }
+        return true;
+    }
+
+    /** Toggle auto diubah dari Settings. */
+    private void onWallpaperAutoToggledInternal() {
+        if (!prefInternal("wallpaperAuto", false)) return;
+        if (wallpaperFolderUri().isEmpty()) {
+            toast("Pilih folder wallpaper dulu");
+            return;
+        }
+        maybeChangeWallpaperOnForeground();
+    }
+
+    /**
+     * Cek jatuh tempo saat foreground. Diam saja bila belum
+     * waktunya / folder belum dipilih; kegagalan otomatis tidak
+     * di-toast dan tidak diulang lebih sering dari 10 menit.
+     */
+    private void maybeChangeWallpaperOnForeground() {
+        if (!prefInternal("wallpaperAuto", false)) return;
+        if (wallpaperFolderUri().isEmpty() || wallpaperBusy) return;
+        long now = System.currentTimeMillis();
+        long last = CoreLogic.parseWallpaperLastMs(
+                prefs.getString("wallpaperLastMs", "0"));
+        int interval = CoreLogic.clampWallpaperIntervalH(
+                prefs.getInt("wallpaperIntervalH", 24));
+        if (!CoreLogic.wallpaperDue(last, now, interval)) return;
+        if (now - wallpaperAttemptMs < 10 * 60_000L) return;
+        changeWallpaperInternal(false);
+    }
+
+    /** Ganti sekarang (manual dari Settings / folder baru). */
+    private void changeWallpaperNowInternal() {
+        if (wallpaperFolderUri().isEmpty()) {
+            toast("Pilih folder wallpaper dulu");
+            return;
+        }
+        changeWallpaperInternal(true);
+    }
+
+    private void changeWallpaperInternal(boolean manual) {
+        if (wallpaperBusy) {
+            if (manual) toast("Wallpaper sedang diganti…");
+            return;
+        }
+        final String folder = wallpaperFolderUri();
+        if (folder.isEmpty()) return;
+        wallpaperBusy = true;
+        wallpaperAttemptMs = System.currentTimeMillis();
+        if (manual) toast("Mengganti wallpaper…");
+        wallpaperExecutor.execute(() -> {
+            String result;
+            try {
+                result = applyNextWallpaper(folder);
+            } catch (SecurityException e) {
+                Log.w("MoraLauncher", "wallpaper folder izin hilang", e);
+                result = "Folder wallpaper tidak bisa diakses, "
+                        + "pilih folder lagi";
+            } catch (OutOfMemoryError e) {
+                Log.w("MoraLauncher", "wallpaper OOM", e);
+                result = "Gambar wallpaper terlalu besar";
+            } catch (Exception e) {
+                Log.w("MoraLauncher", "wallpaper gagal", e);
+                result = "Wallpaper gagal diganti";
+            }
+            final String message = result;
+            final boolean ok = message != null
+                    && message.startsWith("OK:");
+            handler.post(() -> {
+                wallpaperBusy = false;
+                if (ok) {
+                    // Ambient mengikuti wallpaper baru.
+                    refreshAmbientColorInternal();
+                    if (manual) {
+                        toast("Wallpaper diganti: "
+                                + message.substring(3));
+                    }
+                    if (settingsScreens.isOpen()
+                            && "general".equals(
+                                    settingsScreens.category())) {
+                        settingsScreens.showSettingsCategory("general");
+                    }
+                } else if (manual) {
+                    toast(message == null
+                            ? "Wallpaper gagal diganti" : message);
+                }
+            });
+        });
+    }
+
+    /**
+     * Scan folder, pilih gambar berikutnya, decode downsample,
+     * pasang. Mengembalikan "OK:<nama>" atau pesan gagal jujur.
+     * Jalan di wallpaperExecutor saja.
+     */
+    private String applyNextWallpaper(String folderUri)
+            throws Exception {
+        Uri tree = Uri.parse(folderUri);
+        List<String[]> images = new ArrayList<>(); // {uri, nama}
+        scanWallpaperFolder(tree,
+                DocumentsContract.getTreeDocumentId(tree), 0,
+                images, new HashSet<>());
+        if (images.isEmpty()) {
+            return "Tidak ada gambar di folder wallpaper";
+        }
+        Collections.sort(images, (a, b) -> {
+            int byName = a[1].toLowerCase(Locale.ROOT)
+                    .compareTo(b[1].toLowerCase(Locale.ROOT));
+            return byName != 0 ? byName : a[0].compareTo(b[0]);
+        });
+        List<String> uris = new ArrayList<>(images.size());
+        for (String[] img : images) uris.add(img[0]);
+        String next = CoreLogic.pickNextWallpaper(uris,
+                prefs.getString("wallpaperLastUri", ""));
+        String name = "";
+        for (String[] img : images) {
+            if (img[0].equals(next)) { name = img[1]; break; }
+        }
+        Bitmap bmp = decodeWallpaperBitmap(Uri.parse(next));
+        if (bmp == null) return "Gambar wallpaper tidak bisa dibaca";
+        try {
+            WallpaperManager wm = WallpaperManager.getInstance(this);
+            int wantW = Math.max(1, wm.getDesiredMinimumWidth());
+            int wantH = Math.max(1, wm.getDesiredMinimumHeight());
+            Rect crop = centerCropRect(bmp.getWidth(),
+                    bmp.getHeight(), wantW, wantH);
+            wm.setBitmap(bmp, crop, true,
+                    WallpaperManager.FLAG_SYSTEM
+                            | WallpaperManager.FLAG_LOCK);
+        } finally {
+            bmp.recycle();
+        }
+        prefs.edit()
+                .putString("wallpaperLastMs",
+                        String.valueOf(System.currentTimeMillis()))
+                .putString("wallpaperLastUri", next)
+                .apply();
+        return "OK:" + name;
+    }
+
+    /** Rekursi folder SAF maks 3 tingkat / 500 gambar. */
+    private void scanWallpaperFolder(Uri tree, String parentDocId,
+            int depth, List<String[]> out, Set<String> visited) {
+        if (depth > 3 || out.size() >= 500
+                || !visited.add(parentDocId)) {
+            return;
+        }
+        Uri children = DocumentsContract
+                .buildChildDocumentsUriUsingTree(tree, parentDocId);
+        String[] cols = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try (Cursor c = getContentResolver().query(children, cols,
+                null, null, null)) {
+            if (c == null) return;
+            List<String> subFolders = new ArrayList<>();
+            while (c.moveToNext() && out.size() < 500) {
+                String docId = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                if (docId == null || mime == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR
+                        .equals(mime)) {
+                    subFolders.add(docId);
+                } else if (mime.startsWith("image/")) {
+                    Uri doc = DocumentsContract
+                            .buildDocumentUriUsingTree(tree, docId);
+                    out.add(new String[]{doc.toString(),
+                            name == null ? docId : name});
+                }
+            }
+            for (String sub : subFolders) {
+                scanWallpaperFolder(tree, sub, depth + 1, out,
+                        visited);
+            }
+        }
+    }
+
+    /**
+     * Decode terkecil yang masih menutupi ukuran wallpaper
+     * yang diinginkan sistem: downsample pangkat dua dari
+     * bounds, dibatasi sisi maks 4096 dan total 8 megapiksel
+     * supaya panorama/screenshot panjang tidak OOM. Orientasi
+     * EXIF dihormati seperti ikon galeri.
+     */
+    private Bitmap decodeWallpaperBitmap(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        WallpaperManager wm = WallpaperManager.getInstance(this);
+        int wantW = Math.max(1, wm.getDesiredMinimumWidth());
+        int wantH = Math.max(1, wm.getDesiredMinimumHeight());
+        int sample = 1;
+        while (true) {
+            int w = bounds.outWidth / (sample * 2);
+            int h = bounds.outHeight / (sample * 2);
+            boolean stillCovers = w >= wantW && h >= wantH;
+            boolean tooBig = Math.max(w, h) > 4096
+                    || (long) w * h > 8_000_000L;
+            if (!stillCovers && !tooBig) break;
+            if (w <= 0 || h <= 0) break;
+            sample *= 2;
+            if (sample > 64) break;
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        Bitmap decoded;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            decoded = BitmapFactory.decodeStream(in, null, opts);
+        }
+        if (decoded == null) return null;
+        return applyExifOrientation(uri, decoded);
+    }
+
+    /** Crop tengah sesuai rasio ukuran wallpaper diinginkan. */
+    private Rect centerCropRect(int bmpW, int bmpH,
+            int wantW, int wantH) {
+        if (bmpW <= 0 || bmpH <= 0 || wantW <= 0 || wantH <= 0) {
+            return null;
+        }
+        float wantRatio = (float) wantW / wantH;
+        float bmpRatio = (float) bmpW / bmpH;
+        int cropW = bmpW, cropH = bmpH;
+        if (bmpRatio > wantRatio) {
+            cropW = Math.max(1, Math.round(bmpH * wantRatio));
+        } else {
+            cropH = Math.max(1, Math.round(bmpW / wantRatio));
+        }
+        int left = (bmpW - cropW) / 2;
+        int top = (bmpH - cropH) / 2;
+        return new Rect(left, top, left + cropW, top + cropH);
+    }
+
     private boolean prefInternal(String k, boolean def) { return prefs.getBoolean(k, def); }
     private int dpInternal(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -7283,6 +7624,23 @@ public class MainActivity extends Activity
         toast("Semua bubble dihentikan");
     }
 
+    // Wallpaper terjadwal (T.5, v1.68) untuk SettingsScreens.
+    @Override public String wallpaperFolderLabel() {
+        return wallpaperFolderLabelInternal();
+    }
+    @Override public String wallpaperStatusLabel() {
+        return wallpaperStatusLabelInternal();
+    }
+    @Override public void pickWallpaperFolder() {
+        pickWallpaperFolderInternal();
+    }
+    @Override public void changeWallpaperNow() {
+        changeWallpaperNowInternal();
+    }
+    @Override public void onWallpaperAutoToggled() {
+        onWallpaperAutoToggledInternal();
+    }
+
     /**
      * Dialog Ubah nama & ikon per aplikasi (Fase 1.2, v1.51).
      * Pilihan ikon: ikut tema global, asli, mono, icon pack
@@ -9560,6 +9918,9 @@ public class MainActivity extends Activity
             hiddenDialog = null;
         }
         frequentCache = null;
+        // Wallpaper hasil restore boleh dicoba lagi segera,
+        // jangan tertahan throttle percobaan sebelum restore.
+        wallpaperAttemptMs = 0L;
         if (!prefInternal("appBubbles", true)) {
             try { stopService(new Intent(this, BubbleService.class)); }
             catch (Exception ignored) { }
@@ -10099,6 +10460,10 @@ public class MainActivity extends Activity
         if (handleCustomGalleryResult(requestCode, resultCode, data)) {
             return;
         }
+        if (handleWallpaperFolderResult(requestCode, resultCode,
+                data)) {
+            return;
+        }
         // Gerbang kunci di titik commit, bukan sebelum picker:
         // picker SAF membuat launcher ke background (sesi gugur
         // di onPause), jadi autentikasi sebelum picker tidak
@@ -10225,6 +10590,9 @@ public class MainActivity extends Activity
         applyRefreshRateInternal();
         updateWallpaperBlur();
         refreshAmbientColorInternal();
+        // Wallpaper terjadwal (T.5): cek jatuh tempo hanya saat
+        // foreground, tanpa timer/service jalan terus.
+        maybeChangeWallpaperOnForeground();
         maybeRefreshWeather();
         tickClockInternal();
         if (!allApps.isEmpty() && !drawerController.isOpen()) {

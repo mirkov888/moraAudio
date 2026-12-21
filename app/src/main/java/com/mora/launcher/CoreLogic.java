@@ -312,6 +312,16 @@ final class CoreLogic {
             {"edgeRightTopAction", "s", "notifications"},
             {"edgeRightMidAction", "s", "stats"},
             {"edgeRightBottomAction", "s", "sleep"},
+            // T.5 (v1.68): wallpaper terjadwal dari folder SAF.
+            // wallpaperFolder/LastUri adalah URI content://;
+            // izin persisten SAF tidak ikut backup, jadi sesudah
+            // restore di perangkat/instalasi lain folder mungkin
+            // perlu dipilih ulang (gagal jujur, bukan crash).
+            {"wallpaperAuto", "b", "false"},
+            {"wallpaperFolder", "s", ""},
+            {"wallpaperIntervalH", "i", "24"},
+            {"wallpaperLastMs", "s", "0"},
+            {"wallpaperLastUri", "s", ""},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -330,6 +340,7 @@ final class CoreLogic {
             case "homePages": return new int[]{2, 8};
             case "folderStyle": return new int[]{0, 1};
             case "edgeZoneDp": return new int[]{8, 32};
+            case "wallpaperIntervalH": return new int[]{1, 168};
             default: return null;
         }
     }
@@ -645,6 +656,10 @@ final class CoreLogic {
             case "searchUrl":
                 return (value.startsWith("https://") || value.startsWith("http://"))
                         && value.length() <= 512 ? value : null;
+            case "wallpaperFolder": case "wallpaperLastUri":
+                return validWallpaperUri(value) ? value : null;
+            case "wallpaperLastMs":
+                return validWallpaperLastMs(value) ? value : null;
             case "gestureDoubleTapAction":
             case "gestureSwipeRightAction":
             case "gestureSwipeLeftAction":
@@ -1249,6 +1264,80 @@ final class CoreLogic {
         return inward < -releasePx
                 || (Math.abs(dy) > releasePx
                         && Math.abs(dy) > Math.abs(dx) * 1.15f);
+    }
+
+    // ---------- Wallpaper terjadwal (T.5, v1.68) ----------
+
+    /** Pilihan interval Settings (jam); 24 = harian. */
+    static final int[] WALLPAPER_INTERVALS_H = {1, 3, 6, 12, 24};
+
+    static int clampWallpaperIntervalH(int hours) {
+        return Math.max(1, Math.min(168, hours));
+    }
+
+    /**
+     * Jatuh tempo ganti wallpaper: belum pernah diganti selalu
+     * jatuh tempo; jam perangkat mundur tidak memicu ganti
+     * berulang. Dicek hanya saat launcher masuk foreground,
+     * tanpa timer/service jalan terus.
+     */
+    static boolean wallpaperDue(long lastMs, long nowMs, int intervalH) {
+        if (lastMs <= 0L) return true;
+        if (nowMs < lastMs) return false;
+        long span = clampWallpaperIntervalH(intervalH) * 3_600_000L;
+        return nowMs - lastMs >= span;
+    }
+
+    /**
+     * Gambar berikutnya sesudah yang terakhir dipakai dari daftar
+     * URI yang sudah terurut nama: urut, bukan acak, supaya tidak
+     * mengulang gambar yang sama dua kali berturut-turut. URI
+     * terakhir yang sudah tidak ada di folder mulai lagi dari
+     * gambar pertama. Null bila folder kosong.
+     */
+    static String pickNextWallpaper(List<String> sortedUris,
+            String lastUri) {
+        if (sortedUris == null || sortedUris.isEmpty()) return null;
+        if (lastUri != null && !lastUri.isEmpty()) {
+            int at = sortedUris.indexOf(lastUri);
+            if (at >= 0) {
+                return sortedUris.get((at + 1) % sortedUris.size());
+            }
+        }
+        return sortedUris.get(0);
+    }
+
+    /** URI SAF wallpaper: kosong (belum dipilih) atau content://. */
+    static boolean validWallpaperUri(String value) {
+        if (value == null) return false;
+        if (value.isEmpty()) return true;
+        if (!value.startsWith("content://") || value.length() > 1024) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isISOControl(c) || c == ' ') return false;
+        }
+        return true;
+    }
+
+    /** Waktu ganti terakhir tersimpan sebagai string angka ms. */
+    static boolean validWallpaperLastMs(String value) {
+        if (value == null || value.isEmpty() || value.length() > 19) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            if (!Character.isDigit(value.charAt(i))) return false;
+        }
+        try {
+            return Long.parseLong(value) >= 0L;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    static long parseWallpaperLastMs(String value) {
+        return validWallpaperLastMs(value) ? Long.parseLong(value) : 0L;
     }
 
     /** Aksi gestur yang dikenal performGestureAction + backup. */

@@ -24,6 +24,9 @@
          pilihan saja; tanpa ini pilihan itu tidak ditawarkan. -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Wallpaper terjadwal (T.5, v1.68): WallpaperManager
+         setBitmap dari folder gambar pilihan pengguna (SAF). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />

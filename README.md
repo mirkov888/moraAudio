@@ -872,3 +872,27 @@ alih sentuhan paling tepi sebelum launcher menerimanya;
 lebarkan zona bila itu terjadi. Preferensi baru
 edgeGestures/edgeZoneDp + 6 aksi tepi ikut backup Java +
 Rust, backup lama tetap bisa direstore. Belum diuji di HP.
+
+v1.68: T.5 wallpaper terjadwal (branch mora-launcher-fitur).
+Pilih folder gambar lewat SAF (izin baca persisten, termasuk
+subfolder maks 3 tingkat / 500 gambar) di Settings > General,
+interval 1/3/6/12/24 jam (24 = harian, default). Tanpa
+WorkManager dan tanpa service jalan terus: jatuh tempo hanya
+dicek saat launcher masuk foreground (onResume), jadi ganti
+terjadi saat layar/launcher dibuka sesudah interval lewat,
+bukan tepat pada jamnya bila launcher tidak dibuka. Gambar
+digilir urut nama (tidak mengulang yang sama berturut-turut),
+di-decode downsample terkecil yang menutupi ukuran wallpaper
+sistem (dibatasi sisi 4096 / 8 megapiksel, orientasi EXIF
+dihormati) di background, lalu dipasang WallpaperManager
+untuk layar utama + kunci dengan crop tengah. Tombol "Ganti
+wallpaper sekarang" + status terakhir diganti; memilih folder
+saat auto nyala langsung menerapkan gambar pertama. Warna
+ambient mengikuti wallpaper baru. Folder kosong/izin hilang
+gagal jujur lewat toast (manual) dan tidak diulang otomatis
+lebih sering dari 10 menit. Preferensi baru wallpaperAuto/
+wallpaperFolder/wallpaperIntervalH/wallpaperLastMs/
+wallpaperLastUri ikut backup Java + Rust, backup lama tetap
+bisa direstore; izin persisten SAF tidak ikut backup, jadi
+sesudah restore di perangkat/instalasi lain folder mungkin
+perlu dipilih ulang. Belum diuji di HP.

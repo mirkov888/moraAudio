@@ -430,6 +430,11 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("edgeLeftTopAction", 's'), ("edgeLeftMidAction", 's'),
     ("edgeLeftBottomAction", 's'), ("edgeRightTopAction", 's'),
     ("edgeRightMidAction", 's'), ("edgeRightBottomAction", 's'),
+    // T.5 (v1.68): wallpaper terjadwal dari folder SAF; izin
+    // persisten SAF tidak ikut backup.
+    ("wallpaperAuto", 'b'), ("wallpaperFolder", 's'),
+    ("wallpaperIntervalH", 'i'), ("wallpaperLastMs", 's'),
+    ("wallpaperLastUri", 's'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -447,6 +452,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "homePages" => Some((2, 8)),
         "folderStyle" => Some((0, 1)),
         "edgeZoneDp" => Some((8, 32)),
+        "wallpaperIntervalH" => Some((1, 168)),
         _ => None,
     };
     match range {
@@ -722,6 +728,23 @@ fn legacy_page_key(key: &str) -> Option<&'static str> {
     }
 }
 
+/// URI SAF wallpaper (T.5, v1.68): kosong atau content://,
+/// aturan sama dengan CoreLogic.validWallpaperUri di Java.
+fn valid_wallpaper_uri(value: &str) -> bool {
+    value.is_empty()
+        || (value.starts_with("content://")
+            && value.chars().count() <= 1024
+            && !value.chars().any(|c| c.is_control() || c == ' '))
+}
+
+/// Waktu ganti wallpaper terakhir (string angka ms >= 0).
+fn valid_wallpaper_last_ms(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= 19
+        && value.chars().all(|c| c.is_ascii_digit())
+        && value.parse::<i64>().map(|v| v >= 0).unwrap_or(false)
+}
+
 fn validate_backup_string(key: &str, value: &str) -> Option<String> {
     if value.chars().count() > 65536 {
         return None;
@@ -856,6 +879,22 @@ fn validate_backup_string(key: &str, value: &str) -> Option<String> {
         "searchUrl" => {
             if (value.starts_with("https://") || value.starts_with("http://"))
                 && value.chars().count() <= 512 {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        }
+        // T.5 (v1.68): URI SAF folder/gambar terakhir + waktu ms,
+        // aturan sama dengan CoreLogic di Java.
+        "wallpaperFolder" | "wallpaperLastUri" => {
+            if valid_wallpaper_uri(value) {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        }
+        "wallpaperLastMs" => {
+            if valid_wallpaper_last_ms(value) {
                 Some(value.to_string())
             } else {
                 None
@@ -1354,6 +1393,35 @@ mod tests {
             "# Mora Launcher backup\nedgeGestures=i:1\n",
             "# Mora Launcher backup\nedgeZoneDp=s:lebar\n",
             "# Mora Launcher backup\nedgeLeftMidAction=s:terbang\n",
+        ] {
+            assert!(validate_backup(bad).starts_with("ERR:"),
+                    "{}", bad);
+        }
+    }
+
+    #[test]
+    fn wallpaper_schedule_backup() {
+        // v1.68 (T.5): toggle, folder SAF, interval (di-clamp
+        // 1..168), waktu + URI terakhir ikut backup; backup
+        // lama tanpa kunci ini OK, URI/waktu rusak ditolak.
+        let out = validate_backup(
+            "# Mora Launcher backup\nwallpaperAuto=b:true\nwallpaperFolder=s:content://com.android.externalstorage.documents/tree/primary%3APictures%2FWallpaper\nwallpaperIntervalH=i:999\nwallpaperLastMs=s:1766000000000\nwallpaperLastUri=s:content://com.android.externalstorage.documents/tree/primary%3APictures%2FWallpaper/document/primary%3APictures%2FWallpaper%2Fa.jpg\n");
+        assert!(out.starts_with("OK\n"), "{}", out);
+        assert!(out.contains("wallpaperAuto=b:true"), "{}", out);
+        assert!(out.contains("wallpaperIntervalH=i:168"), "{}", out);
+        assert!(out.contains("wallpaperLastMs=s:1766000000000"),
+                "{}", out);
+        // Folder kosong = belum dipilih, tetap sah.
+        let empty = validate_backup(
+            "# Mora Launcher backup\nwallpaperAuto=b:false\nwallpaperFolder=s:\nwallpaperLastMs=s:0\nwallpaperLastUri=s:\n");
+        assert!(empty.starts_with("OK\n"), "{}", empty);
+        for bad in [
+            "# Mora Launcher backup\nwallpaperAuto=i:1\n",
+            "# Mora Launcher backup\nwallpaperFolder=s:/sdcard/Pictures\n",
+            "# Mora Launcher backup\nwallpaperFolder=s:content://x y\n",
+            "# Mora Launcher backup\nwallpaperLastMs=s:kemarin\n",
+            "# Mora Launcher backup\nwallpaperLastMs=s:-5\n",
+            "# Mora Launcher backup\nwallpaperLastUri=s:https://example.com/a.jpg\n",
         ] {
             assert!(validate_backup(bad).starts_with("ERR:"),
                     "{}", bad);

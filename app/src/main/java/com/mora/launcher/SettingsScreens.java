@@ -106,6 +106,12 @@ final class SettingsScreens {
         boolean bubbleOverlayGranted();
         void requestBubbleOverlay();
         void stopBubbles();
+        // Wallpaper terjadwal (T.5, v1.68).
+        String wallpaperFolderLabel();
+        String wallpaperStatusLabel();
+        void pickWallpaperFolder();
+        void changeWallpaperNow();
+        void onWallpaperAutoToggled();
     }
 
     private final Host host;
@@ -439,6 +445,26 @@ final class SettingsScreens {
                         String.valueOf(host.prefs().getInt(
                                 "wallpaperBlurRadius", 40)),
                         this::chooseWallpaperBlurRadius);
+                // Wallpaper terjadwal (T.5, v1.68): folder SAF +
+                // interval, dicek saat launcher dibuka, tanpa
+                // service jalan terus.
+                toggleRow(card, "Wallpaper terjadwal",
+                        "Ganti otomatis dari folder gambar saat "
+                                + "launcher dibuka · layar utama + kunci",
+                        "wallpaperAuto", false, () -> {
+                            host.onWallpaperAutoToggled();
+                            showSettingsCategory("general");
+                        });
+                valueRow(card, "Folder wallpaper",
+                        host.wallpaperFolderLabel(),
+                        host::pickWallpaperFolder);
+                valueRow(card, "Interval wallpaper",
+                        wallpaperIntervalLabel()
+                                + " · dicek saat launcher dibuka",
+                        this::chooseWallpaperInterval);
+                valueRow(card, "Ganti wallpaper sekarang",
+                        host.wallpaperStatusLabel(),
+                        host::changeWallpaperNow);
                 break;
             }
             case "home": {
@@ -959,7 +985,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.67 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.68 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -1417,6 +1443,37 @@ final class SettingsScreens {
                     host.refreshWallpaperBlur();
                     if (settingsOpen && settingsCategory != null) {
                         showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    /** Label interval wallpaper terjadwal (T.5, v1.68). */
+    String wallpaperIntervalLabel() {
+        int h = CoreLogic.clampWallpaperIntervalH(
+                host.prefs().getInt("wallpaperIntervalH", 24));
+        return h == 24 ? "24 jam (harian)" : h + " jam";
+    }
+
+    void chooseWallpaperInterval() {
+        int[] values = CoreLogic.WALLPAPER_INTERVALS_H;
+        int current = CoreLogic.clampWallpaperIntervalH(
+                host.prefs().getInt("wallpaperIntervalH", 24));
+        String[] names = new String[values.length];
+        String[] icons = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            names[i] = (values[i] == 24
+                    ? "24 jam (harian)" : values[i] + " jam")
+                    + (values[i] == current ? "  ✓" : "");
+            icons[i] = "◷";
+        }
+        host.prettyMenu("Interval wallpaper",
+                "Dicek saat launcher dibuka, tanpa service jalan terus",
+                names, icons, which -> {
+                    host.prefs().edit().putInt("wallpaperIntervalH",
+                            values[which]).apply();
+                    if (settingsOpen && "general".equals(
+                            settingsCategory)) {
+                        showSettingsCategory("general");
                     }
                 });
     }
