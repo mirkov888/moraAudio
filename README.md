@@ -423,3 +423,14 @@ SettingsScreens.java lewat interface Host; state Settings
 SettingsScreens. Perilaku 100% sama, tidak ada fitur/preferensi
 baru, backup lama tetap bisa direstore. MainActivity
 10.164 -> 9.330 baris. Belum diuji di HP.
+
+v1.43: Fase 0.2 langkah 3, refactor WidgetController (branch
+mora-launcher-fitur). Picker, bind, configure, menu widget,
+ukuran preset, wrapper drag/tekan lama, placeholder provider
+dicopot, cache HostView, dan pending bind/configure dipindah
+utuh dari MainActivity ke WidgetController.java lewat interface
+Host; state widget (manager, host, pending, sentuhan/drag,
+cache view/ukuran) kini milik WidgetController. Perilaku 100%
+sama, tidak ada fitur/preferensi baru, backup lama tetap bisa
+direstore, widget tetap tidak ikut backup. MainActivity
+9.330 -> 8.378 baris. Belum diuji di HP.

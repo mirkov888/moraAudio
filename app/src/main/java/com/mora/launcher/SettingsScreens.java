@@ -68,8 +68,8 @@ final class SettingsScreens {
         String weatherStatusLabel(); boolean hasPerm(String perm);
         Set<String> csvSet(String key);
         int allAppsSize(); int currentHomePage();
-        List<MainActivity.WidgetItem> widgetItems();
-        String widgetItemLabel(MainActivity.WidgetItem item);
+        List<WidgetController.WidgetItem> widgetItems();
+        String widgetItemLabel(WidgetController.WidgetItem item);
         List<MainActivity.Folder> folders();
         // Aksi/refresh permukaan lain
         void setClockStyle(int style);
@@ -92,7 +92,7 @@ final class SettingsScreens {
         void requestSearchPerms(boolean contacts);
         void openDrawer(boolean focusSearch);
         void showWidgetPicker(int page);
-        void showWidgetMenu(MainActivity.WidgetItem item);
+        void showWidgetMenu(WidgetController.WidgetItem item);
         void folderMenu(String folderId); void showHidden();
         void showOpeningIntro();
     }
@@ -578,13 +578,13 @@ final class SettingsScreens {
                 valueRow(card, "Tambah di halaman "
                                 + (2 - host.currentHomePage()), null,
                         () -> host.showWidgetPicker(1 - host.currentHomePage()));
-                List<MainActivity.WidgetItem> widgets = host.widgetItems();
+                List<WidgetController.WidgetItem> widgets = host.widgetItems();
                 if (widgets.isEmpty()) {
                     valueRow(card, "Belum ada widget",
                             "Tekan lama area kosong beranda lalu "
                                     + "pilih Widget Android", null);
                 } else {
-                    for (MainActivity.WidgetItem w : widgets) {
+                    for (WidgetController.WidgetItem w : widgets) {
                         valueRow(card, host.widgetItemLabel(w),
                                 "Halaman " + (w.page + 1) + " · "
                                         + w.wDp + "×" + w.hDp
@@ -698,7 +698,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.42 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.43 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()

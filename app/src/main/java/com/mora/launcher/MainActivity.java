@@ -2,10 +2,6 @@ package com.mora.launcher;
 
 import android.app.Activity;
 import android.app.ActivityManager;
-import android.appwidget.AppWidgetHost;
-import android.appwidget.AppWidgetHostView;
-import android.appwidget.AppWidgetManager;
-import android.appwidget.AppWidgetProviderInfo;
 import android.app.WallpaperManager;
 import android.app.ActivityOptions;
 import android.animation.ValueAnimator;
@@ -111,7 +107,8 @@ import java.util.concurrent.Executors;
  * on Snapdragon 732G / Adreno 618 (819 driver kit).
  */
 public class MainActivity extends Activity
-        implements BackupManager.Host, SettingsScreens.Host {
+        implements BackupManager.Host, SettingsScreens.Host,
+        WidgetController.Host {
 
     static class AppEntry {
         String label, pkg, cls;
@@ -186,35 +183,10 @@ public class MainActivity extends Activity
         }
     }
 
-    // v1.36: widget Android asli (AppWidgetHost). ID widget dialokasi
-    // sistem dan khusus perangkat/host ini, jadi tidak ikut backup.
-    static class WidgetItem {
-        int id, page, wDp, hDp;
-        float x, y; // permille canvas beranda
-        WidgetItem(int id, int page, float x, float y, int wDp, int hDp) {
-            this.id = id; this.page = page; this.x = x; this.y = y;
-            this.wDp = wDp; this.hDp = hDp;
-        }
-    }
-    private static final int WIDGET_HOST_ID = 1024;
-    private static final int REQ_WIDGET_BIND = 4101;
-    private static final int REQ_WIDGET_CONFIG = 4102;
-    private AppWidgetManager widgetManager;
-    private AppWidgetHost widgetHost;
-    private int pendingWidgetId = 0;
-    private int pendingWidgetPage = 0;
-    private boolean pendingWidgetExisting = false;
-    private boolean widgetTouchActive = false;
-    private boolean draggingWidget = false;
-    private boolean widgetRebuildDeferred = false;
-    private final java.util.Map<Integer, AppWidgetHostView> widgetViewCache =
-            new java.util.HashMap<>();
-    private final java.util.Map<Integer, String> widgetSizeCache =
-            new java.util.HashMap<>();
-
     private SharedPreferences prefs;
     private BackupManager backupManager;
     private SettingsScreens settingsScreens;
+    private WidgetController widgetController;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
     // v1.38: cache ikon dibatasi byte (24MB), bukan jumlah entri.
@@ -389,9 +361,9 @@ public class MainActivity extends Activity
     private String iconPackUpon = null;
     private float iconPackScale = 1f;
 
-    private int homeCols() { return prefs.getInt("cols", 5); }
+    private int homeColsInternal() { return prefs.getInt("cols", 5); }
     private int homeIconDp() { return prefs.getInt("iconDp", 56); }
-    private boolean showLabels() { return prefs.getBoolean("labels", true); }
+    private boolean showLabelsInternal() { return prefs.getBoolean("labels", true); }
     private boolean drawerAsGrid() { return prefs.getBoolean("drawerGrid", true); }
     private int drawerColumnCount() { return prefs.getInt("drawerCols", 4); }
     private int drawerIconSizeDp() { return prefs.getInt("drawerIconDp", 62); }
@@ -448,9 +420,7 @@ public class MainActivity extends Activity
         prefs = getSharedPreferences("mora_launcher", MODE_PRIVATE);
         backupManager = new BackupManager(this);
         settingsScreens = new SettingsScreens(this);
-        widgetManager = AppWidgetManager.getInstance(this);
-        widgetHost = new AppWidgetHost(this, WIDGET_HOST_ID);
-        restorePendingWidget();
+        widgetController = new WidgetController(this);
         backupManager.sanitizePrefs();
         cleanupRemovedRecentData();
         migrateV123();
@@ -890,7 +860,7 @@ public class MainActivity extends Activity
         } catch (Exception ignored) { }
     }
 
-    private GradientDrawable glass(int alpha, float radiusDp) {
+    private GradientDrawable glassInternal(int alpha, float radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(Color.argb(alpha, 18, 16, 28));
         g.setCornerRadius(dpInternal(radiusDp));
@@ -943,7 +913,7 @@ public class MainActivity extends Activity
         applyClockStyle();
 
         glanceView = makeText("", 13, Color.argb(220, 255, 255, 255), false);
-        glanceView.setBackground(glass(90, 20));
+        glanceView.setBackground(glassInternal(90, 20));
         glanceView.setPadding(dpInternal(14), dpInternal(10), dpInternal(14), dpInternal(10));
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -968,7 +938,7 @@ public class MainActivity extends Activity
         });
 
         TextView searchPill = makeText("  Cari aplikasi…", 15, Color.argb(210, 255, 255, 255), false);
-        searchPill.setBackground(glass(110, 28));
+        searchPill.setBackground(glassInternal(110, 28));
         searchPill.setPadding(dpInternal(16), dpInternal(12), dpInternal(16), dpInternal(12));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1026,7 +996,7 @@ public class MainActivity extends Activity
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
         dockRow.setGravity(Gravity.CENTER);
-        dockRow.setBackground(glass(120, 30));
+        dockRow.setBackground(glassInternal(120, 30));
         dockRow.setPadding(dpInternal(8), dpInternal(8), dpInternal(8), dpInternal(8));
         home.addView(dockRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -3578,7 +3548,7 @@ public class MainActivity extends Activity
     }
 
     private void showCreateFolderDialog(AppEntry include, int page) {
-        if (lockDesktop()) { toastLocked(); return; }
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
         EditText input = new EditText(this);
         input.setHint("Nama folder");
         input.setText(include != null ? "Folder" : "");
@@ -3749,7 +3719,7 @@ public class MainActivity extends Activity
                 .setTitle(folder.name + " · " + folder.pkgs.size()
                         + " aplikasi")
                 .setItems(items, (d, which) -> {
-                    if (which > 0 && lockDesktop()) { toastLocked(); return; }
+                    if (which > 0 && lockDesktopInternal()) { toastLockedInternal(); return; }
                     switch (which) {
                         case 0: openFolder(folderId); break;
                         case 1: chooseFolderApps(folderId); break;
@@ -3849,7 +3819,7 @@ public class MainActivity extends Activity
             wrap.addView(dot, dlp);
         }
         cell.addView(wrap, new LinearLayout.LayoutParams(box, box));
-        if (showLabels()) {
+        if (showLabelsInternal()) {
             TextView label = makeText(folder.name, 11, Color.WHITE, false);
             label.setShadowLayer(0, 0, 0, 0);
             label.setGravity(Gravity.CENTER);
@@ -4062,908 +4032,12 @@ public class MainActivity extends Activity
     }
 
 
-    // ---------- v1.36: widget Android asli (AppWidgetHost) ----------
-    private List<WidgetItem> loadWidgetItems() {
-        List<WidgetItem> out = new ArrayList<>();
-        String raw = prefs.getString("appWidgets", "");
-        if (raw == null || raw.isEmpty()) return out;
-        Set<Integer> seen = new HashSet<>();
-        for (String rec : raw.split(";", -1)) {
-            String[] f = rec.split(":", -1);
-            if (f.length != 6) continue;
-            try {
-                int id = Integer.parseInt(f[0]);
-                int page = Integer.parseInt(f[1]);
-                float x = Float.parseFloat(f[2]);
-                float y = Float.parseFloat(f[3]);
-                int w = Integer.parseInt(f[4]);
-                int h = Integer.parseInt(f[5]);
-                if (id <= 0 || !seen.add(id)
-                        || Float.isNaN(x) || Float.isNaN(y)) continue;
-                out.add(new WidgetItem(id,
-                        Math.max(0, Math.min(1, page)),
-                        Math.max(0f, Math.min(1000f, x)),
-                        Math.max(0f, Math.min(1000f, y)),
-                        Math.max(40, Math.min(600, w)),
-                        Math.max(40, Math.min(600, h))));
-            } catch (NumberFormatException ignored) { }
-        }
-        return out;
-    }
-
-    private void saveWidgetItems(List<WidgetItem> list) {
-        StringBuilder sb = new StringBuilder();
-        for (WidgetItem w : list) {
-            if (sb.length() > 0) sb.append(';');
-            sb.append(w.id).append(':').append(w.page).append(':')
-                    .append(String.format(Locale.US, "%.1f:%.1f", w.x, w.y))
-                    .append(':').append(w.wDp).append(':').append(w.hDp);
-        }
-        prefs.edit().putString("appWidgets", sb.toString()).apply();
-    }
-
-    private WidgetItem widgetById(int id) {
-        for (WidgetItem w : loadWidgetItems()) if (w.id == id) return w;
-        return null;
-    }
-
-    private String widgetLabel(AppWidgetProviderInfo info) {
-        if (info == null) return "Widget";
-        try {
-            String label = info.loadLabel(getPackageManager());
-            if (label != null && !label.trim().isEmpty()) return label;
-        } catch (Exception ignored) { }
-        return info.provider == null ? "Widget"
-                : info.provider.getShortClassName();
-    }
-
-    private String widgetAppLabel(String pkg) {
-        try {
-            return getPackageManager().getApplicationLabel(
-                    getPackageManager().getApplicationInfo(pkg, 0))
-                    .toString();
-        } catch (Exception e) { return pkg; }
-    }
-
-    private String labelForWidgetItem(WidgetItem item) {
-        AppWidgetProviderInfo info = widgetManager == null ? null
-                : widgetManager.getAppWidgetInfo(item.id);
-        return info == null ? "Widget tidak tersedia"
-                : widgetLabel(info);
-    }
-
-    /** Pending bind/configure disimpan supaya proses yang mati di
-     *  tengah dialog sistem tidak kehilangan ID yang sudah dialokasi.
-     *  Pending basi (>10 menit, hasil tidak akan datang lagi) dibersihkan. */
-    private void savePendingWidget() {
-        prefs.edit().putInt("pendingWidgetId", pendingWidgetId)
-                .putInt("pendingWidgetPage", pendingWidgetPage)
-                .putBoolean("pendingWidgetExisting", pendingWidgetExisting)
-                .putLong("pendingWidgetAt", System.currentTimeMillis())
-                .apply();
-    }
-
-    private void clearPendingWidget() {
-        pendingWidgetId = 0;
-        pendingWidgetExisting = false;
-        prefs.edit().remove("pendingWidgetId")
-                .remove("pendingWidgetPage")
-                .remove("pendingWidgetExisting")
-                .remove("pendingWidgetAt").apply();
-    }
-
-    private void restorePendingWidget() {
-        int id = prefs.getInt("pendingWidgetId", 0);
-        if (id <= 0) return;
-        long at = prefs.getLong("pendingWidgetAt", 0L);
-        if (System.currentTimeMillis() - at > 10 * 60 * 1000L) {
-            // Pending konfigurasi ulang widget yang sudah terpasang
-            // tidak boleh menghapus ID-nya: widget itu masih hidup
-            // di beranda, hanya hasil konfigurasinya yang basi.
-            boolean existing = prefs.getBoolean(
-                    "pendingWidgetExisting", false)
-                    || widgetById(id) != null;
-            if (!existing) {
-                try { widgetHost.deleteAppWidgetId(id); }
-                catch (Exception ignored) { }
-            }
-            clearPendingWidget();
-            return;
-        }
-        pendingWidgetId = id;
-        pendingWidgetPage = Math.max(0, Math.min(1,
-                prefs.getInt("pendingWidgetPage", 0)));
-        pendingWidgetExisting =
-                prefs.getBoolean("pendingWidgetExisting", false);
-    }
-
-    /** Pending lama yang ditimpa pending baru (user tekan Home di
-     *  tengah bind/configure lalu menambah widget lain) harus
-     *  dibuang ID-nya, bukan bocor jadi widget yatim di sistem.
-     *  Widget yang sudah terpasang tidak pernah dihapus di sini. */
-    private void discardPendingWidget() {
-        int id = pendingWidgetId;
-        boolean existing = pendingWidgetExisting;
-        clearPendingWidget();
-        if (id > 0 && !existing && widgetById(id) == null) {
-            try { widgetHost.deleteAppWidgetId(id); }
-            catch (Exception ignored) { }
-            widgetViewCache.remove(id);
-            widgetSizeCache.remove(id);
-        }
-    }
-
-    /** Picker widget asli dari semua aplikasi terpasang, bisa dicari.
-     *  Hanya kategori home screen; widget lockscreen tidak ditawarkan. */
-    private void showWidgetPickerInternal(int page) {
-        if (lockDesktop()) { toastLocked(); return; }
-        if (widgetManager == null) {
-            toast("Widget tidak tersedia di ROM ini");
-            return;
-        }
-        List<AppWidgetProviderInfo> all = new ArrayList<>();
-        try {
-            for (AppWidgetProviderInfo info
-                    : widgetManager.getInstalledProviders()) {
-                if ((info.widgetCategory
-                        & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
-                        != 0) all.add(info);
-            }
-        } catch (Exception e) {
-            Log.w("MoraLauncher", "getInstalledProviders gagal", e);
-            toast("Daftar widget gagal dimuat");
-            return;
-        }
-        // Label dihitung sekali: comparator yang memanggil
-        // PackageManager tiap banding membuat picker lambat dibuka.
-        java.util.Map<String, String> appLabels = new java.util.HashMap<>();
-        java.util.Map<String, String> widgetLabels =
-                new java.util.HashMap<>();
-        for (AppWidgetProviderInfo info : all) {
-            appLabels.put(info.provider.flattenToString(),
-                    widgetAppLabel(info.provider.getPackageName()));
-            widgetLabels.put(info.provider.flattenToString(),
-                    widgetLabel(info));
-        }
-        Collections.sort(all, (a, b) -> {
-            int c = appLabels.get(a.provider.flattenToString())
-                    .compareToIgnoreCase(
-                            appLabels.get(b.provider.flattenToString()));
-            return c != 0 ? c : widgetLabels
-                    .get(a.provider.flattenToString())
-                    .compareToIgnoreCase(widgetLabels
-                            .get(b.provider.flattenToString()));
-        });
-        java.util.Map<String, Drawable> widgetIcons =
-                new java.util.HashMap<>();
-        List<AppWidgetProviderInfo> shown = new ArrayList<>(all);
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dpInternal(18), dpInternal(10), dpInternal(18), dpInternal(6));
-        TextView note = settingsScreens.sText("Widget asli dari aplikasi terpasang ("
-                + all.size() + "). Sistem bisa meminta izin bind "
-                + "sekali saat widget ditambah.", 13,
-                Color.argb(190, 220, 230, 228), false);
-        box.addView(note);
-        EditText search = new EditText(this);
-        search.setHint("Cari widget…");
-        search.setSingleLine(true);
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.topMargin = dpInternal(8);
-        box.addView(search, searchLp);
-        TextView empty = settingsScreens.sText("Tidak ada widget yang cocok.", 14,
-                Color.argb(200, 220, 230, 228), false);
-        empty.setGravity(Gravity.CENTER);
-        empty.setPadding(0, dpInternal(18), 0, dpInternal(18));
-        empty.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
-        if (all.isEmpty()) {
-            empty.setText("Tidak ada widget home screen terpasang "
-                    + "di perangkat ini.");
-        }
-        box.addView(empty);
-        android.widget.ListView list = new android.widget.ListView(this);
-        list.setDividerHeight(1);
-        BaseAdapter adapter = new BaseAdapter() {
-            public int getCount() { return shown.size(); }
-            public Object getItem(int i) { return shown.get(i); }
-            public long getItemId(int i) { return i; }
-            public View getView(int i, View convert, ViewGroup parent) {
-                LinearLayout row;
-                ImageView icon;
-                TextView title, sub;
-                if (convert instanceof LinearLayout
-                        && convert.getTag() instanceof Object[]) {
-                    row = (LinearLayout) convert;
-                    Object[] parts = (Object[]) convert.getTag();
-                    icon = (ImageView) parts[0];
-                    title = (TextView) parts[1];
-                    sub = (TextView) parts[2];
-                } else {
-                    row = new LinearLayout(MainActivity.this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(dpInternal(4), dpInternal(10), dpInternal(4), dpInternal(10));
-                    icon = new ImageView(MainActivity.this);
-                    row.addView(icon, new LinearLayout.LayoutParams(
-                            dpInternal(42), dpInternal(42)));
-                    LinearLayout texts = new LinearLayout(
-                            MainActivity.this);
-                    texts.setOrientation(LinearLayout.VERTICAL);
-                    title = settingsScreens.sText("", 16, Color.WHITE, false);
-                    sub = settingsScreens.sText("", 13,
-                            Color.argb(190, 220, 230, 228), false);
-                    texts.addView(title);
-                    texts.addView(sub);
-                    LinearLayout.LayoutParams tlp =
-                            new LinearLayout.LayoutParams(0,
-                                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                                    1f);
-                    tlp.leftMargin = dpInternal(12);
-                    row.addView(texts, tlp);
-                    row.setTag(new Object[]{icon, title, sub});
-                }
-                // Rebind penuh: baris recycle tidak boleh menunjuk
-                // widget sebelumnya.
-                AppWidgetProviderInfo info = shown.get(i);
-                String key = info.provider.flattenToString();
-                title.setText(widgetLabels.get(key));
-                sub.setText(appLabels.get(key)
-                        + " · min " + info.minWidth + "×"
-                        + info.minHeight + "dp");
-                Drawable widgetIcon = widgetIcons.get(key);
-                if (widgetIcon == null) {
-                    try {
-                        widgetIcon = info.loadIcon(MainActivity.this,
-                                getResources().getDisplayMetrics()
-                                        .densityDpi);
-                    } catch (Exception e) {
-                        widgetIcon = getDrawable(
-                                android.R.drawable.sym_def_app_icon);
-                    }
-                    widgetIcons.put(key, widgetIcon);
-                }
-                icon.setImageDrawable(widgetIcon);
-                row.setContentDescription(title.getText() + ", "
-                        + sub.getText());
-                return row;
-            }
-        };
-        list.setAdapter(adapter);
-        // Tinggi terbatas: daftar scroll di dalam dialog, tidak
-        // mendorong search keluar layar.
-        box.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(420)));
-        search.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a,
-                    int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b,
-                    int c) {
-                String q = s.toString().trim().toLowerCase(Locale.ROOT);
-                shown.clear();
-                for (AppWidgetProviderInfo info : all) {
-                    String key = info.provider.flattenToString();
-                    if (q.isEmpty()
-                            || widgetLabels.get(key)
-                                    .toLowerCase(Locale.ROOT).contains(q)
-                            || appLabels.get(key)
-                                    .toLowerCase(Locale.ROOT).contains(q)) {
-                        shown.add(info);
-                    }
-                }
-                empty.setVisibility(shown.isEmpty()
-                        ? View.VISIBLE : View.GONE);
-                adapter.notifyDataSetChanged();
-            }
-            public void afterTextChanged(Editable s) { }
-        });
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Tambah widget Android · halaman " + (page + 1))
-                .setView(box)
-                .setNegativeButton("Batal", null)
-                .create();
-        list.setOnItemClickListener((parent, view, pos, id) -> {
-            AppWidgetProviderInfo info = shown.get(pos);
-            dialog.dismiss();
-            startAddWidget(info, page);
-        });
-        dialog.show();
-    }
-
-    private void startAddWidget(AppWidgetProviderInfo info, int page) {
-        if (lockDesktop()) { toastLocked(); return; }
-        int id;
-        try {
-            id = widgetHost.allocateAppWidgetId();
-        } catch (Exception e) {
-            Log.w("MoraLauncher", "allocateAppWidgetId gagal", e);
-            toast("Widget gagal ditambah");
-            return;
-        }
-        discardPendingWidget();
-        pendingWidgetId = id;
-        pendingWidgetPage = page;
-        pendingWidgetExisting = false;
-        savePendingWidget();
-        boolean bound = false;
-        try {
-            bound = widgetManager.bindAppWidgetIdIfAllowed(
-                    id, info.provider);
-        } catch (Exception e) {
-            Log.w("MoraLauncher", "bindAppWidgetIdIfAllowed gagal", e);
-        }
-        if (bound) {
-            configureOrFinishWidget();
-            return;
-        }
-        // Belum boleh bind langsung: dialog izin sistem. Hasilnya
-        // datang di onActivityResult (data bisa null, tetap sah).
-        Intent bind = new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND);
-        bind.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
-        bind.putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,
-                info.provider);
-        try {
-            startActivityForResult(bind, REQ_WIDGET_BIND);
-        } catch (Exception e) {
-            Log.w("MoraLauncher", "dialog bind widget gagal dibuka", e);
-            cancelPendingWidget("Izin widget tidak bisa diminta "
-                    + "di ROM ini");
-        }
-    }
-
-    private void configureOrFinishWidget() {
-        AppWidgetProviderInfo info = pendingWidgetId <= 0 ? null
-                : widgetManager.getAppWidgetInfo(pendingWidgetId);
-        if (info == null) {
-            cancelPendingWidget("Widget gagal ditambah");
-            return;
-        }
-        if (info.configure != null) {
-            Intent config = new Intent(
-                    AppWidgetManager.ACTION_APPWIDGET_CONFIGURE);
-            config.setComponent(info.configure);
-            config.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
-                    pendingWidgetId);
-            try {
-                startActivityForResult(config, REQ_WIDGET_CONFIG);
-                return;
-            } catch (Exception e) {
-                // Aktivitas konfigurasi hilang: widget tetap dipasang
-                // dengan bawaan provider, bukan dibuang diam-diam.
-                Log.w("MoraLauncher", "konfigurasi widget gagal "
-                        + "dibuka, pasang bawaan", e);
-            }
-        }
-        finishAddWidget(info);
-    }
-
-    private int[] defaultWidgetSizeDp(AppWidgetProviderInfo info) {
-        int w = info.minWidth;
-        int h = info.minHeight;
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (info.targetCellWidth > 0) {
-                w = Math.max(w, info.targetCellWidth * 72);
-            }
-            if (info.targetCellHeight > 0) {
-                h = Math.max(h, info.targetCellHeight * 72);
-            }
-        }
-        w = Math.max(72, Math.min(360, w));
-        h = Math.max(56, Math.min(420, h));
-        return new int[]{w, h};
-    }
-
-    private void finishAddWidget(AppWidgetProviderInfo info) {
-        int id = pendingWidgetId;
-        int page = pendingWidgetPage;
-        if (id <= 0) return;
-        if (widgetById(id) != null) { clearPendingWidget(); return; }
-        int[] size = defaultWidgetSizeDp(info);
-        float density = getResources().getDisplayMetrics().density;
-        int canvasWDp = homeCanvas != null && homeCanvas.getWidth() > 0
-                ? Math.round(homeCanvas.getWidth() / density) : 360;
-        int canvasHDp = homeCanvas != null && homeCanvas.getHeight() > 0
-                ? Math.round(homeCanvas.getHeight() / density) : 440;
-        int wDp = Math.min(size[0], canvasWDp);
-        int hDp = Math.min(size[1], canvasHDp);
-        // Taruh di bawah baris ikon/folder dan widget halaman ini
-        // sebisa mungkin; bila canvas penuh, di atas dan user geser.
-        int iconItems = csvSetInternal(pinnedKey(page)).size();
-        for (Folder f : loadFolders()) if (f.page == page) iconItems++;
-        int rows = (iconItems + Math.max(1, homeCols()) - 1)
-                / Math.max(1, homeCols());
-        int yDp = rows * (showLabels() ? 106 : 90);
-        for (WidgetItem w : loadWidgetItems()) {
-            if (w.page != page) continue;
-            int bottom = Math.round(w.y / 1000f * canvasHDp) + w.hDp + 8;
-            yDp = Math.max(yDp, bottom);
-        }
-        if (yDp + hDp > canvasHDp) yDp = Math.max(0, canvasHDp - hDp);
-        float x = Math.max(0f, (canvasWDp - wDp) / 2f)
-                / Math.max(1, canvasWDp) * 1000f;
-        float y = yDp / (float) Math.max(1, canvasHDp) * 1000f;
-        List<WidgetItem> list = loadWidgetItems();
-        list.add(new WidgetItem(id, page, x, y, wDp, hDp));
-        saveWidgetItems(list);
-        clearPendingWidget();
-        if (settingsScreens.isOpen()) settingsScreens.closeSettings();
-        if (homePage != page) setHomePageInternal(page, true);
-        else rebuildHomeCanvasInternal();
-        toast("Widget " + widgetLabel(info) + " ditambah · "
-                + "tekan lama untuk geser/atur");
-    }
-
-    private void cancelPendingWidget(String message) {
-        int id = pendingWidgetId;
-        boolean existing = pendingWidgetExisting;
-        clearPendingWidget();
-        if (id > 0 && !existing) {
-            try { widgetHost.deleteAppWidgetId(id); }
-            catch (Exception ignored) { }
-            widgetViewCache.remove(id);
-            widgetSizeCache.remove(id);
-        }
-        if (message != null) toast(message);
-    }
-
-    private void removeWidget(WidgetItem item) {
-        if (pendingWidgetId == item.id) clearPendingWidget();
-        List<WidgetItem> list = loadWidgetItems();
-        list.removeIf(w -> w.id == item.id);
-        saveWidgetItems(list);
-        try { widgetHost.deleteAppWidgetId(item.id); }
-        catch (Exception ignored) { }
-        widgetViewCache.remove(item.id);
-        widgetSizeCache.remove(item.id);
-        rebuildHomeCanvasInternal();
-        if (settingsScreens.isOpen() && "widgets".equals(settingsScreens.category())) {
-            settingsScreens.showSettingsCategory("widgets");
-        }
-        toast("Widget dihapus");
-    }
-
-    private void showWidgetMenuInternal(WidgetItem item) {
-        if (lockDesktop()) { toastLocked(); return; }
-        AppWidgetProviderInfo info =
-                widgetManager.getAppWidgetInfo(item.id);
-        List<String> labels = new ArrayList<>();
-        labels.add("Ubah ukuran (" + item.wDp + "×" + item.hDp + "dp)");
-        labels.add("Pindah ke halaman " + (2 - item.page));
-        if (info != null && info.configure != null) {
-            labels.add("Konfigurasi widget");
-        }
-        labels.add("Hapus widget");
-        new AlertDialog.Builder(this)
-                .setTitle(labelForWidgetItem(item)
-                        + " · halaman " + (item.page + 1))
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    String pick = labels.get(which);
-                    if (pick.startsWith("Ubah ukuran")) {
-                        chooseWidgetSize(item, info);
-                    } else if (pick.startsWith("Pindah")) {
-                        List<WidgetItem> list = loadWidgetItems();
-                        for (WidgetItem w : list) {
-                            if (w.id == item.id) w.page = 1 - w.page;
-                        }
-                        saveWidgetItems(list);
-                        WidgetItem moved = widgetById(item.id);
-                        if (moved != null && homePage != moved.page) {
-                            setHomePageInternal(moved.page, true);
-                        } else rebuildHomeCanvasInternal();
-                        toast("Widget pindah halaman");
-                    } else if (pick.startsWith("Konfigurasi")) {
-                        discardPendingWidget();
-                        pendingWidgetId = item.id;
-                        pendingWidgetPage = item.page;
-                        pendingWidgetExisting = true;
-                        savePendingWidget();
-                        Intent config = new Intent(AppWidgetManager
-                                .ACTION_APPWIDGET_CONFIGURE);
-                        config.setComponent(info.configure);
-                        config.putExtra(
-                                AppWidgetManager.EXTRA_APPWIDGET_ID,
-                                item.id);
-                        try {
-                            startActivityForResult(config,
-                                    REQ_WIDGET_CONFIG);
-                        } catch (Exception e) {
-                            cancelPendingWidget(
-                                    "Konfigurasi widget tidak bisa dibuka");
-                        }
-                    } else {
-                        new AlertDialog.Builder(this)
-                                .setTitle("Hapus widget "
-                                        + labelForWidgetItem(item) + "?")
-                                .setMessage("Widget lepas dari beranda. "
-                                        + "Data di aplikasi asalnya "
-                                        + "tidak dihapus.")
-                                .setPositiveButton("Hapus",
-                                        (dd, ww) -> removeWidget(item))
-                                .setNegativeButton("Batal", null)
-                                .show();
-                    }
-                })
-                .show();
-    }
-
-    private void chooseWidgetSize(WidgetItem item,
-            AppWidgetProviderInfo info) {
-        if (info == null) {
-            toast("Widget tidak tersedia, hanya bisa dihapus");
-            return;
-        }
-        boolean canW = (info.resizeMode
-                & AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0;
-        boolean canH = (info.resizeMode
-                & AppWidgetProviderInfo.RESIZE_VERTICAL) != 0;
-        if (!canW && !canH) {
-            toast("Widget ini tidak mendukung ubah ukuran");
-            return;
-        }
-        int[][] presets = {{150, 72}, {150, 150}, {320, 72},
-                {320, 150}, {320, 230}, {320, 310}, {230, 150}};
-        List<int[]> options = new ArrayList<>();
-        List<String> labels = new ArrayList<>();
-        for (int[] preset : presets) {
-            // Dimensi yang tidak boleh di-resize tidak disentuh
-            // sama sekali, termasuk oleh minWidth/minHeight.
-            int w = canW ? Math.max(preset[0], info.minWidth)
-                    : item.wDp;
-            int h = canH ? Math.max(preset[1], info.minHeight)
-                    : item.hDp;
-            if (Build.VERSION.SDK_INT >= 31) {
-                if (canW && info.minResizeWidth > 0) {
-                    w = Math.max(w, info.minResizeWidth);
-                }
-                if (canH && info.minResizeHeight > 0) {
-                    h = Math.max(h, info.minResizeHeight);
-                }
-                // Batas maksimum provider diterapkan terakhir supaya
-                // hasil tidak pernah melanggarnya.
-                if (canW && info.maxResizeWidth > 0) {
-                    w = Math.min(w, info.maxResizeWidth);
-                }
-                if (canH && info.maxResizeHeight > 0) {
-                    h = Math.min(h, info.maxResizeHeight);
-                }
-            }
-            boolean dup = false;
-            for (int[] o : options) {
-                if (o[0] == w && o[1] == h) dup = true;
-            }
-            if (dup) continue;
-            options.add(new int[]{w, h});
-            labels.add(w + "×" + h + "dp"
-                    + (w == item.wDp && h == item.hDp ? " · sekarang" : ""));
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Ukuran widget " + widgetLabel(info))
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    int[] size = options.get(which);
-                    List<WidgetItem> list = loadWidgetItems();
-                    for (WidgetItem w : list) {
-                        if (w.id == item.id) {
-                            w.wDp = size[0];
-                            w.hDp = size[1];
-                        }
-                    }
-                    saveWidgetItems(list);
-                    widgetSizeCache.remove(item.id);
-                    rebuildHomeCanvasInternal();
-                })
-                .show();
-    }
-
-    /** Wrapper widget: ketuk diteruskan ke widget asli; tekan lama
-     *  lalu geser memindah, tekan lama tanpa geser membuka menu.
-     *  Sentuhan di widget tidak memicu swipe drawer/halaman, jadi
-     *  widget yang bisa scroll tetap bekerja. */
-    private class WidgetWrapper extends FrameLayout {
-        WidgetItem item;
-        private float downRawX, downRawY;
-        private int startLeft, startTop;
-        private boolean longFired = false;
-        private boolean dragging = false;
-        private final Runnable longRunnable = () -> {
-            if (lockDesktop()) return;
-            longFired = true;
-            draggingWidget = true;
-            performHapticFeedback(
-                    android.view.HapticFeedbackConstants.LONG_PRESS);
-            GradientDrawable outline = new GradientDrawable();
-            outline.setColor(Color.TRANSPARENT);
-            outline.setCornerRadius(dpInternal(18));
-            outline.setStroke(dpInternal(2), currentAccentColor());
-            setForeground(outline);
-            setElevation(dpInternal(10));
-            setScaleX(1.02f);
-            setScaleY(1.02f);
-        };
-
-        WidgetWrapper(WidgetItem item) {
-            super(MainActivity.this);
-            this.item = item;
-            setClipChildren(false);
-            setClipToPadding(false);
-        }
-
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downRawX = ev.getRawX();
-                    downRawY = ev.getRawY();
-                    FrameLayout.LayoutParams lp =
-                            (FrameLayout.LayoutParams) getLayoutParams();
-                    startLeft = lp == null ? 0 : lp.leftMargin;
-                    startTop = lp == null ? 0 : lp.topMargin;
-                    longFired = false;
-                    dragging = false;
-                    handler.removeCallbacks(longRunnable);
-                    if (!lockDesktop()) {
-                        handler.postDelayed(longRunnable, 550);
-                    }
-                    return false;
-                case MotionEvent.ACTION_MOVE:
-                    float dist = (float) Math.hypot(
-                            ev.getRawX() - downRawX,
-                            ev.getRawY() - downRawY);
-                    if (longFired) return true;
-                    if (dist > dpInternal(16)) {
-                        handler.removeCallbacks(longRunnable);
-                    }
-                    return false;
-                case MotionEvent.ACTION_POINTER_DOWN:
-                    handler.removeCallbacks(longRunnable);
-                    if (dragging) restorePosition();
-                    longFired = false;
-                    dragging = false;
-                    draggingWidget = false;
-                    clearDragVisual();
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    handler.removeCallbacks(longRunnable);
-                    return longFired;
-                default:
-                    return false;
-            }
-        }
-
-        private void restorePosition() {
-            FrameLayout.LayoutParams lp =
-                    (FrameLayout.LayoutParams) getLayoutParams();
-            if (lp == null) return;
-            lp.leftMargin = startLeft;
-            lp.topMargin = startTop;
-            setLayoutParams(lp);
-        }
-
-        private void clearDragVisual() {
-            setForeground(null);
-            setElevation(0f);
-            setScaleX(1f);
-            setScaleY(1f);
-        }
-
-        @Override protected void onDetachedFromWindow() {
-            // Wrapper dilepas di tengah sentuhan (rebuild/ganti
-            // halaman): runnable tekan lama jangan menembak di
-            // view yatim dan mengunci draggingWidget selamanya.
-            handler.removeCallbacks(longRunnable);
-            if (longFired || dragging) {
-                longFired = false;
-                dragging = false;
-                draggingWidget = false;
-                clearDragVisual();
-            }
-            super.onDetachedFromWindow();
-        }
-
-        @Override public boolean onTouchEvent(MotionEvent ev) {
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    // Hanya sampai sini bila widget/placeholder tidak
-                    // mengonsumsi DOWN (area non-klik). Konsumsi
-                    // supaya MOVE/UP tetap datang dan tekan lama
-                    // untuk menu/geser bekerja di seluruh permukaan.
-                    return true;
-                case MotionEvent.ACTION_MOVE: {
-                    if (!longFired) return false;
-                    float dx = ev.getRawX() - downRawX;
-                    float dy = ev.getRawY() - downRawY;
-                    if (Math.hypot(dx, dy) > dpInternal(8)) dragging = true;
-                    FrameLayout.LayoutParams lp =
-                            (FrameLayout.LayoutParams) getLayoutParams();
-                    if (lp != null && homeCanvas != null) {
-                        lp.leftMargin = Math.max(0, Math.min(
-                                Math.round(startLeft + dx),
-                                Math.max(0, homeCanvas.getWidth()
-                                        - lp.width)));
-                        lp.topMargin = Math.max(0, Math.min(
-                                Math.round(startTop + dy),
-                                Math.max(0, homeCanvas.getHeight()
-                                        - lp.height)));
-                        setLayoutParams(lp);
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP: {
-                    handler.removeCallbacks(longRunnable);
-                    boolean wasLong = longFired;
-                    boolean wasDragging = dragging;
-                    longFired = false;
-                    dragging = false;
-                    draggingWidget = false;
-                    clearDragVisual();
-                    if (!wasLong) return false;
-                    if (wasDragging && homeCanvas != null
-                            && homeCanvas.getWidth() > 0
-                            && homeCanvas.getHeight() > 0) {
-                        FrameLayout.LayoutParams lp =
-                                (FrameLayout.LayoutParams) getLayoutParams();
-                        List<WidgetItem> list = loadWidgetItems();
-                        for (WidgetItem w : list) {
-                            if (w.id == item.id) {
-                                w.x = lp.leftMargin * 1000f
-                                        / homeCanvas.getWidth();
-                                w.y = lp.topMargin * 1000f
-                                        / homeCanvas.getHeight();
-                                item = w;
-                            }
-                        }
-                        saveWidgetItems(list);
-                        rebuildHomeCanvasInternal();
-                    } else if (!wasDragging) {
-                        WidgetItem fresh = widgetById(item.id);
-                        if (fresh != null) showWidgetMenuInternal(fresh);
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_CANCEL:
-                    handler.removeCallbacks(longRunnable);
-                    if (dragging) restorePosition();
-                    longFired = false;
-                    dragging = false;
-                    draggingWidget = false;
-                    clearDragVisual();
-                    return true;
-                default:
-                    return longFired;
-            }
-        }
-    }
-
-    /** View widget untuk canvas. HostView di-cache per ID supaya
-     *  rebuild canvas (badge, ganti halaman) tidak membuat ulang
-     *  RemoteViews dan widget tidak flicker/kehilangan keadaan. */
-    private View makeWidgetView(WidgetItem item, int wPx, int hPx) {
-        WidgetWrapper wrapper = new WidgetWrapper(item);
-        wrapper.setTag(item);
-        wrapper.setContentDescription("Widget " + labelForWidgetItem(item));
-        AppWidgetProviderInfo info =
-                widgetManager.getAppWidgetInfo(item.id);
-        if (info == null) {
-            // HostView lama dibuang (ID dipertahankan): bila aplikasi
-            // dipasang lagi, view dibuat ulang dari provider baru,
-            // bukan RemoteViews basi dari sebelum dicopot.
-            widgetViewCache.remove(item.id);
-            widgetSizeCache.remove(item.id);
-            // Provider dicopot/nonaktif: keadaan jujur, bukan kosong
-            // diam-diam. ID dipertahankan sampai user menghapus,
-            // supaya widget kembali bila aplikasinya dipasang lagi.
-            TextView placeholder = makeText("Widget tidak tersedia\n"
-                    + "Aplikasi widget mungkin dicopot/nonaktif.\n"
-                    + "Tekan lama untuk hapus.", 14,
-                    Color.argb(225, 255, 255, 255), false);
-            placeholder.setGravity(Gravity.CENTER);
-            placeholder.setBackground(glass(90, 20));
-            placeholder.setPadding(dpInternal(16), dpInternal(16), dpInternal(16), dpInternal(16));
-            wrapper.addView(placeholder, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
-            return wrapper;
-        }
-        AppWidgetHostView hostView = widgetViewCache.get(item.id);
-        if (hostView != null) {
-            AppWidgetProviderInfo current = hostView.getAppWidgetInfo();
-            if (current == null || current.provider == null
-                    || !current.provider.equals(info.provider)) {
-                // Provider di balik ID ini berubah (pasang ulang/
-                // update): ikat ulang, jangan tampilkan yang lama.
-                try {
-                    hostView.setAppWidget(item.id, info);
-                    widgetSizeCache.remove(item.id);
-                } catch (Exception e) {
-                    Log.w("MoraLauncher", "setAppWidget gagal", e);
-                    widgetViewCache.remove(item.id);
-                    hostView = null;
-                }
-            }
-        }
-        if (hostView == null) {
-            try {
-                hostView = widgetHost.createView(this, item.id, info);
-                hostView.setAppWidget(item.id, info);
-            } catch (Exception e) {
-                // Provider rusak tidak boleh crash-loop launcher
-                // tiap rebuild canvas: placeholder jujur saja.
-                Log.w("MoraLauncher", "createView widget gagal", e);
-                TextView failed = makeText("Widget gagal dimuat\n"
-                        + "Tekan lama untuk hapus.", 14,
-                        Color.argb(225, 255, 255, 255), false);
-                failed.setGravity(Gravity.CENTER);
-                failed.setBackground(glass(90, 20));
-                failed.setPadding(dpInternal(16), dpInternal(16), dpInternal(16), dpInternal(16));
-                wrapper.addView(failed, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
-                return wrapper;
-            }
-            widgetViewCache.put(item.id, hostView);
-        }
-        if (hostView.getParent() instanceof ViewGroup) {
-            ((ViewGroup) hostView.getParent()).removeView(hostView);
-        }
-        wrapper.addView(hostView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        float density = getResources().getDisplayMetrics().density;
-        int wDp = Math.max(1, Math.round(wPx / density));
-        int hDp = Math.max(1, Math.round(hPx / density));
-        String sizeKey = wDp + "x" + hDp;
-        if (!sizeKey.equals(widgetSizeCache.get(item.id))) {
-            widgetSizeCache.put(item.id, sizeKey);
-            try {
-                Bundle options = new Bundle();
-                options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
-                        wDp);
-                options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,
-                        wDp);
-                options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,
-                        hDp);
-                options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
-                        hDp);
-                hostView.updateAppWidgetSize(options, wDp, hDp, wDp, hDp);
-            } catch (Exception e) {
-                Log.w("MoraLauncher", "updateAppWidgetSize gagal", e);
-            }
-        }
-        return wrapper;
-    }
-
-    private boolean hitsWidget(MotionEvent ev) {
-        if (homeCanvas == null) return false;
-        int[] loc = new int[2];
-        for (int i = 0; i < homeCanvas.getChildCount(); i++) {
-            View child = homeCanvas.getChildAt(i);
-            if (!(child.getTag() instanceof WidgetItem)) continue;
-            child.getLocationOnScreen(loc);
-            float x = ev.getRawX(), y = ev.getRawY();
-            if (x >= loc[0] && x < loc[0] + child.getWidth()
-                    && y >= loc[1] && y < loc[1] + child.getHeight()) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private void rebuildHomeCanvasInternal() {
-        if (homeCanvas == null || draggingIcon || draggingWidget) return;
-        if (widgetTouchActive) {
-            // Rebuild (mis. badge notifikasi) di tengah sentuhan
-            // widget melepas wrapper dari jari: ketuk hilang dan
-            // tekan lama bisa nyangkut. Tunda sampai sentuhan lepas.
-            if (!widgetRebuildDeferred) {
-                widgetRebuildDeferred = true;
-                handler.postDelayed(() -> {
-                    widgetRebuildDeferred = false;
-                    rebuildHomeCanvasInternal();
-                }, 800);
-            }
-            return;
-        }
+        if (homeCanvas == null || draggingIcon
+                || widgetController.isDragging()) return;
+        if (widgetController.deferRebuildIfTouch(
+                this::rebuildHomeCanvasInternal)) return;
         if (homeCanvas.getWidth() == 0) {
             homeCanvas.post(this::rebuildHomeCanvasInternal);
             return;
@@ -4992,8 +4066,8 @@ public class MainActivity extends Activity
         for (Folder f : loadFolders()) {
             if (f.page == homePage) pageFolders.add(f);
         }
-        List<WidgetItem> pageWidgets = new ArrayList<>();
-        for (WidgetItem w : loadWidgetItems()) {
+        List<WidgetController.WidgetItem> pageWidgets = new ArrayList<>();
+        for (WidgetController.WidgetItem w : widgetController.loadItems()) {
             if (w.page == homePage) pageWidgets.add(w);
         }
         int totalItems = pinned.size() + pageFolders.size();
@@ -5004,7 +4078,7 @@ public class MainActivity extends Activity
                     + "Ketuk di sini untuk membuka daftar aplikasi.",
                     15, Color.argb(225, 255, 255, 255), false);
             empty.setGravity(Gravity.CENTER);
-            empty.setBackground(glass(80, 24));
+            empty.setBackground(glassInternal(80, 24));
             empty.setPadding(dpInternal(22), dpInternal(24), dpInternal(22), dpInternal(24));
             empty.setOnClickListener(v -> openDrawerInternal(false));
             FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
@@ -5023,8 +4097,8 @@ public class MainActivity extends Activity
         int canvasW = homeCanvas.getWidth();
         int canvasH = Math.max(homeCanvas.getHeight(), dpInternal(200));
         int cellW = dpInternal(78);
-        int cellH = dpInternal(showLabels() ? 94 : 78);
-        int cols = Math.max(1, homeCols());
+        int cellH = dpInternal(showLabelsInternal() ? 94 : 78);
+        int cols = Math.max(1, homeColsInternal());
         // Grid simetris: tiap kolom sama lebar, sel di tengah
         // kolomnya, baris terakhir yang tidak penuh dipusatkan
         // sebagai grup. Margin kiri/kanan selalu sama (v1.21).
@@ -5096,7 +4170,7 @@ public class MainActivity extends Activity
         }
         // Widget Android asli di atas ikon/folder supaya ketuknya
         // tidak tertutup; posisi bebas per halaman, di-clamp canvas.
-        for (WidgetItem item : pageWidgets) {
+        for (WidgetController.WidgetItem item : pageWidgets) {
             int wPx = Math.min(dpInternal(item.wDp), canvasW);
             int hPx = Math.min(dpInternal(item.hDp), canvasH);
             int x = Math.round(item.x / 1000f * canvasW);
@@ -5107,7 +4181,7 @@ public class MainActivity extends Activity
                     new FrameLayout.LayoutParams(wPx, hPx);
             lp.leftMargin = x;
             lp.topMargin = y;
-            homeCanvas.addView(makeWidgetView(item, wPx, hPx), lp);
+            homeCanvas.addView(widgetController.makeView(item, wPx, hPx), lp);
         }
         snapAnimate = false;
     }
@@ -5162,9 +4236,9 @@ public class MainActivity extends Activity
             dot.setColor(Color.argb(110, 255, 255, 255));
         }
         @Override protected void onDraw(Canvas canvas) {
-            int cols = Math.max(1, homeCols());
+            int cols = Math.max(1, homeColsInternal());
             int slotW = getWidth() / cols;
-            int cellH = dpInternal(showLabels() ? 94 : 78);
+            int cellH = dpInternal(showLabelsInternal() ? 94 : 78);
             int rowH = cellH + dpInternal(12);
             float r = dpInternal(3);
             for (int row = 0; row * rowH < getHeight(); row++) {
@@ -5303,11 +4377,11 @@ public class MainActivity extends Activity
     /** Magnet grid ringan: dekat titik grid simetris, ikon menempel. */
     private int magnetSnap(int value, int canvasSize, int cellSize,
                            boolean horizontal) {
-        int cols = Math.max(1, homeCols());
+        int cols = Math.max(1, homeColsInternal());
         // Slot vertikal ikut tinggi baris grid: label mati baris
         // 90dp, bukan 106dp, supaya magnet sejajar titik grid.
         int slot = horizontal ? canvasSize / cols
-                : dpInternal(showLabels() ? 106 : 90);
+                : dpInternal(showLabelsInternal() ? 106 : 90);
         if (slot <= 0) return value;
         int best = value;
         int bestDist = dpInternal(18);
@@ -5364,7 +4438,7 @@ public class MainActivity extends Activity
             // mulai drag di view yatim, overlay bisa nyangkut.
             if (cell.getParent() == null || draggingIcon) return;
             longPressed[0] = true;
-            if (lockDesktop() || !prefInternal("freePos", true)) {
+            if (lockDesktopInternal() || !prefInternal("freePos", true)) {
                 cell.performHapticFeedback(
                         android.view.HapticFeedbackConstants.LONG_PRESS);
                 return;
@@ -6711,9 +5785,9 @@ public class MainActivity extends Activity
                 || u.equals("°f") || u.equals("k");
     }
 
-    private boolean lockDesktop() { return prefInternal("lockDesktop", false); }
+    private boolean lockDesktopInternal() { return prefInternal("lockDesktop", false); }
 
-    private void toastLocked() {
+    private void toastLockedInternal() {
         toast("Desktop terkunci · buka di menu tekan lama / Settings");
     }
 
@@ -7136,7 +6210,7 @@ public class MainActivity extends Activity
         } else {
             h.dot.setVisibility(View.GONE);
         }
-        if (withLabel && showLabels()) {
+        if (withLabel && showLabelsInternal()) {
             h.label.setText(e.label);
             h.label.setVisibility(View.VISIBLE);
         } else {
@@ -7547,8 +6621,8 @@ public class MainActivity extends Activity
     }
 
     private void appMenuPick(AppEntry e, int which) {
-        if (lockDesktop() && which >= 1 && which <= 6) {
-            toastLocked();
+        if (lockDesktopInternal() && which >= 1 && which <= 6) {
+            toastLockedInternal();
             return;
         }
         Set<String> dock = csvSetInternal("dock");
@@ -7741,7 +6815,7 @@ public class MainActivity extends Activity
                                 .setDuration(120).start();
                     }
                     if (longPressed[0] && !external[0] && moved > dpInternal(18)
-                            && !lockDesktop()) {
+                            && !lockDesktopInternal()) {
                         external[0] = true;
                         AppEntry cur = cell instanceof IconCellView
                                 ? ((IconCellView) cell).entry : e;
@@ -7831,7 +6905,7 @@ public class MainActivity extends Activity
         externalPlaceholder.setVisibility(View.INVISIBLE);
         externalDragOverlay.addView(externalPlaceholder,
                 new FrameLayout.LayoutParams(dpInternal(78),
-                        dpInternal(showLabels() ? 94 : 78)));
+                        dpInternal(showLabelsInternal() ? 94 : 78)));
 
         LinearLayout zones = new LinearLayout(this);
         zones.setOrientation(LinearLayout.HORIZONTAL);
@@ -7912,10 +6986,10 @@ public class MainActivity extends Activity
             externalPlaceholder.setVisibility(
                     inside && zone == 0 ? View.VISIBLE : View.INVISIBLE);
             if (inside) {
-                int cols = Math.max(1, homeCols());
+                int cols = Math.max(1, homeColsInternal());
                 int slotW = homeCanvas.getWidth() / cols;
                 int cellW = dpInternal(78);
-                int cellH = dpInternal(showLabels() ? 94 : 78);
+                int cellH = dpInternal(showLabelsInternal() ? 94 : 78);
                 int rowH = cellH + dpInternal(12);
                 int col = Math.max(0, Math.min(cols - 1,
                         (int) (relX / Math.max(1, slotW))));
@@ -7985,10 +7059,10 @@ public class MainActivity extends Activity
                 Set<String> pinned = csvSetInternal(pinnedKey(homePage));
                 pinned.add(e.key);
                 putCsv(pinnedKey(homePage), pinned);
-                int cols = Math.max(1, homeCols());
+                int cols = Math.max(1, homeColsInternal());
                 int slotW = homeCanvas.getWidth() / cols;
                 int cellW = dpInternal(78);
-                int cellH = dpInternal(showLabels() ? 94 : 78);
+                int cellH = dpInternal(showLabelsInternal() ? 94 : 78);
                 int rowH = cellH + dpInternal(12);
                 int col = Math.max(0, Math.min(cols - 1,
                         Math.round((relX + dpInternal(39)) / Math.max(1, slotW) - 0.5f)));
@@ -8070,9 +7144,9 @@ public class MainActivity extends Activity
         updateLockChip(lockChip);
         lockChip.setContentDescription("Kunci desktop");
         lockChip.setOnClickListener(v -> {
-            prefs.edit().putBoolean("lockDesktop", !lockDesktop()).apply();
+            prefs.edit().putBoolean("lockDesktop", !lockDesktopInternal()).apply();
             updateLockChip(lockChip);
-            toast(lockDesktop() ? "Desktop terkunci"
+            toast(lockDesktopInternal() ? "Desktop terkunci"
                     : "Desktop dibuka");
         });
         header.addView(lockChip);
@@ -8197,7 +7271,7 @@ public class MainActivity extends Activity
     }
 
     private void updateLockChip(TextView chip) {
-        boolean locked = lockDesktop();
+        boolean locked = lockDesktopInternal();
         chip.setText(locked ? "⚿ Terkunci" : "⚿ Kunci");
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dpInternal(999));
@@ -8344,7 +7418,7 @@ public class MainActivity extends Activity
                         "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
                 break;
             case 8: showCreateFolderDialog(null, homePage); break;
-            case 9: showWidgetPickerInternal(homePage); break;
+            case 9: widgetController.showPicker(homePage); break;
             case 10: setHomePageInternal(1 - homePage, true); break;
         }
     }
@@ -8458,19 +7532,14 @@ public class MainActivity extends Activity
 
     // ---------- SettingsScreens.Host ----------
     @Override public BackupManager backupManager() { return backupManager; }
-    @Override public Handler handler() { return handler; }
     @Override public ExecutorService iconExecutor() { return iconExecutor; }
     @Override public LruCache<String, Bitmap> iconCache() { return iconCache; }
-    @Override public int dp(float v) { return dpInternal(v); }
     @Override public boolean pref(String k, boolean def) { return prefInternal(k, def); }
-    @Override public TextView text(String s, float sp, int color, boolean bold) {
-        return makeText(s, sp, color, bold);
-    }
     @Override public void prettyMenu(String title, String subtitle, String[] items,
                                      String[] icons, SettingsScreens.MenuChoice cb) {
         showPrettyMenu(title, subtitle, items, icons, cb);
     }
-    @Override public int cols() { return homeCols(); }
+    @Override public int cols() { return homeColsInternal(); }
     @Override public int iconDp() { return homeIconDp(); }
     @Override public int drawerCols() { return drawerColumnCount(); }
     @Override public int drawerIconDp() { return drawerIconSizeDp(); }
@@ -8486,7 +7555,6 @@ public class MainActivity extends Activity
     @Override public int badgeStyle() { return currentBadgeStyle(); }
     @Override public String iconShapeName() { return currentIconShapeName(); }
     @Override public int iconShape() { return currentIconShape(); }
-    @Override public int accentColor() { return currentAccentColor(); }
     @Override public int ambientColor() { return ambientColor; }
     @Override public void setAmbientColor(int c) { ambientColor = c; }
     @Override public String gestureActionLabel(String a) { return labelForGestureAction(a); }
@@ -8495,8 +7563,8 @@ public class MainActivity extends Activity
     @Override public Set<String> csvSet(String key) { return csvSetInternal(key); }
     @Override public int allAppsSize() { return allApps.size(); }
     @Override public int currentHomePage() { return homePage; }
-    @Override public List<WidgetItem> widgetItems() { return loadWidgetItems(); }
-    @Override public String widgetItemLabel(WidgetItem item) { return labelForWidgetItem(item); }
+    @Override public List<WidgetController.WidgetItem> widgetItems() { return widgetController.loadItems(); }
+    @Override public String widgetItemLabel(WidgetController.WidgetItem item) { return widgetController.labelForItem(item); }
     @Override public List<Folder> folders() { return loadFolders(); }
     @Override public void setClockStyle(int style) { applyClockStyleChoice(style); }
     @Override public void applySurfaceTranslucency() { updateSurfaceTranslucency(); }
@@ -8519,17 +7587,7 @@ public class MainActivity extends Activity
     @Override public void updatePageDots() { updatePageDotsInternal(); }
     @Override public void ensureDefaults() { ensureDefaultsInternal(); }
     @Override public void resetHomePage() { homePage = 0; }
-    @Override public void deleteAllWidgets() {
-        for (WidgetItem w : loadWidgetItems()) {
-            try { widgetHost.deleteAppWidgetId(w.id); }
-            catch (Exception ignored) { }
-        }
-        widgetViewCache.clear();
-        widgetSizeCache.clear();
-        // Pending bind/configure ikut reset: hasil dialog lama
-        // tidak boleh memasang widget sesudah reset.
-        discardPendingWidget();
-    }
+    @Override public void deleteAllWidgets() { widgetController.deleteAllWidgets(); }
     @Override public void setSnapAnimate(boolean on) { snapAnimate = on; }
     @Override public void markFilterDirty() { filterDirty = true; }
     @Override public void applyFilter() { applyFilterInternal(); }
@@ -8542,11 +7600,34 @@ public class MainActivity extends Activity
     @Override public void refreshGlanceNow() { refreshGlanceNowInternal(); }
     @Override public void requestSearchPerms(boolean contacts) { requestSearchPermissions(contacts); }
     @Override public void openDrawer(boolean focusSearch) { openDrawerInternal(focusSearch); }
-    @Override public void showWidgetPicker(int page) { showWidgetPickerInternal(page); }
-    @Override public void showWidgetMenu(WidgetItem item) { showWidgetMenuInternal(item); }
+    @Override public void showWidgetPicker(int page) { widgetController.showPicker(page); }
+    @Override public void showWidgetMenu(WidgetController.WidgetItem item) { widgetController.showMenu(item); }
     @Override public void folderMenu(String folderId) { showFolderMenu(folderId); }
     @Override public void showHidden() { showHiddenApps(); }
     @Override public void showOpeningIntro() { showOpeningIntroInternal(); }
+
+    // WidgetController.Host (Fase 0.2 langkah 3); handler/dp/text/
+    // accentColor di bawah juga memenuhi SettingsScreens.Host.
+    @Override public Handler handler() { return handler; }
+    @Override public SettingsScreens settingsScreens() { return settingsScreens; }
+    @Override public int dp(float v) { return dpInternal(v); }
+    @Override public TextView text(String s, float sp, int color, boolean bold) {
+        return makeText(s, sp, color, bold);
+    }
+    @Override public GradientDrawable glass(int alpha, float radiusDp) {
+        return glassInternal(alpha, radiusDp);
+    }
+    @Override public boolean lockDesktop() { return lockDesktopInternal(); }
+    @Override public void toastLocked() { toastLockedInternal(); }
+    @Override public int accentColor() { return currentAccentColor(); }
+    @Override public FrameLayout homeCanvas() { return homeCanvas; }
+    @Override public int homeCols() { return homeColsInternal(); }
+    @Override public boolean showLabels() { return showLabelsInternal(); }
+    @Override public int iconItemsOnPage(int page) {
+        int n = csvSetInternal(pinnedKey(page)).size();
+        for (Folder f : loadFolders()) if (f.page == page) n++;
+        return n;
+    }
 
 
 
@@ -8570,31 +7651,7 @@ public class MainActivity extends Activity
         super.onActivityResult(requestCode, resultCode, data);
         // Bind/configure widget: data sering null walau RESULT_OK,
         // jadi ditangani sebelum guard file backup di bawah.
-        if (requestCode == REQ_WIDGET_BIND) {
-            if (pendingWidgetId <= 0) return;
-            if (resultCode == RESULT_OK) {
-                configureOrFinishWidget();
-            } else {
-                cancelPendingWidget("Penambahan widget dibatalkan");
-            }
-            return;
-        }
-        if (requestCode == REQ_WIDGET_CONFIG) {
-            if (pendingWidgetId <= 0) return;
-            if (pendingWidgetExisting) {
-                clearPendingWidget();
-                rebuildHomeCanvasInternal();
-                if (resultCode == RESULT_OK) {
-                    toast("Konfigurasi widget disimpan");
-                }
-            } else if (resultCode == RESULT_OK) {
-                AppWidgetProviderInfo info = widgetManager
-                        .getAppWidgetInfo(pendingWidgetId);
-                if (info != null) finishAddWidget(info);
-                else cancelPendingWidget("Widget gagal ditambah");
-            } else {
-                cancelPendingWidget("Penambahan widget dibatalkan");
-            }
+        if (widgetController.handleActivityResult(requestCode, resultCode)) {
             return;
         }
         backupManager.handleActivityResult(requestCode, resultCode, data);
@@ -8827,8 +7884,8 @@ public class MainActivity extends Activity
                 if (drawerDragging) {
                     settleDrawer(drawerProgress() > 0.35f, 2.2f);
                 }
-                widgetTouchActive = !drawerOpen && !statsOpen
-                        && hitsWidget(ev);
+                widgetController.setTouchActive(!drawerOpen && !statsOpen
+                        && widgetController.hitsWidget(ev));
                 downX = ev.getX();
                 downY = ev.getY();
                 lastTouchY = ev.getY();
@@ -8852,7 +7909,7 @@ public class MainActivity extends Activity
             case MotionEvent.ACTION_MOVE: {
                 // Sentuhan mulai di widget: widget yang punya gestur
                 // (scroll/ketuk/geser tekan lama), bukan drawer/halaman.
-                if (widgetTouchActive) break;
+                if (widgetController.isTouchActive()) break;
                 if (multiActive && ev.getPointerCount() >= 2) {
                     if (!multiFired) {
                         float span = (float) Math.hypot(
@@ -9034,7 +8091,7 @@ public class MainActivity extends Activity
                 break;
             }
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (widgetTouchActive) break;
+                if (widgetController.isTouchActive()) break;
                 // Jari kedua: akhiri drag dengan settle, jangan stuck.
                 handler.removeCallbacks(longPressRunnable);
                 if (!drawerOpen && !statsOpen
@@ -9073,8 +8130,8 @@ public class MainActivity extends Activity
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
-                if (widgetTouchActive) {
-                    widgetTouchActive = false;
+                if (widgetController.isTouchActive()) {
+                    widgetController.setTouchActive(false);
                     handler.removeCallbacks(longPressRunnable);
                     break;
                 }
@@ -9228,18 +8285,14 @@ public class MainActivity extends Activity
         handler.removeCallbacks(tickRunnable);
         // Host widget berhenti mendengar update saat launcher tidak
         // terlihat; hidup lagi di onResume.
-        try { if (widgetHost != null) widgetHost.stopListening(); }
-        catch (Exception ignored) { }
+        widgetController.stopListening();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
         activityResumed = true;
-        try { if (widgetHost != null) widgetHost.startListening(); }
-        catch (Exception e) {
-            Log.w("MoraLauncher", "widgetHost.startListening gagal", e);
-        }
+        widgetController.startListening();
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.
         if (draggingIcon && dragCancelAction != null) {
@@ -9247,11 +8300,7 @@ public class MainActivity extends Activity
         }
         // Sama untuk drag widget: UP hilang (power/telepon masuk)
         // jangan mengunci rebuild canvas selamanya.
-        widgetTouchActive = false;
-        if (draggingWidget) {
-            draggingWidget = false;
-            rebuildHomeCanvasInternal();
-        }
+        widgetController.onResumeRecover();
         applyRefreshRateInternal();
         updateWallpaperBlur();
         refreshAmbientColorInternal();
@@ -9318,8 +8367,7 @@ public class MainActivity extends Activity
     }
 
     @Override protected void onDestroy() {
-        try { if (widgetHost != null) widgetHost.stopListening(); }
-        catch (Exception ignored) { }
+        widgetController.stopListening();
         handler.removeCallbacksAndMessages(null);
         if (pkgReceiver != null) {
             try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
