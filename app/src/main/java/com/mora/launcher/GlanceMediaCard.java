@@ -6,7 +6,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadata;
@@ -86,7 +89,7 @@ final class GlanceMediaCard {
     private LinearLayout mediaRow;
     private ImageView coverView;
     private TextView titleView, artistView;
-    private TextView prevBtn, playBtn, nextBtn;
+    private ControlButton prevBtn, playBtn, nextBtn;
     private LinearLayout progressBar;
     private View progressFill, progressSpacer;
 
@@ -238,7 +241,7 @@ final class GlanceMediaCard {
         textsLp.rightMargin = host.dp(4);
         mediaRow.addView(texts, textsLp);
 
-        prevBtn = controlButton("⏮", "Sebelumnya", v -> {
+        prevBtn = controlButton(0, "Sebelumnya", v -> {
             if (controller != null) {
                 try {
                     controller.getTransportControls()
@@ -246,8 +249,8 @@ final class GlanceMediaCard {
                 } catch (Exception ignored) { }
             }
         });
-        playBtn = controlButton("▶", "Putar", v -> togglePlay());
-        nextBtn = controlButton("⏭", "Berikutnya", v -> {
+        playBtn = controlButton(1, "Putar", v -> togglePlay());
+        nextBtn = controlButton(2, "Berikutnya", v -> {
             if (controller != null) {
                 try {
                     controller.getTransportControls().skipToNext();
@@ -290,17 +293,109 @@ final class GlanceMediaCard {
         parent.addView(root, index, lp);
     }
 
-    private TextView controlButton(String glyph, String desc,
+    // v1.85: tombol lingkaran aksen + ikon vektor digambar
+    // sendiri (tanpa glyph font), target sentuh besar:
+    // putar/jeda 56dp lingkaran aksen penuh, sebelum/berikut
+    // 48dp lingkaran translusen. Tekan = mengecil halus.
+    private ControlButton controlButton(int kind, String desc,
             View.OnClickListener click) {
-        TextView b = host.text(glyph, 18, Color.WHITE, false);
-        b.setGravity(Gravity.CENTER);
-        b.setMinWidth(host.dp(44));
-        b.setMinHeight(host.dp(44));
+        ControlButton b = new ControlButton(host.activity(), kind);
         b.setContentDescription(desc);
         b.setOnClickListener(click);
-        b.setLayoutParams(new LinearLayout.LayoutParams(
-                host.dp(44), host.dp(44)));
+        int size = host.dp(kind == 1 ? 56 : 48);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(size, size);
+        lp.leftMargin = host.dp(kind == 0 ? 2 : 6);
+        b.setLayoutParams(lp);
         return b;
+    }
+
+    private final class ControlButton extends View {
+        private final int kind; // 0 sebelum, 1 putar/jeda, 2 berikut
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private boolean playingIcon = false;
+
+        ControlButton(Context ctx, int kind) {
+            super(ctx);
+            this.kind = kind;
+            setClickable(true);
+            setFocusable(true);
+        }
+
+        void setPlaying(boolean p) {
+            if (playingIcon != p) { playingIcon = p; invalidate(); }
+        }
+
+        @Override public boolean onTouchEvent(
+                android.view.MotionEvent e) {
+            if (isEnabled()) {
+                if (e.getActionMasked()
+                        == android.view.MotionEvent.ACTION_DOWN) {
+                    animate().scaleX(0.9f).scaleY(0.9f)
+                            .setDuration(90).start();
+                } else if (e.getActionMasked()
+                        == android.view.MotionEvent.ACTION_UP
+                        || e.getActionMasked()
+                        == android.view.MotionEvent.ACTION_CANCEL) {
+                    animate().scaleX(1f).scaleY(1f)
+                            .setDuration(140).start();
+                }
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float r = Math.min(cx, cy);
+            // Lingkaran: aksen penuh untuk putar/jeda,
+            // translusen untuk sebelum/berikut.
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(kind == 1 ? host.accentColor()
+                    : Color.argb(46, 255, 255, 255));
+            c.drawCircle(cx, cy, r, paint);
+            if (kind != 1) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(host.dp(1));
+                paint.setColor(Color.argb(70, 255, 255, 255));
+                c.drawCircle(cx, cy, r - host.dp(0.5f), paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            paint.setColor(Color.WHITE);
+            float u = r / 28f; // satuan ikon relatif jari-jari
+            if (kind == 1 && playingIcon) {
+                // Jeda: dua balok membulat.
+                float bw = 5.5f * u, bh = 17f * u, gap = 4.5f * u;
+                c.drawRoundRect(cx - gap - bw, cy - bh / 2,
+                        cx - gap, cy + bh / 2, 2.5f * u, 2.5f * u,
+                        paint);
+                c.drawRoundRect(cx + gap, cy - bh / 2,
+                        cx + gap + bw, cy + bh / 2, 2.5f * u,
+                        2.5f * u, paint);
+            } else if (kind == 1) {
+                // Putar: segitiga sedikit digeser kanan (optik).
+                path.reset();
+                path.moveTo(cx - 6.5f * u, cy - 10f * u);
+                path.lineTo(cx - 6.5f * u, cy + 10f * u);
+                path.lineTo(cx + 10.5f * u, cy);
+                path.close();
+                c.drawPath(path, paint);
+            } else {
+                // Sebelum/berikut: balok + segitiga menghadap arah.
+                float dir = kind == 0 ? -1f : 1f;
+                float barX = cx + dir * 9f * u;
+                c.drawRoundRect(Math.min(barX, barX + dir * 4f * u),
+                        cy - 9f * u,
+                        Math.max(barX, barX + dir * 4f * u),
+                        cy + 9f * u, 2f * u, 2f * u, paint);
+                path.reset();
+                path.moveTo(cx + dir * 6f * u, cy - 9.5f * u);
+                path.lineTo(cx + dir * 6f * u, cy + 9.5f * u);
+                path.lineTo(cx - dir * 8.5f * u, cy);
+                path.close();
+                c.drawPath(path, paint);
+            }
+        }
     }
 
     /** Toggle dimatikan / activity hancur: lepas semua listener,
@@ -533,7 +628,7 @@ final class GlanceMediaCard {
             playing = false;
             basePositionMs = -1L;
         }
-        playBtn.setText(playing ? "⏸" : "▶");
+        playBtn.setPlaying(playing);
         playBtn.setContentDescription(playing ? "Jeda" : "Putar");
         loadCover(meta, title, artist);
         showMedia();
@@ -549,7 +644,7 @@ final class GlanceMediaCard {
         return null;
     }
 
-    private static void setButtonEnabled(TextView b, boolean enabled) {
+    private static void setButtonEnabled(ControlButton b, boolean enabled) {
         b.setEnabled(enabled);
         b.setAlpha(enabled ? 1f : 0.35f);
     }

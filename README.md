@@ -11,6 +11,10 @@
   dilaporkan, tidak ditemukan = "Tidak terpasang". Tile
   profil performa v1.63 tetap, tidak diduplikat. Pref
   ecosystemStatus ikut backup (backup lama tetap direstore).
+- Tombol kartu media diperbagus: putar/jeda lingkaran aksen
+  56dp, sebelum/berikut lingkaran translusen 48dp, ikon
+  vektor digambar sendiri (bukan glyph font), target sentuh
+  besar, animasi tekan mengecil.
 
 ## v1.84
 
