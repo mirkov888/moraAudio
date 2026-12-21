@@ -182,6 +182,14 @@ final class GestureController {
      * ketuk dan scroll drawer tidak ikut terpicu.
      */
     private final int[] touchLoc = new int[2];
+    // v1.78: ambang dp di-cache sekali, bukan host.dp() +
+    // baca prefs berulang di tiap ACTION_MOVE.
+    private int dp8 = -1, dp24, dp36, dp56;
+    private void cacheThresholds() {
+        if (dp8 >= 0) return;
+        dp8 = host.dp(8); dp24 = host.dp(24);
+        dp36 = host.dp(36); dp56 = host.dp(56);
+    }
 
     private boolean hitsAppCell(MotionEvent ev) {
         if (host.hitsHomeChrome(ev)) return true;
@@ -212,12 +220,11 @@ final class GestureController {
     }
 
     boolean dispatchTouchEvent(MotionEvent ev) {
-        Trace.beginSection("Mora dispatchTouch");
-        try {
-            return dispatchTouchTraced(ev);
-        } finally {
-            Trace.endSection();
-        }
+        // v1.78: tanpa Trace.beginSection per event sentuh:
+        // 749/1628 frame high input latency di HP user, jalur
+        // ini harus sependek mungkin. Trace tetap di bindCell/
+        // applyFilter/rebuildHome/loadIcon.
+        return dispatchTouchTraced(ev);
     }
 
     private boolean dispatchTouchTraced(MotionEvent ev) {
@@ -279,6 +286,7 @@ final class GestureController {
         }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                cacheThresholds();
                 // Pemulihan: ACTION_DOWN baru berarti stream lama
                 // sudah berakhir; scrubber yang masih aktif berarti
                 // UP/CANCEL-nya hilang (power/telepon/gesture sistem),
@@ -365,7 +373,7 @@ final class GestureController {
                     float edx = ev.getX() - downX;
                     float edy = ev.getY() - downY;
                     if (CoreLogic.edgeGestureTriggered(edgeZone,
-                            edx, edy, host.dp(36))) {
+                            edx, edy, dp36)) {
                         int zone = edgeZone;
                         edgeZone = -1;
                         iconGestureKey = null;
@@ -380,7 +388,7 @@ final class GestureController {
                         return true;
                     }
                     if (CoreLogic.edgeGestureRelease(edgeZone,
-                            edx, edy, host.dp(24))) {
+                            edx, edy, dp24)) {
                         // Bukan swipe tepi: gestur ikon/folder/
                         // halaman/drawer berjalan pada MOVE ini.
                         edgeZone = -1;
@@ -396,7 +404,7 @@ final class GestureController {
                     float igdx = ev.getX() - downX;
                     float igdy = ev.getY() - downY;
                     int igDir = CoreLogic.iconGestureDirection(
-                            igdx, igdy, host.dp(36));
+                            igdx, igdy, dp36);
                     if ((igDir < 0 && iconGestureHasUp)
                             || (igDir > 0 && iconGestureHasDown)) {
                         String key = iconGestureKey;
@@ -411,7 +419,7 @@ final class GestureController {
                         return true;
                     }
                     if (CoreLogic.iconGestureRelease(igdx, igdy,
-                            host.dp(24), iconGestureHasUp,
+                            dp24, iconGestureHasUp,
                             iconGestureHasDown)) {
                         // Lepas ke gestur halaman/drawer/notifikasi
                         // pada MOVE yang sama di bawah.
@@ -426,7 +434,7 @@ final class GestureController {
                 if (folderSwipeId != null && ev.getPointerCount() == 1) {
                     float fdx = ev.getX() - downX;
                     float fdy = ev.getY() - downY;
-                    if (CoreLogic.isFolderSwipeUp(fdx, fdy, host.dp(36))) {
+                    if (CoreLogic.isFolderSwipeUp(fdx, fdy, dp36)) {
                         String id = folderSwipeId;
                         folderSwipeId = null;
                         swipeHandled = true;
@@ -437,9 +445,9 @@ final class GestureController {
                     }
                     // Gerak menyamping/bawah jelas: lepas kepemilikan,
                     // gestur halaman/notifikasi berjalan seperti biasa.
-                    if (Math.abs(fdx) > host.dp(24)
+                    if (Math.abs(fdx) > dp24
                             && Math.abs(fdx) > Math.abs(fdy)
-                            || fdy > host.dp(24)) {
+                            || fdy > dp24) {
                         folderSwipeId = null;
                     } else {
                         // Masih mungkin swipe-up folder: drawer jangan
@@ -463,10 +471,10 @@ final class GestureController {
                         } else if (ratio > 1.38f) {
                             action = host.prefs().getString(
                                     "gesturePinchOutAction", "drawer");
-                        } else if (centroidY - multiCentroidY0 > host.dp(56)) {
+                        } else if (centroidY - multiCentroidY0 > dp56) {
                             action = host.prefs().getString(
                                     "gestureTwoDownAction", "notifications");
-                        } else if (multiCentroidY0 - centroidY > host.dp(56)) {
+                        } else if (multiCentroidY0 - centroidY > dp56) {
                             action = host.prefs().getString(
                                     "gestureTwoUpAction", "search");
                         }
@@ -490,7 +498,7 @@ final class GestureController {
                 lastTouchY = ev.getY();
                 lastTouchX = ev.getX();
                 lastTouchTime = ev.getEventTime();
-                if (Math.abs(dx) > host.dp(8) || Math.abs(dy) > host.dp(8)) {
+                if (Math.abs(dx) > dp8 || Math.abs(dy) > dp8) {
                     host.handler().removeCallbacks(longPressRunnable);
                 }
                 if (longPressFired) return true;
@@ -508,7 +516,7 @@ final class GestureController {
                 boolean horizontal = Math.abs(dx) > Math.abs(dy) * 1.2f;
                 // Halaman >1 -> geser kanan kembali halaman sebelumnya.
                 if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen()
-                        && host.currentHomePage() > 0 && dx > host.dp(56)) {
+                        && host.currentHomePage() > 0 && dx > dp56) {
                     host.setHomePage(host.currentHomePage() - 1, true);
                     swipeHandled = true;
                     sendCancel(ev);
@@ -518,7 +526,7 @@ final class GestureController {
                 // terakhir geser kiri lagi baru Statistik.
                 if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen()
                         && host.currentHomePage() < host.homePageCount() - 1
-                        && dx < -host.dp(56)
+                        && dx < -dp56
                         && "stats".equals(host.prefs().getString(
                                 "gestureSwipeLeftAction", "stats"))) {
                     host.setHomePage(host.currentHomePage() + 1, true);
@@ -528,7 +536,7 @@ final class GestureController {
                 }
                 // Geser kanan dari beranda: aksi pilihan user
                 // (default pencarian aplikasi).
-                if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen() && dx > host.dp(56)
+                if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen() && dx > dp56
                         && host.pref("gestureSwipeRight", true)) {
                     performGestureAction(host.prefs().getString(
                             "gestureSwipeRightAction", "none"));
@@ -537,7 +545,7 @@ final class GestureController {
                     return true;
                 }
                 // Geser kiri selain Statistik: tunggu ambang, lalu aksi.
-                if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen() && dx < -host.dp(56)
+                if (horizontal && !host.drawerController().isOpen() && !host.isStatsOpen() && dx < -dp56
                         && !"stats".equals(host.prefs().getString(
                                 "gestureSwipeLeftAction", "stats"))) {
                     performGestureAction(host.prefs().getString(
@@ -567,7 +575,7 @@ final class GestureController {
                     }
                 }
                 if (horizontal && !host.drawerController().isOpen() && !host.pref("drawerAnim", true)
-                        && Math.abs(dx) > host.dp(56)) {
+                        && Math.abs(dx) > dp56) {
                     if (!host.isStatsOpen() && dx < 0) {
                         if (host.currentHomePage() < host.homePageCount() - 1
                                 && "stats".equals(host.prefs().getString(
@@ -608,7 +616,7 @@ final class GestureController {
                 if (host.drawerController().isOpen() && dy > host.dp(10) && host.drawerController().drawerAtTop()
                         && host.pref("drawerAnim", true)) {
                     if (host.drawerController().searchActive()) {
-                        if (dy > host.dp(24)) {
+                        if (dy > dp24) {
                             host.drawerController().cancelSearch();
                             swipeHandled = true;
                             sendCancel(ev);

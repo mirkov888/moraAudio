@@ -267,48 +267,56 @@ final class CoreLogic {
                 + " " + r + " " + b + " 2>&1";
     }
 
-    /** Minimize per-task v1.76 TANPA HOME: HOME ikut
-     *  menutup aplikasi foreground lain (keluhan user).
-     *  Panel freeform task ini saja digeser keluar layar
-     *  kanan (am task resize), aplikasi lain tidak
-     *  disentuh sama sekali. Bila ROM menjepit bounds
-     *  tetap di layar, dicoba menyusut jadi sliver 1px di
-     *  tepi kanan. Hasil diverifikasi dumpsys: bounds
-     *  harus di luar layar / sangat kecil, kalau tidak
-     *  pemanggil melaporkan ROM menolak dan TIDAK jatuh
-     *  ke HOME. Bounds asli disimpan pemanggil untuk
-     *  dipulihkan saat dibuka lagi. */
-    static String bubbleMinimizeScript(String pkg, int taskId,
-                                       int screenW, int y,
-                                       int w, int h) {
+    /** Minimize per-task TANPA HOME: HOME ikut menutup
+     *  aplikasi foreground lain. Panel task ini saja
+     *  digeser keluar layar (am task resize), aplikasi
+     *  lain tidak disentuh. v1.78: ROM menjepit bounds
+     *  kanan sehingga panel masih terlihat sebagian di
+     *  samping (screenshot user), jadi dicoba berurutan
+     *  kanan penuh, kiri penuh, lalu titik 1px di luar
+     *  tepi kanan/bawah/kiri. Verifikasi ketat: bounds
+     *  harus sepenuhnya di luar layar, sliver di dalam
+     *  layar TIDAK dianggap tersembunyi. Semua gagal =
+     *  pemanggil memulihkan bounds asli + UI, tidak
+     *  meninggalkan panel bergeser sebagian. */
+    static String bubbleMinimizeAttemptScript(String pkg,
+            int taskId, int attempt, int screenW, int screenH,
+            int l, int t, int r, int b) {
         String q = bubbleTaskScript(pkg);
+        int w = r - l, h = b - t;
         if (q == null || taskId <= 0 || screenW <= 0
-                || w <= 0 || h <= 0) return null;
-        int top = Math.max(0, y);
-        return "am task resize " + taskId + " " + screenW
-                + " " + top + " " + (screenW + w) + " "
-                + (top + h) + " >/dev/null 2>&1; " + q;
-    }
-
-    static String bubbleMinimizeSliverScript(String pkg,
-            int taskId, int screenW, int y) {
-        String q = bubbleTaskScript(pkg);
-        if (q == null || taskId <= 0 || screenW <= 0) {
-            return null;
+                || screenH <= 0 || w <= 0 || h <= 0) return null;
+        int top = Math.max(0, t);
+        int left = Math.max(0, l);
+        String bounds;
+        switch (attempt) {
+            case 0: bounds = screenW + " " + top + " "
+                    + (screenW + w) + " " + (top + h); break;
+            case 1: bounds = (-w) + " " + top + " 0 "
+                    + (top + h); break;
+            case 2: bounds = screenW + " " + top + " "
+                    + (screenW + 1) + " " + (top + 1); break;
+            case 3: bounds = left + " " + screenH + " "
+                    + (left + 1) + " " + (screenH + 1); break;
+            case 4: bounds = "-1 " + top + " 0 "
+                    + (top + 1); break;
+            default: return null;
         }
-        int top = Math.max(0, y);
-        return "am task resize " + taskId + " "
-                + (screenW - 1) + " " + top + " " + screenW
-                + " " + (top + 1) + " >/dev/null 2>&1; " + q;
+        // sleep singkat: resize async, dumpsys langsung bisa
+        // membaca bounds lama dan verifikasi jadi bohong.
+        return "am task resize " + taskId + " " + bounds
+                + " >/dev/null 2>&1; sleep 0.2; " + q;
     }
 
-    /** Bounds hasil minimize per-task dianggap tersembunyi
-     *  bila mulai di/lewat tepi kanan atau lebarnya sliver. */
+    /** Tersembunyi total: bounds sepenuhnya di luar layar. */
     static boolean bubbleBoundsHidden(int[] task, int screenW,
-                                      int sliverPx) {
-        if (task == null || task[3] <= task[1]) return false;
-        return task[1] >= screenW - 2
-                || task[3] - task[1] <= sliverPx;
+                                      int screenH) {
+        if (task == null || task.length < 5
+                || task[3] <= task[1] || task[4] <= task[2]) {
+            return false;
+        }
+        return task[3] <= 0 || task[1] >= screenW
+                || task[4] <= 0 || task[2] >= screenH;
     }
 
     /** Parse output bubbleTaskScript. Hasil:

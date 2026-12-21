@@ -1,3 +1,15 @@
+## v1.78
+- Optimasi lanjutan dari data HP v1.77 (jank 3,56%, p95 14ms,
+  p99 53ms, 283 view, 112 buffer ikon HARDWARE 14MB):
+  drawer divirtualisasi (GridView viewport recycle ~28 sel,
+  bukan ScrollView full-height ~110 sel; header tetap di atas),
+  halaman Statistik lazy, warm-up ikon dibatasi 40 + cache
+  16MB, jalur sentuh tanpa Trace/ambang dp di-cache.
+- Minimize bubble: percobaan sembunyi berurutan kanan/kiri/
+  titik luar tepi dengan verifikasi bounds sepenuhnya di luar
+  layar; gagal semua = bounds asli dipulihkan, panel tidak
+  lagi bergeser sebagian terlihat, aplikasi lain tidak ditutup.
+
 ## v1.77
 - Fase optimasi murni 120fps (tanpa fitur/tampilan baru): ikon
   HARDWARE + prepareToDraw di background, warm-up ikon + cuaca +

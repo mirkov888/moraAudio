@@ -1123,37 +1123,38 @@ public class BubbleService extends Service {
                 int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
                 if (task != null && task[0] > 0) {
                     b.taskId = task[0];
-                    minimizeTaskOffscreen(b, restore, false);
+                    minimizeTaskOffscreen(b, restore, 0);
                 }
             });
             return;
         }
-        minimizeTaskOffscreen(b, restore, false);
+        minimizeTaskOffscreen(b, restore, 0);
     }
 
     private void minimizeTaskOffscreen(Bubble b, int[] restore,
-                                       boolean sliverTried) {
-        int w = restore[2] - restore[0];
-        int h = restore[3] - restore[1];
-        String script = sliverTried
-                ? CoreLogic.bubbleMinimizeSliverScript(
-                        b.pkg, b.taskId, screenW, stackY)
-                : CoreLogic.bubbleMinimizeScript(b.pkg, b.taskId,
-                        screenW, restore[1], w, h);
+                                       int attempt) {
+        String script = CoreLogic.bubbleMinimizeAttemptScript(
+                b.pkg, b.taskId, attempt, screenW, screenH,
+                restore[0], restore[1], restore[2], restore[3]);
         if (script == null) return;
         runRoot(script, out -> {
             if (b.removed || b.expanded) return;
             int[] task = CoreLogic.parseBubbleTask(out, b.pkg);
             if (CoreLogic.bubbleBoundsHidden(task, screenW,
-                    dp(8))) {
-                return; // tersembunyi terverifikasi
+                    screenH)) {
+                return; // tersembunyi total, terverifikasi
             }
-            if (!sliverTried) {
-                minimizeTaskOffscreen(b, restore, true);
+            if (attempt < 4) {
+                minimizeTaskOffscreen(b, restore, attempt + 1);
                 return;
             }
-            // ROM menolak dua-duanya: kembalikan UI apa
-            // adanya, aplikasi lain tetap tidak disentuh.
+            // ROM menolak semua: pulihkan bounds asli dulu
+            // (jangan tinggalkan panel bergeser sebagian
+            // terlihat, bug screenshot v1.77), baru UI.
+            String back = CoreLogic.bubbleResizeScript(
+                    b.taskId, restore[0], restore[1],
+                    restore[2], restore[3]);
+            if (back != null) runRoot(back, o -> { });
             b.expanded = true;
             activeBubble = b;
             b.bounds = restore;

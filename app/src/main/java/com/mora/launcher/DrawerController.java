@@ -37,7 +37,6 @@ import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -110,7 +109,6 @@ final class DrawerController {
     private LinearLayout drawer, suggestionsRow;
     private HorizontalScrollView categoryBubblesScroll;
     private LinearLayout categoryBubblesRow;
-    private ScrollView drawerScroll;
     private LinearLayout webSuggestBox;
     private LinearLayout localSearchBox;
     private int localSearchToken = 0;
@@ -292,6 +290,34 @@ final class DrawerController {
         if (bulkSelected.retainAll(present)) updateBulkBar();
     }
 
+    private void buildBulkBar() {
+        bulkBar = new LinearLayout(host.activity());
+        bulkBar.setOrientation(LinearLayout.HORIZONTAL);
+        bulkBar.setGravity(Gravity.CENTER_VERTICAL);
+        bulkBar.setPadding(host.dp(6), host.dp(8), host.dp(6), 0);
+        bulkBar.setVisibility(View.GONE);
+        bulkCountLabel = host.text("0 dipilih", 14, Color.WHITE, true);
+        bulkCountLabel.setShadowLayer(0, 0, 0, 0);
+        bulkBar.addView(bulkCountLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bulkCopotBtn = bulkActionButton("Copot", true);
+        bulkCopotBtn.setOnClickListener(v -> bulkAction(0));
+        bulkBar.addView(bulkCopotBtn);
+        bulkHideBtn = bulkActionButton("Sembunyikan", false);
+        bulkHideBtn.setOnClickListener(v -> bulkAction(1));
+        bulkBar.addView(bulkHideBtn);
+        bulkFolderBtn = bulkActionButton("Folder", false);
+        bulkFolderBtn.setOnClickListener(v -> bulkAction(2));
+        bulkBar.addView(bulkFolderBtn);
+        TextView bulkExitBtn = bulkActionButton("\u2715", false);
+        bulkExitBtn.setContentDescription("Keluar mode pilih banyak");
+        bulkExitBtn.setOnClickListener(v -> exitBulkMode());
+        bulkBar.addView(bulkExitBtn);
+        drawer.addView(bulkBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
     void attachCategoryBubbles(LinearLayout parent) {
         // Gelembung kategori ala Smart Launcher (opsional, default
         // mati): ketuk membuka drawer langsung di tab kategori itu.
@@ -375,81 +401,18 @@ final class DrawerController {
         drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Satu area scroll di bawah search bar: saran + "All apps" + grid
-        // ikut scroll bersama, jadi potongan (cut) ada tepat di bawah
-        // search bar seperti Lawnchair, bukan di "All apps".
-        drawerScroll = new ScrollView(host.activity());
-        drawerScroll.setVerticalScrollBarEnabled(false);
-        drawerScroll.setHorizontalScrollBarEnabled(false);
-        drawerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        drawerScroll.setFillViewport(false);
-        drawerScroll.setSmoothScrollingEnabled(true);
+        // v1.78 virtualisasi drawer: header (tab/saran/All apps/
+        // hasil pencarian) tetap di atas, GridView sendiri yang
+        // scroll setinggi viewport. Sebelumnya GridView full-height
+        // di dalam ScrollView: ~110 sel ter-attach + ter-layout +
+        // ter-draw sekaligus (283 view, jank 3,56% di HP user).
+        // Sekarang AbsListView recycle: hanya sel terlihat
+        // (~28) yang ada. Perilaku berubah kecil: header tidak
+        // ikut scroll pergi, grid yang scroll di bawahnya.
         LinearLayout drawerContent = new LinearLayout(host.activity());
         drawerContent.setOrientation(LinearLayout.VERTICAL);
-        // Padding bawah besar: baris terakhir harus bisa scroll
-        // sampai utuh di atas gesture bar, tidak kepotong (v1.20).
-        drawerContent.setPadding(0, host.dp(18), 0, host.dp(28));
-        drawerScroll.addView(drawerContent, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        // Scrubber huruf menumpang di atas area scroll (overlay),
-        // bukan mengambil lebar grid: layout lama tidak bergeser.
-        FrameLayout scrollWrap = new FrameLayout(host.activity());
-        scrollWrap.addView(drawerScroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        scrubber = new ScrubberView();
-        scrubber.setVisibility(View.GONE);
-        FrameLayout.LayoutParams scrubLp = new FrameLayout.LayoutParams(
-                host.dp(28), ViewGroup.LayoutParams.MATCH_PARENT);
-        // RIGHT/LEFT absolut, bukan END/START: label pengaturan
-        // "Kanan/Kiri" harus tetap benar di locale RTL.
-        scrubLp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
-        scrubLp.topMargin = host.dp(6);
-        scrubLp.bottomMargin = host.dp(6);
-        scrollWrap.addView(scrubber, scrubLp);
-        scrubberBubble = host.text("", 34, Color.WHITE, true);
-        scrubberBubble.setShadowLayer(0, 0, 0, 0);
-        scrubberBubble.setGravity(Gravity.CENTER);
-        scrubberBubbleBg = new GradientDrawable();
-        scrubberBubbleBg.setShape(GradientDrawable.OVAL);
-        scrubberBubbleBg.setColor(host.accentColor());
-        scrubberBubble.setBackground(scrubberBubbleBg);
-        scrubberBubble.setVisibility(View.GONE);
-        FrameLayout.LayoutParams bubbleLp = new FrameLayout.LayoutParams(
-                host.dp(76), host.dp(76));
-        bubbleLp.gravity = Gravity.CENTER;
-        scrollWrap.addView(scrubberBubble, bubbleLp);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        drawer.addView(scrollWrap, scrollLp);
-
-        // Bar aksi hapus massal (T.3) di bawah area scroll drawer:
-        // jumlah terpilih + Copot/Sembunyikan/Folder + keluar.
-        // Sembunyi total di luar mode pilih banyak.
-        bulkBar = new LinearLayout(host.activity());
-        bulkBar.setOrientation(LinearLayout.HORIZONTAL);
-        bulkBar.setGravity(Gravity.CENTER_VERTICAL);
-        bulkBar.setPadding(host.dp(6), host.dp(8), host.dp(6), 0);
-        bulkBar.setVisibility(View.GONE);
-        bulkCountLabel = host.text("0 dipilih", 14, Color.WHITE, true);
-        bulkCountLabel.setShadowLayer(0, 0, 0, 0);
-        bulkBar.addView(bulkCountLabel, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bulkCopotBtn = bulkActionButton("Copot", true);
-        bulkCopotBtn.setOnClickListener(v -> bulkAction(0));
-        bulkBar.addView(bulkCopotBtn);
-        bulkHideBtn = bulkActionButton("Sembunyikan", false);
-        bulkHideBtn.setOnClickListener(v -> bulkAction(1));
-        bulkBar.addView(bulkHideBtn);
-        bulkFolderBtn = bulkActionButton("Folder", false);
-        bulkFolderBtn.setOnClickListener(v -> bulkAction(2));
-        bulkBar.addView(bulkFolderBtn);
-        TextView bulkExitBtn = bulkActionButton("✕", false);
-        bulkExitBtn.setContentDescription("Keluar mode pilih banyak");
-        bulkExitBtn.setOnClickListener(v -> exitBulkMode());
-        bulkBar.addView(bulkExitBtn);
-        drawer.addView(bulkBar, new LinearLayout.LayoutParams(
+        drawerContent.setPadding(0, host.dp(18), 0, 0);
+        drawer.addView(drawerContent, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -524,12 +487,39 @@ final class DrawerController {
         drawerGrid.setHorizontalScrollBarEnabled(false);
         drawerGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
         drawerGrid.setNestedScrollingEnabled(false);
+        drawerGrid.setClipToPadding(false);
+        drawerGrid.setPadding(0, host.dp(8), 0, host.dp(28));
         drawerAdapter = host.createDrawerAdapter(host.filtered());
         drawerGrid.setAdapter(drawerAdapter);
-        LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dgp.topMargin = host.dp(8);
-        drawerContent.addView(drawerGrid, dgp);
+        // Grid + scrubber overlay dalam satu FrameLayout setinggi
+        // sisa layar; scrubber menumpang tepi grid.
+        FrameLayout scrollWrap = new FrameLayout(host.activity());
+        scrollWrap.addView(drawerGrid, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        scrubber = new ScrubberView();
+        scrubber.setVisibility(View.GONE);
+        FrameLayout.LayoutParams scrubLp = new FrameLayout.LayoutParams(
+                host.dp(28), ViewGroup.LayoutParams.MATCH_PARENT);
+        scrubLp.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
+        scrubLp.topMargin = host.dp(6);
+        scrubLp.bottomMargin = host.dp(6);
+        scrollWrap.addView(scrubber, scrubLp);
+        scrubberBubble = host.text("", 34, Color.WHITE, true);
+        scrubberBubble.setShadowLayer(0, 0, 0, 0);
+        scrubberBubble.setGravity(Gravity.CENTER);
+        scrubberBubbleBg = new GradientDrawable();
+        scrubberBubbleBg.setShape(GradientDrawable.OVAL);
+        scrubberBubbleBg.setColor(host.accentColor());
+        scrubberBubble.setBackground(scrubberBubbleBg);
+        scrubberBubble.setVisibility(View.GONE);
+        FrameLayout.LayoutParams bubbleLp = new FrameLayout.LayoutParams(
+                host.dp(76), host.dp(76));
+        bubbleLp.gravity = Gravity.CENTER;
+        scrollWrap.addView(scrubberBubble, bubbleLp);
+        drawer.addView(scrollWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        buildBulkBar();
 
         root.addView(drawer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -681,7 +671,6 @@ final class DrawerController {
             }
         }
         if (drawerAdapter != null) drawerAdapter.notifyDataSetChanged();
-        updateDrawerGridHeight();
         if (suggestionsRow != null) {
             boolean searching = !q.isEmpty();
             boolean tabAll = !host.pref("drawerTabs", true) || drawerTab == 0;
@@ -786,14 +775,12 @@ final class DrawerController {
      *  jadi posisi grid yang sudah ter-layout yang dipakai). */
     private void scrubToLetter(int letter) {
         int target = CoreLogic.scrubberTargetIndex(scrubberFirst, letter);
-        if (target < 0 || drawerGrid == null || drawerScroll == null) return;
-        int cols = Math.max(1, host.drawerCols());
-        int row = target / cols;
-        int cellH = host.drawerIconDp()
-                + (host.pref("drawerLabels", false) ? 34 : 12);
-        int y = drawerGrid.getTop()
-                + row * (host.dp(cellH) + host.dp(26)) - host.dp(8);
-        drawerScroll.scrollTo(0, Math.max(0, y));
+        if (target < 0 || drawerGrid == null) return;
+        drawerGrid.setSelection(target);
+    }
+
+    private void scrollDrawerTop() {
+        if (drawerGrid != null) drawerGrid.setSelection(0);
     }
 
     /**
@@ -941,7 +928,7 @@ final class DrawerController {
         }
         filterDirty = true;
         applyFilter();
-        if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
+        scrollDrawerTop();
     }
 
     void hideKeyboard() {
@@ -1662,7 +1649,7 @@ final class DrawerController {
                 buildDrawerTabs();
                 filterDirty = true;
                 applyFilter();
-                if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
+                scrollDrawerTop();
             });
             drawerTabsRow.addView(chip, lp);
         }
@@ -1735,30 +1722,10 @@ final class DrawerController {
         return CoreLogic.smartSearchResult(raw);
     }
 
-    /** Tinggi grid drawer = isi penuh; yang scroll ScrollView di luarnya. */
-    private void updateDrawerGridHeight() {
-        if (drawerGrid == null) return;
-        int cols = Math.max(1, host.drawerCols());
-        int rows = (host.filtered().size() + cols - 1) / cols;
-        int cellH = host.drawerIconDp() + (host.pref("drawerLabels", false) ? 34 : 12);
-        // Hitung dalam px, bukan dp: host.dp(74)+host.dp(26) membulat ke atas
-        // per baris, sedangkan host.dp(rows*100) tidak, selisihnya menumpuk
-        // ~10dp di 28 baris dan baris terakhir ter-clip GridView
-        // (penyebab ikon bawah kepotong yang tersisa). +10dp aman.
-        ViewGroup.LayoutParams lp = drawerGrid.getLayoutParams();
-        int heightPx = rows == 0 ? 0
-                : rows * host.dp(cellH) + (rows - 1) * host.dp(26) + host.dp(10);
-        if (lp.height != heightPx) {
-            lp.height = heightPx;
-            drawerGrid.setLayoutParams(lp);
-        }
-    }
-
     void applyDrawerLayout() {
         drawerGrid.setNumColumns(host.drawerCols());
         host.configureDrawerAdapter(host.drawerIconDp());
         drawerAdapter.notifyDataSetChanged();
-        updateDrawerGridHeight();
         refreshSuggestions();
     }
 
@@ -1803,7 +1770,7 @@ final class DrawerController {
                 && (!host.pref("drawerTabs", true) || drawerTab == 0)
                 && searchBox.getText().toString().isEmpty() ? View.VISIBLE : View.GONE);
         applyFilter();
-        if (drawerScroll != null) drawerScroll.scrollTo(0, 0);
+        scrollDrawerTop();
         drawer.setVisibility(View.VISIBLE);
         if (host.homeView() != null) host.homeView().setLayerType(View.LAYER_TYPE_HARDWARE, null);
     }
@@ -1937,6 +1904,10 @@ final class DrawerController {
     }
 
     boolean drawerAtTop() {
-        return drawerScroll == null || drawerScroll.getScrollY() <= 0;
+        if (drawerGrid == null) return true;
+        if (drawerGrid.getFirstVisiblePosition() != 0) return false;
+        View first = drawerGrid.getChildAt(0);
+        return first == null
+                || first.getTop() >= drawerGrid.getPaddingTop() - 1;
     }
 }

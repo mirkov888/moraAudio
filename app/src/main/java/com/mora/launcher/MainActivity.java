@@ -223,11 +223,12 @@ public class MainActivity extends Activity
     private GestureController gestureController;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
-    // v1.38: cache ikon dibatasi byte (24MB), bukan jumlah entri.
-    // 384 entri x bitmap 192px bisa ~55MB di sweet2; 24MB cukup
-    // untuk +-170 ikon dan sisanya dimuat ulang async bila perlu.
+    // v1.78: cache ikon 16MB (dari 24MB). Data HP v1.77: 112
+    // buffer HARDWARE 168px = 14MB hanya untuk ikon yang jarang
+    // terlihat. 16MB cukup untuk pin/dock/folder + layar drawer
+    // pertama; sisanya dimuat ulang async saat sel di-bind.
     private final LruCache<String, Bitmap> iconCache =
-            new LruCache<String, Bitmap>(24 * 1024) {
+            new LruCache<String, Bitmap>(16 * 1024) {
                 @Override protected int sizeOf(String key, Bitmap bmp) {
                     // Bitmap HARDWARE (v1.77): getByteCount bisa 0,
                     // hitung manual supaya batas 24MB tetap nyata.
@@ -1506,7 +1507,8 @@ public class MainActivity extends Activity
         // listener hanya di latar beranda, jadi ketutup grid = tidak bisa).
         gestureController.attachDoubleTap(home);
 
-        buildStatsPage(root);
+        // v1.78: halaman Statistik lazy, dibangun saat pertama
+        // dibuka (ensureStatsPage), bukan di cold start.
 
         LinearLayout settingsPage = new LinearLayout(this);
         settingsPage.setOrientation(LinearLayout.VERTICAL);
@@ -1604,6 +1606,25 @@ public class MainActivity extends Activity
         sc.barSpacer.setLayoutParams(b);
     }
 
+    /** Bangun halaman Statistik sekali, saat pertama dibuka. */
+    private void ensureStatsPage() {
+        if (statsPage != null || rootView == null) return;
+        buildStatsPage(rootView);
+        // Sisipkan di bawah Settings supaya urutan lapisan sama
+        // seperti sebelumnya (home < drawer < statistik < settings).
+        View settings = settingsScreens == null ? null
+                : settingsScreens.page();
+        if (settings != null && settings.getParent() == rootView) {
+            rootView.removeView(statsPage);
+            rootView.addView(statsPage,
+                    rootView.indexOfChild(settings),
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        applyInsets();
+    }
+
     private void buildStatsPage(FrameLayout root) {
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
@@ -1682,6 +1703,7 @@ public class MainActivity extends Activity
     }
 
     private void updateStats() {
+        if (cpuCard == null) return;
         updateCpuStat();
         updateGpuStat();
         updateTempStat();
@@ -2067,6 +2089,7 @@ public class MainActivity extends Activity
     }
 
     private float statsProgressInternal() {
+        if (statsPage == null) return 0f;
         float p = 1f - statsPage.getTranslationX() / statsTravel();
         return Math.max(0f, Math.min(1f, p));
     }
@@ -2083,6 +2106,7 @@ public class MainActivity extends Activity
     }
 
     private void settleStatsInternal(boolean open, float velocity) {
+        if (statsPage == null) { statsOpen = false; return; }
         statsDragging = false;
         statsOpen = open;
         final int gen = ++statsAnimGen;
@@ -2143,6 +2167,7 @@ public class MainActivity extends Activity
     }
 
     private void openStatsInternal() {
+        ensureStatsPage();
         updateWallpaperBlur();
         if (statsOpen && !statsDragging && !statsSettling) return;
         boolean wasGone = statsPage.getVisibility() != View.VISIBLE;
@@ -2155,7 +2180,8 @@ public class MainActivity extends Activity
     }
 
     private void closeStatsInternal() {
-        if (statsPage.getVisibility() != View.VISIBLE) {
+        if (statsPage == null
+                || statsPage.getVisibility() != View.VISIBLE) {
             statsOpen = false;
             statsDragging = false;
             return;
@@ -2164,6 +2190,7 @@ public class MainActivity extends Activity
     }
 
     private void beginStatsDragInternal(float dx) {
+        ensureStatsPage();
         statsAnimGen++;
         statsSettling = false;
         statsPage.animate().cancel();
@@ -3529,14 +3556,16 @@ public class MainActivity extends Activity
                 drawerController.applyFilter();
                 refreshHomeViews();
             });
-            // v1.77: panaskan cache ikon semua aplikasi sesudah
-            // frame pertama/idle, bukan berebut CPU dengan cold
-            // start. Ikon pin/dock/folder sudah dipanaskan di
-            // atas; drawer lazy-load bila dibuka sebelum idle.
+            // v1.78: panaskan hanya 40 ikon pertama (layar drawer
+            // pertama + saran) sesudah idle. Memanaskan semua
+            // aplikasi menyisakan 112 buffer HARDWARE/14MB di HP
+            // user; ikon lain dimuat async saat sel-nya di-bind
+            // oleh grid virtual (hanya sel terlihat).
             handler.post(() -> Looper.myQueue().addIdleHandler(() -> {
                 iconExecutor.execute(() -> {
                     int warmed = 0;
                     for (AppEntry e : warmSnapshot) {
+                        if (warmed >= 40) break;
                         if (gen != iconGen || customGen != appCustomGen
                                 || loadGen != loadAppsGen) break;
                         if (iconCache.get(e.key) != null
