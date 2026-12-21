@@ -375,7 +375,7 @@ public class MainActivity extends Activity
     private volatile int iconGen = 0;
     private final Set<String> pendingIcons =
             Collections.synchronizedSet(new HashSet<>());
-    private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor(r -> {
+    private final ExecutorService iconExecutor = Executors.newFixedThreadPool(3, r -> {
         Thread t = new Thread(r, "mora-icons");
         t.setDaemon(true);
         return t;
@@ -7354,7 +7354,7 @@ public class MainActivity extends Activity
                 rebindDirtyDockCells(dirty);
             }
             updateFennecIcon();
-        }, 120);
+        }, 32);
     }
 
     /** Sel ikon ringan khusus drawer/saran: satu View, gambar bitmap saja. */
@@ -11255,6 +11255,12 @@ public class MainActivity extends Activity
             handler.postDelayed(statsRunnable, 1000);
         }
         if (!allApps.isEmpty() && !drawerController.isOpen()) {
+            // v1.92: hangatkan ikon drawer pertama di background
+            // segera sesudah kembali dari aplikasi lain, sebelum
+            // user membuka drawer. iconFor dedupe pending dan
+            // langsung kembali bila ikon masih di cache.
+            int warm = Math.min(40, allApps.size());
+            for (int i = 0; i < warm; i++) iconFor(allApps.get(i));
             refreshBadgeViews();
             if (prefInternal("dockAuto", true)) {
                 refreshDockViews();
@@ -11352,17 +11358,22 @@ public class MainActivity extends Activity
                 && glanceMediaCard != null) {
             glanceMediaCard.onTrimMemory();
         }
+        // v1.92: jangan buang semua ikon saat aplikasi lain lama
+        // di depan. LRU mempertahankan ikon terakhir (saran +
+        // halaman pertama drawer), jadi kembali ke launcher tidak
+        // menampilkan placeholder Android berderet. 6MB cukup
+        // untuk ~50 ikon 168px dan tetap melepas separuh cache.
         if (level >= TRIM_MEMORY_COMPLETE) {
-            iconCache.evictAll();
+            iconCache.trimToSize(6 * 1024);
         } else if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            iconCache.trimToSize(12 * 1024);
+            iconCache.trimToSize(8 * 1024);
         }
     }
 
     @Override public void onLowMemory() {
         super.onLowMemory();
         if (glanceMediaCard != null) glanceMediaCard.onTrimMemory();
-        iconCache.evictAll();
+        iconCache.trimToSize(3 * 1024);
     }
 
     @Override protected void onDestroy() {

@@ -1,3 +1,7 @@
+## v1.92
+
+- Fix ikon drawer placeholder Android sesudah aplikasi lain lama di depan: trim memory tidak lagi membuang seluruh cache ikon (LRU 6-8MB dipertahankan), ikon halaman pertama drawer dihangatkan di background saat kembali ke launcher, load ikon 3 thread, refresh sel 32ms.
+
 ## v1.91
 
 - Audit + optimasi N1-N5, bubble, drawer, media (tanpa fitur
