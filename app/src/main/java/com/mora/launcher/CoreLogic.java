@@ -67,6 +67,121 @@ final class CoreLogic {
                 && nowMs - authAtMs < HIDDEN_LOCK_SESSION_MS;
     }
 
+    /** Tile profil sekali ketuk Ekosistem Mora (T.1, v1.63).
+     *  Pemetaan tetap/whitelist: tidak ada input bebas yang masuk
+     *  shell. Optimize diganti persis urutan WebUI/Action-nya
+     *  (base_profile, profile, hapus .auto_state, apply.sh);
+     *  Network hanya baris preset=/auto_mode= di config.conf
+     *  diubah (isi lain utuh), lalu apply.sh. Modul hilang/
+     *  nonaktif/akan dihapus dilewati dan dilaporkan apa adanya
+     *  lewat penanda __OPT__/__NET__, hasil diverifikasi dengan
+     *  membaca ulang file sesudah apply. */
+    static final String[] PROFILE_TILE_NAMES =
+            {"Hemat", "Seimbang", "Performa"};
+    static final String[] PROFILE_TILE_OPT =
+            {"hemat", "balanced", "performance"};
+    static final String[] PROFILE_TILE_NET =
+            {"balanced", "balanced", "game"};
+
+    static boolean validProfileTile(int tile) {
+        return tile >= 0 && tile < PROFILE_TILE_NAMES.length;
+    }
+
+    /** Tile yang cocok dengan pilihan dasar/manual sekarang,
+     *  atau -1. Mode Auto Pintar Network menyala berarti preset
+     *  manual bukan yang efektif, jadi tidak ada tile terpilih. */
+    static int selectedProfileTile(String optBase, String netPreset,
+                                   String netAuto) {
+        if ("1".equals(netAuto)) return -1;
+        for (int i = 0; i < PROFILE_TILE_NAMES.length; i++) {
+            if (PROFILE_TILE_OPT[i].equals(optBase)
+                    && PROFILE_TILE_NET[i].equals(netPreset)) return i;
+        }
+        return -1;
+    }
+
+    static String profileReadScript() {
+        return "opt=/data/adb/modules/mora_optimize; "
+                + "net=/data/adb/modules/mora_network; "
+                + "if [ ! -d \"$opt\" ] || ! grep -qx 'id=mora_optimize' "
+                + "\"$opt/module.prop\" 2>/dev/null; then echo __OPT_STATE__=missing; "
+                + "elif [ -e \"$opt/disable\" ] || [ -e \"$opt/remove\" ]; then "
+                + "echo __OPT_STATE__=disabled; else echo __OPT_STATE__=active; fi; "
+                + "echo \"__OPT_BASE__=$(cat \"$opt/base_profile\" 2>/dev/null | head -n 1)\"; "
+                + "echo \"__OPT_EFF__=$(cat \"$opt/profile\" 2>/dev/null | head -n 1)\"; "
+                + "if [ ! -d \"$net\" ] || ! grep -qx 'id=mora_network' "
+                + "\"$net/module.prop\" 2>/dev/null; then echo __NET_STATE__=missing; "
+                + "elif [ -e \"$net/disable\" ] || [ -e \"$net/remove\" ]; then "
+                + "echo __NET_STATE__=disabled; else echo __NET_STATE__=active; fi; "
+                + "echo \"__NET_PRESET__=$(grep -m1 '^preset=' \"$net/config.conf\" "
+                + "2>/dev/null | cut -d= -f2-)\"; "
+                + "echo \"__NET_AUTO__=$(grep -m1 '^auto_mode=' \"$net/config.conf\" "
+                + "2>/dev/null | cut -d= -f2-)\"; "
+                + "echo \"__NET_EFF__=$(cat \"$net/preset_state\" 2>/dev/null | head -n 1)\"";
+    }
+
+    static String profileApplyScript(int tile) {
+        if (!validProfileTile(tile)) return null;
+        String opt = PROFILE_TILE_OPT[tile];
+        String net = PROFILE_TILE_NET[tile];
+        return "opt=/data/adb/modules/mora_optimize; "
+                + "net=/data/adb/modules/mora_network; "
+                // --- Mora Optimize ---
+                + "if [ ! -d \"$opt\" ] || ! grep -qx 'id=mora_optimize' "
+                + "\"$opt/module.prop\" 2>/dev/null; then echo __OPT__=missing; "
+                + "elif [ -e \"$opt/disable\" ] || [ -e \"$opt/remove\" ]; then "
+                + "echo __OPT__=disabled; "
+                + "elif [ ! -f \"$opt/apply.sh\" ]; then echo __OPT__=fail; "
+                + "elif printf '%s\\n' '" + opt + "' > \"$opt/base_profile\" "
+                + "&& printf '%s\\n' '" + opt + "' > \"$opt/profile\" "
+                + "&& rm -f \"$opt/.auto_state\" "
+                + "&& (cd \"$opt\" && sh apply.sh >/dev/null 2>&1); then "
+                + "if [ \"$(cat \"$opt/base_profile\" 2>/dev/null | head -n 1)\" = '"
+                + opt + "' ]; then echo __OPT__=ok; else echo __OPT__=verifyfail; fi; "
+                + "else echo __OPT__=fail; fi; "
+                + "echo \"__OPT_BASE__=$(cat \"$opt/base_profile\" 2>/dev/null | head -n 1)\"; "
+                + "echo \"__OPT_EFF__=$(cat \"$opt/profile\" 2>/dev/null | head -n 1)\"; "
+                // --- Mora Network Boost ---
+                + "if [ ! -d \"$net\" ] || ! grep -qx 'id=mora_network' "
+                + "\"$net/module.prop\" 2>/dev/null; then echo __NET__=missing; "
+                + "elif [ -e \"$net/disable\" ] || [ -e \"$net/remove\" ]; then "
+                + "echo __NET__=disabled; "
+                + "elif [ ! -f \"$net/apply.sh\" ] || [ ! -f \"$net/config.conf\" ]; then "
+                + "echo __NET__=fail; "
+                + "elif awk -v p='" + net + "' '"
+                + "/^preset=/{print \"preset=\" p; seenp=1; next} "
+                + "/^auto_mode=/{print \"auto_mode=0\"; seena=1; next} "
+                + "{print} END{if(!seenp) print \"preset=\" p; "
+                + "if(!seena) print \"auto_mode=0\"}' "
+                + "\"$net/config.conf\" > \"$net/.config.mora.tmp\" "
+                + "&& cat \"$net/.config.mora.tmp\" > \"$net/config.conf\" "
+                + "&& rm -f \"$net/.config.mora.tmp\" "
+                + "&& (cd \"$net\" && sh apply.sh >/dev/null 2>&1); then "
+                + "if [ \"$(grep -m1 '^preset=' \"$net/config.conf\" | cut -d= -f2-)\" = '"
+                + net + "' ] && [ \"$(grep -m1 '^auto_mode=' \"$net/config.conf\" "
+                + "| cut -d= -f2-)\" = '0' ]; then echo __NET__=ok; "
+                + "else echo __NET__=verifyfail; fi; "
+                + "else rm -f \"$net/.config.mora.tmp\"; echo __NET__=fail; fi; "
+                + "echo \"__NET_PRESET__=$(grep -m1 '^preset=' \"$net/config.conf\" "
+                + "2>/dev/null | cut -d= -f2-)\"; "
+                + "echo \"__NET_AUTO__=$(grep -m1 '^auto_mode=' \"$net/config.conf\" "
+                + "2>/dev/null | cut -d= -f2-)\"; "
+                + "echo \"__NET_EFF__=$(cat \"$net/preset_state\" 2>/dev/null | head -n 1)\"";
+    }
+
+    /** Ambil nilai penanda __KUNCI__=nilai dari output root. */
+    static String profileMarker(String out, String key) {
+        if (out == null) return "";
+        String prefix = "__" + key + "__=";
+        for (String line : out.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith(prefix)) {
+                return t.substring(prefix.length()).trim();
+            }
+        }
+        return "";
+    }
+
     static final String BACKUP_HEADER = "# Mora Launcher backup";
     static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}

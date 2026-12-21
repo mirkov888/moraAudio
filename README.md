@@ -775,3 +775,23 @@ BACKUP_KEYS + whitelist Java + validate_backup Rust,
 lengkap test di kedua sisi; backup lama tetap bisa
 direstore. Izin baru USE_BIOMETRIC di manifest. Belum
 diuji di HP.
+
+v1.63: Tambahan T.1, profil performa sekali ketuk
+(branch mora-launcher-fitur). Settings > Ekosistem Mora
+punya tile Hemat/Seimbang/Performa: Hemat = Optimize
+hemat + Network balanced, Seimbang = balanced +
+balanced, Performa = performance + game. Root hanya
+diminta saat tile diketuk dan konfirmasi disetujui;
+Optimize diganti persis urutan WebUI/Action-nya
+(base_profile, profile, hapus .auto_state, apply.sh),
+Network hanya baris preset=/auto_mode= di config.conf
+yang diubah (Mode Auto Pintar dimatikan sesudah
+konfirmasi) lalu apply.sh menerapkan ulang tuning
+jaringan. Nama profil whitelist tetap, modul
+hilang/nonaktif dicek dan dilewati, hasil diverifikasi
+dengan membaca ulang file, kegagalan sebagian
+dilaporkan jujur, tile nonaktif selama proses dengan
+timeout 90 detik, tanpa reboot. Profil dasar/manual
+dan efektif otomatis ditampilkan terpisah. Tidak ada
+preferensi baru, backup lama tetap bisa direstore.
+Belum diuji di HP.

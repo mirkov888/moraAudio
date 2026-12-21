@@ -111,6 +111,13 @@ final class SettingsScreens {
     private boolean rootGranted = false;
     private String rootStatus = "Belum diminta · ketuk untuk minta akses root";
     private final List<String[]> moraModules = new ArrayList<>();
+    // Tile profil T.1 (v1.63): state terakhir yang dibaca root.
+    private boolean profileBusy = false;
+    private String profileStatus =
+            "Minta akses root untuk melihat profil aktif";
+    private String optState = "", optBase = "", optEff = "";
+    private String netState = "", netPreset = "", netAuto = "",
+            netEff = "";
 
     SettingsScreens(Host host) {
         this.host = host;
@@ -312,6 +319,38 @@ final class SettingsScreens {
                 valueRow(card, "Reboot perangkat",
                         "Perlu setelah mengaktifkan/menonaktifkan modul",
                         this::confirmRebootRoot);
+                LinearLayout prof = settingCard();
+                valueRow(prof, "Profil performa",
+                        profileBusy ? "Menerapkan profil…"
+                                : profileStatus, null);
+                LinearLayout tiles = new LinearLayout(host.activity());
+                tiles.setOrientation(LinearLayout.HORIZONTAL);
+                tiles.setPadding(0, host.dp(4), 0, host.dp(12));
+                int selected = CoreLogic.selectedProfileTile(
+                        optBase, netPreset, netAuto);
+                for (int i = 0; i < CoreLogic.PROFILE_TILE_NAMES.length; i++) {
+                    final int tile = i;
+                    TextView t = sText(CoreLogic.PROFILE_TILE_NAMES[i],
+                            15, i == selected ? Color.rgb(10, 20, 18)
+                                    : Color.WHITE, i == selected);
+                    t.setGravity(Gravity.CENTER);
+                    t.setMinHeight(host.dp(48));
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setCornerRadius(host.dp(14));
+                    bg.setColor(i == selected
+                            ? host.accentColor()
+                            : Color.rgb(40, 48, 46));
+                    t.setBackground(bg);
+                    t.setEnabled(!profileBusy);
+                    t.setAlpha(profileBusy ? 0.5f : 1f);
+                    t.setOnClickListener(v -> confirmProfileTile(tile));
+                    LinearLayout.LayoutParams lp =
+                            new LinearLayout.LayoutParams(0,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    if (i > 0) lp.leftMargin = host.dp(8);
+                    tiles.addView(t, lp);
+                }
+                prof.addView(tiles);
                 LinearLayout mods = settingCard();
                 if (!rootGranted) {
                     valueRow(mods, "Modul Mora",
@@ -822,7 +861,7 @@ final class SettingsScreens {
             default: {
                 settingsHeader("About");
                 LinearLayout card = settingCard();
-                valueRow(card, "Mora Launcher", "v1.62 · dibuat oleh Mora", null);
+                valueRow(card, "Mora Launcher", "v1.63 · dibuat oleh Mora", null);
                 valueRow(card, "Opening intro",
                         "Putar lagi animasi pembuka", host::showOpeningIntro);
                 valueRow(card, "Native core", NativeCore.version()
@@ -840,23 +879,52 @@ final class SettingsScreens {
     interface RootCallback { void done(boolean ok, String out); }
 
     void runRoot(String cmd, RootCallback cb) {
+        runRoot(cmd, 0L, cb);
+    }
+
+    void runRoot(String cmd, long timeoutMs, RootCallback cb) {
         new Thread(() -> {
             StringBuilder out = new StringBuilder();
             boolean ok = false;
             try {
                 Process proc = new ProcessBuilder("su", "-c", cmd)
                         .redirectErrorStream(true).start();
-                try (BufferedReader br = new BufferedReader(
-                        new InputStreamReader(proc.getInputStream()))) {
-                    String line;
-                    while ((line = br.readLine()) != null) out.append(line).append('\n');
+                Thread reader = new Thread(() -> {
+                    try (BufferedReader br = new BufferedReader(
+                            new InputStreamReader(proc.getInputStream()))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            synchronized (out) {
+                                out.append(line).append('\n');
+                            }
+                        }
+                    } catch (Exception ignored) { }
+                }, "mora-root-out");
+                reader.setDaemon(true);
+                reader.start();
+                if (timeoutMs > 0L) {
+                    ok = proc.waitFor(timeoutMs,
+                            java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (ok) {
+                        ok = proc.exitValue() == 0;
+                    } else {
+                        proc.destroyForcibly();
+                        synchronized (out) {
+                            out.append("\n__TIMEOUT__\n");
+                        }
+                    }
+                } else {
+                    ok = proc.waitFor() == 0;
                 }
-                ok = proc.waitFor() == 0;
+                reader.join(2000L);
             } catch (Exception e) {
-                out.append(String.valueOf(e.getMessage()));
+                synchronized (out) {
+                    out.append(String.valueOf(e.getMessage()));
+                }
             }
             boolean fOk = ok;
-            String fOut = out.toString();
+            String fOut;
+            synchronized (out) { fOut = out.toString(); }
             host.handler().post(() -> cb.done(fOk, fOut));
         }, "mora-root").start();
     }
@@ -900,6 +968,152 @@ final class SettingsScreens {
             } else {
                 rootStatus = "Root ditolak/tidak tersedia · cek izin di KazeSU";
                 host.toast("Akses root ditolak");
+            }
+            if (settingsOpen && "ecosystem".equals(settingsCategory)) {
+                showSettingsCategory("ecosystem");
+            }
+            // Root baru saja diminta pengguna: baca profil aktif
+            // sekalian supaya tile menunjukkan state nyata.
+            if (rootGranted) readProfileState();
+        });
+    }
+
+    String profileLabel(String v) {
+        switch (v == null ? "" : v) {
+            case "hemat": return "Hemat";
+            case "balanced": return "Seimbang";
+            case "performance": return "Performa";
+            case "gaming": return "Gaming";
+            case "game": return "Game";
+            case "download": return "Download";
+            case "streaming": return "Streaming";
+            case "social": return "Sosial";
+            case "browsing": return "Browsing";
+            case "outdoor": return "Outdoor";
+            case "default": return "Default";
+            default: return v == null || v.isEmpty() ? "-" : v;
+        }
+    }
+
+    void refreshProfileStatusText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Optimize: ");
+        if ("missing".equals(optState)) sb.append("tidak terpasang");
+        else if ("disabled".equals(optState)) sb.append("nonaktif");
+        else {
+            sb.append("dasar ").append(profileLabel(optBase));
+            if (!optEff.isEmpty() && !optEff.equals(optBase)) {
+                sb.append(" · aktif ").append(profileLabel(optEff))
+                        .append(" (otomatis)");
+            }
+        }
+        sb.append("\nNetwork: ");
+        if ("missing".equals(netState)) sb.append("tidak terpasang");
+        else if ("disabled".equals(netState)) sb.append("nonaktif");
+        else {
+            sb.append("preset ").append(profileLabel(netPreset));
+            if ("1".equals(netAuto)) {
+                sb.append(" · Mode Auto Pintar nyala");
+                String eff = netEff;
+                if (eff.startsWith("preset=")) eff = eff.substring(7);
+                if (!eff.isEmpty() && !eff.equals(netPreset)) {
+                    sb.append(" · aktif ").append(profileLabel(eff));
+                }
+            }
+        }
+        sb.append("\nKetuk tile untuk mengganti keduanya, tanpa reboot");
+        profileStatus = sb.toString();
+    }
+
+    void readProfileState() {
+        runRoot(CoreLogic.profileReadScript(), (ok, out) -> {
+            if (!ok || !out.contains("__OPT_STATE__=")) return;
+            optState = CoreLogic.profileMarker(out, "OPT_STATE");
+            optBase = CoreLogic.profileMarker(out, "OPT_BASE");
+            optEff = CoreLogic.profileMarker(out, "OPT_EFF");
+            netState = CoreLogic.profileMarker(out, "NET_STATE");
+            netPreset = CoreLogic.profileMarker(out, "NET_PRESET");
+            netAuto = CoreLogic.profileMarker(out, "NET_AUTO");
+            netEff = CoreLogic.profileMarker(out, "NET_EFF");
+            refreshProfileStatusText();
+            if (settingsOpen && "ecosystem".equals(settingsCategory)) {
+                showSettingsCategory("ecosystem");
+            }
+        });
+    }
+
+    void confirmProfileTile(int tile) {
+        if (profileBusy || !CoreLogic.validProfileTile(tile)) return;
+        String name = CoreLogic.PROFILE_TILE_NAMES[tile];
+        String msg = "Optimize jadi "
+                + profileLabel(CoreLogic.PROFILE_TILE_OPT[tile])
+                + ", Network jadi "
+                + profileLabel(CoreLogic.PROFILE_TILE_NET[tile])
+                + ". Tuning jaringan diterapkan ulang. "
+                + ("1".equals(netAuto)
+                        ? "Mode Auto Pintar Network akan dimatikan "
+                                + "supaya pilihan ini berlaku. "
+                        : "Bila Mode Auto Pintar Network menyala, "
+                                + "mode itu akan dimatikan supaya "
+                                + "pilihan ini berlaku. ")
+                + "Modul yang tidak terpasang/nonaktif dilewati "
+                + "dan dilaporkan. Tanpa reboot.";
+        new AlertDialog.Builder(host.activity())
+                .setTitle("Profil " + name + "?")
+                .setMessage(msg)
+                .setPositiveButton("Terapkan",
+                        (d, w) -> applyProfileTile(tile))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    String profileResultText(String what, String code) {
+        switch (code) {
+            case "ok": return what + " berhasil";
+            case "missing": return what + " tidak terpasang, dilewati";
+            case "disabled": return what + " nonaktif, dilewati";
+            case "verifyfail":
+                return what + " gagal diverifikasi";
+            default: return what + " gagal";
+        }
+    }
+
+    void applyProfileTile(int tile) {
+        String script = CoreLogic.profileApplyScript(tile);
+        if (script == null || profileBusy) return;
+        profileBusy = true;
+        if (settingsOpen && "ecosystem".equals(settingsCategory)) {
+            showSettingsCategory("ecosystem");
+        }
+        // Root hanya diminta sekarang, saat tile diketuk dan
+        // konfirmasi disetujui. Timeout 90 detik: apply kedua
+        // modul tidak boleh menggantung tile selamanya.
+        runRoot(script, 90_000L, (ok, out) -> {
+            profileBusy = false;
+            String opt = CoreLogic.profileMarker(out, "OPT");
+            String net = CoreLogic.profileMarker(out, "NET");
+            if (opt.isEmpty() && net.isEmpty()) {
+                profileStatus = "Gagal: root ditolak/tidak tersedia "
+                        + "atau proses timeout · cek izin di KazeSU";
+                host.toast("Profil gagal: root ditolak/timeout");
+            } else {
+                rootGranted = true;
+                optState = "ok".equals(opt) || "verifyfail".equals(opt)
+                        ? "active" : opt;
+                netState = "ok".equals(net) || "verifyfail".equals(net)
+                        ? "active" : net;
+                optBase = CoreLogic.profileMarker(out, "OPT_BASE");
+                optEff = CoreLogic.profileMarker(out, "OPT_EFF");
+                netPreset = CoreLogic.profileMarker(out, "NET_PRESET");
+                netAuto = CoreLogic.profileMarker(out, "NET_AUTO");
+                netEff = CoreLogic.profileMarker(out, "NET_EFF");
+                refreshProfileStatusText();
+                String msg = "Profil "
+                        + CoreLogic.PROFILE_TILE_NAMES[tile] + ": "
+                        + profileResultText("Optimize", opt) + ", "
+                        + profileResultText("Network", net);
+                profileStatus = msg + "\n" + profileStatus;
+                host.toast(msg);
             }
             if (settingsOpen && "ecosystem".equals(settingsCategory)) {
                 showSettingsCategory("ecosystem");
