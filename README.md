@@ -1,3 +1,22 @@
+## v1.84
+
+- N1 kartu media At a Glance (toggle Settings > At a Glance >
+  "Kartu media", default mati; mati = beranda identik
+  sebelumnya, tanpa listener/alokasi/izin baru): saat ada sesi
+  media aktif tampil sampul kecil, judul, artis, tombol
+  sebelumnya/putar-jeda/berikutnya, dan bar progres tipis;
+  ketuk kartu membuka aplikasi pemutarnya, tanpa sesi aktif
+  kartu tidak tampil sama sekali. Sumber MediaSessionManager
+  lewat DotService yang sudah ada, tanpa polling; progres
+  hanya jalan saat kartu terlihat dan musik diputar, berhenti
+  di background. Akses notifikasi belum diberikan = satu baris
+  "Aktifkan akses notifikasi untuk kartu media" membuka
+  pengaturan (hanya saat toggle menyala). Sampul di-scale
+  kecil di background, satu bitmap, dilepas saat kartu hilang
+  atau trim memory; judul/artis tidak disimpan ke prefs/log.
+  Pref glanceMedia ikut backup (backup lama tetap bisa
+  direstore).
+
 ## v1.83
 
 - N2 kartu sistem lanjutan Statistik (toggle Settings >

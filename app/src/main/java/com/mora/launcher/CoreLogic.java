@@ -562,6 +562,10 @@ final class CoreLogic {
             // default mati; backup lama tanpa kunci ini tetap
             // bisa direstore (kembali ke default mati).
             {"statsAdvanced", "b", "false"},
+            // N1 (v1.84): kartu media At a Glance, default mati;
+            // backup lama tanpa kunci ini tetap bisa direstore
+            // (kembali ke default mati).
+            {"glanceMedia", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

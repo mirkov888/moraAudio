@@ -114,6 +114,8 @@ final class SettingsScreens {
         void onWallpaperAutoToggled();
         // Kartu sistem lanjutan Statistik (N2, v1.83).
         void onStatsAdvancedToggled();
+        // Kartu media At a Glance (N1, v1.84).
+        void onGlanceMediaToggled();
     }
 
     private final Host host;
@@ -614,6 +616,11 @@ final class SettingsScreens {
                         this::chooseClockStyle);
                 toggleRow(card, "Tampilkan kartu At a Glance", null,
                         "glanceShow", true, host::applyGlanceVisibility);
+                toggleRow(card, "Kartu media",
+                        "Sampul, judul, dan kontrol pemutar aktif "
+                                + "di beranda; butuh akses notifikasi",
+                        "glanceMedia", false,
+                        host::onGlanceMediaToggled);
                 toggleRow(card, "Baterai", null, "glanceBattery", true, host::tickClock);
                 toggleRow(card, "Sisa storage", null, "glanceStorage", true, host::tickClock);
                 toggleRow(card, "Widget cuaca",

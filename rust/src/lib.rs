@@ -586,6 +586,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("wallpaperLastUri", 's'),
     // N2 (v1.83): kartu sistem lanjutan Statistik, default mati.
     ("statsAdvanced", 'b'),
+    // N1 (v1.84): kartu media At a Glance, default mati.
+    ("glanceMedia", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1677,6 +1679,19 @@ mod tests {
         let dev = "wlan0: abc 1 0 0 0 0 0 0 5 1 0 0 0 0 0 0\n\
                    wlan1: 10 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0\n";
         assert_eq!(stat_net(dev), [10, 20, 1]);
+    }
+
+    #[test]
+    fn glance_media_backup() {
+        let out = validate_backup(
+            "# Mora Launcher backup\nglanceMedia=b:true\n");
+        assert!(out.contains("glanceMedia=b:true"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\nglanceMedia=i:1\n")
+            .starts_with("ERR:"));
+        // Backup lama tanpa kunci ini tetap diterima.
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }
 
     #[test]

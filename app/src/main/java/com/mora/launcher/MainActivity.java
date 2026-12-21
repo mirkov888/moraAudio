@@ -121,7 +121,8 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity
         implements BackupManager.Host, SettingsScreens.Host,
         WidgetController.Host, DrawerController.Host,
-        GestureController.Host, AdvancedStats.Host {
+        GestureController.Host, AdvancedStats.Host,
+        GlanceMediaCard.Host {
 
     static class AppEntry {
         // label = nama tampil (custom bila ada), origLabel = nama
@@ -359,6 +360,10 @@ public class MainActivity extends Activity
     // toggle mati = null, tanpa kerja/alokasi tambahan.
     private AdvancedStats advancedStats = null;
     private boolean statsAdvancedBuilt = false;
+    // Kartu media At a Glance (N1, v1.84): hanya dibuat bila
+    // toggle glanceMedia menyala; mati = null, tanpa listener/
+    // alokasi tambahan, beranda identik sebelumnya.
+    private GlanceMediaCard glanceMediaCard = null;
     private TextView clearCacheButton, clearCacheStatus;
     private FrameLayout introOverlay;
     private boolean introOpen = false;
@@ -1437,6 +1442,10 @@ public class MainActivity extends Activity
             settingsScreens.openSettings();
             return true;
         });
+
+        // Kartu media (N1, v1.84) di bawah kartu At a Glance,
+        // hanya bila toggle-nya menyala.
+        syncGlanceMediaCard();
 
         TextView searchPill = makeText("  Cari aplikasi…", 15, Color.argb(210, 255, 255, 255), false);
         homeSearchPill = searchPill;
@@ -2712,6 +2721,10 @@ public class MainActivity extends Activity
         // onResume yang menghidupkan lagi. Tanpa gate ini Mono
         // Digital tick tiap detik selamanya walau tidak terlihat.
         if (!activityResumed) return;
+        // Kartu media: tickClock juga dipanggil saat drawer/
+        // settings/statistik ditutup, jadi progres hidup lagi
+        // tepat saat beranda kembali terlihat.
+        if (glanceMediaCard != null) glanceMediaCard.syncProgress();
         if (clockView == null || dateView == null) {
             handler.postDelayed(tickRunnable, 20000);
             return;
@@ -8174,6 +8187,10 @@ public class MainActivity extends Activity
     @Override public void onStatsAdvancedToggled() {
         invalidateStatsPageIfToggleChanged();
     }
+    // Kartu media At a Glance (N1, v1.84).
+    @Override public void onGlanceMediaToggled() {
+        syncGlanceMediaCard();
+    }
 
     /**
      * Dialog Ubah nama & ikon per aplikasi (Fase 1.2, v1.51).
@@ -10456,6 +10473,8 @@ public class MainActivity extends Activity
     @Override public void onBackupRestored() {
         // Restore bisa mengubah toggle kartu lanjutan Statistik.
         invalidateStatsPageIfToggleChanged();
+        // Restore bisa mengubah toggle kartu media At a Glance.
+        syncGlanceMediaCard();
         // Restore bisa mengubah kunci/daftar tersembunyi:
         // sesi autentikasi lama tidak berlaku lagi.
         hiddenAuthAtMs = 0L;
@@ -10984,6 +11003,36 @@ public class MainActivity extends Activity
         }
     }
 
+    /**
+     * Kartu media At a Glance (N1, v1.84): buat+pasang hanya
+     * saat toggle glanceMedia menyala (sesudah glanceView),
+     * hancurkan total saat dimatikan (listener dilepas, bitmap
+     * dilepas, view dibuang). Dipanggil dari buildUi, toggle
+     * Settings, dan restore backup.
+     */
+    private void syncGlanceMediaCard() {
+        if (prefInternal("glanceMedia", false)) {
+            if (glanceMediaCard == null && home != null
+                    && glanceView != null) {
+                glanceMediaCard = new GlanceMediaCard(this);
+                glanceMediaCard.attach(home,
+                        home.indexOfChild(glanceView) + 1);
+            }
+            if (glanceMediaCard != null && activityResumed) {
+                glanceMediaCard.onResume();
+            }
+        } else if (glanceMediaCard != null) {
+            glanceMediaCard.destroy();
+            glanceMediaCard = null;
+        }
+    }
+
+    // GlanceMediaCard.Host: progres hanya saat beranda terlihat.
+    @Override public boolean homeVisible() {
+        return !drawerController.isOpen()
+                && !settingsScreens.isOpen() && !statsOpen;
+    }
+
     private void applyDockSearchVisibilityInternal() {
         if (webSearchBar != null) {
             webSearchBar.setVisibility(prefInternal("dockSearch", true) ? View.VISIBLE : View.GONE);
@@ -11103,6 +11152,7 @@ public class MainActivity extends Activity
             gestureController.cancelLongPress();
         }
         handler.removeCallbacks(tickRunnable);
+        if (glanceMediaCard != null) glanceMediaCard.onPause();
         // Host widget berhenti mendengar update saat launcher tidak
         // terlihat; hidup lagi di onResume.
         widgetController.stopListening();
@@ -11126,6 +11176,10 @@ public class MainActivity extends Activity
             rebuildHomeCanvasInternal();
         }
         widgetController.startListening();
+        // Kartu media: toggle bisa berubah lewat restore saat
+        // background; sync membuat/menghancurkan sesuai pref,
+        // lalu listener sesi hidup lagi hanya saat resumed.
+        syncGlanceMediaCard();
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.
         if (draggingIcon && dragCancelAction != null) {
@@ -11236,6 +11290,10 @@ public class MainActivity extends Activity
     // async saat dibutuhkan lagi.
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN
+                && glanceMediaCard != null) {
+            glanceMediaCard.onTrimMemory();
+        }
         if (level >= TRIM_MEMORY_COMPLETE) {
             iconCache.evictAll();
         } else if (level >= TRIM_MEMORY_UI_HIDDEN) {
@@ -11245,10 +11303,15 @@ public class MainActivity extends Activity
 
     @Override public void onLowMemory() {
         super.onLowMemory();
+        if (glanceMediaCard != null) glanceMediaCard.onTrimMemory();
         iconCache.evictAll();
     }
 
     @Override protected void onDestroy() {
+        if (glanceMediaCard != null) {
+            glanceMediaCard.destroy();
+            glanceMediaCard = null;
+        }
         unregisterBackCallback();
         widgetController.stopListening();
         handler.removeCallbacksAndMessages(null);
