@@ -4944,20 +4944,83 @@ public class MainActivity extends Activity
     }
 
     private void showFolderMenu(String folderId) {
+        showFolderMenu(folderId, null);
+    }
+
+    /** Menu folder kartu anchored (sama bahasa visual menu
+     *  aplikasi), bukan AlertDialog abu. Aksi persis sama. */
+    private void showFolderMenu(String folderId, View anchor) {
         Folder folder = folderById(folderId);
-        if (folder == null) return;
+        if (folder == null || rootView == null || appMenuOpen) return;
         boolean inDock = csvSetInternal("dock")
                 .contains("folder_" + folderId);
         String[] items = {"Buka folder", "Tambah / atur aplikasi",
-                "Ganti nama", "Pindah halaman…",
+                "Ganti nama", "Pindah halaman\u2026",
                 inDock ? "Lepas dari dock" : "Pin ke dock",
-                "Gestur ikon",
-                "Hapus folder"};
-        new AlertDialog.Builder(this)
-                .setTitle(folder.name + " · "
-                        + visibleFolderCount(folder) + " aplikasi")
-                .setItems(items, (d, which) -> {
-                    if (which > 0 && lockDesktopInternal()) { toastLockedInternal(); return; }
+                "Gestur ikon", "Hapus folder"};
+        String[] icons = {"\u25a6", "\uff0b", "\u270e", "\u21c4",
+                "\u25a6", "\u2195", "\u2715"};
+        appMenuOpen = true;
+        updateWallpaperBlur();
+        appMenuOverlay = new FrameLayout(this);
+        appMenuOverlay.setBackgroundColor(Color.argb(28, 0, 0, 0));
+        appMenuOverlay.setAlpha(0f);
+        appMenuOverlay.setOnClickListener(v -> closeAppMenu());
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable menuBg = new GradientDrawable();
+        menuBg.setColor(Color.rgb(24, 42, 46));
+        menuBg.setCornerRadius(dpInternal(22));
+        menuBg.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
+        menu.setBackground(menuBg);
+        menu.setClipToOutline(true);
+        menu.setElevation(dpInternal(14));
+        int menuW = dpInternal(252);
+        TextView head = makeText(folder.name + "  \u00b7  "
+                + visibleFolderCount(folder) + " aplikasi",
+                15, Color.WHITE, true);
+        head.setShadowLayer(0, 0, 0, 0);
+        head.setMaxLines(1);
+        head.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dpInternal(18), 0, dpInternal(18), 0);
+        menu.addView(head, new LinearLayout.LayoutParams(
+                menuW, dpInternal(50)));
+        int rowH = dpInternal(48);
+        for (int i = 0; i < items.length; i++) {
+            final int which = i;
+            View div = new View(this);
+            div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+            LinearLayout.LayoutParams divLp =
+                    new LinearLayout.LayoutParams(menuW - dpInternal(36), 1);
+            divLp.leftMargin = dpInternal(18);
+            menu.addView(div, divLp);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dpInternal(18), 0, dpInternal(18), 0);
+            boolean danger = which == items.length - 1;
+            TextView ic = makeText(icons[i], 15,
+                    danger ? Color.rgb(255, 138, 128)
+                            : Color.argb(230, 255, 255, 255), false);
+            ic.setShadowLayer(0, 0, 0, 0);
+            ic.setGravity(Gravity.CENTER);
+            row.addView(ic, new LinearLayout.LayoutParams(
+                    dpInternal(26), ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView label = makeText(items[i], 15,
+                    danger ? Color.rgb(255, 138, 128) : Color.WHITE, false);
+            label.setShadowLayer(0, 0, 0, 0);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            labelLp.leftMargin = dpInternal(10);
+            row.addView(label, labelLp);
+            row.setOnClickListener(v -> {
+                closeAppMenu();
+                handler.postDelayed(() -> {
+                    if (which > 0 && lockDesktopInternal()) {
+                        toastLockedInternal();
+                        return;
+                    }
                     switch (which) {
                         case 0: openFolder(folderId); break;
                         case 1: chooseFolderApps(folderId); break;
@@ -4968,19 +5031,14 @@ public class MainActivity extends Activity
                                 int oldPage = folder.page;
                                 List<Folder> list = loadFolders();
                                 for (Folder f : list) {
-                                    if (f.id.equals(folderId)) {
-                                        f.page = target;
-                                    }
+                                    if (f.id.equals(folderId)) f.page = target;
                                 }
                                 saveFolders(list);
-                                // Token posisi ikut pindah halaman,
-                                // sama seperti shortcut terpin.
                                 if (oldPage != target) {
                                     String token = "folder_" + folderId;
-                                    float[] pos = homePositions(oldPage)
-                                            .get(token);
-                                    for (int p = 0; p < 8; p++) {
-                                        removeHomePosition(p, token);
+                                    float[] pos = homePositions(oldPage).get(token);
+                                    for (int pg = 0; pg < 8; pg++) {
+                                        removeHomePosition(pg, token);
                                     }
                                     if (pos != null) {
                                         saveHomePosition(target, token,
@@ -4995,8 +5053,7 @@ public class MainActivity extends Activity
                                 if (settingsScreens.isOpen()
                                         && "folders".equals(
                                                 settingsScreens.category())) {
-                                    settingsScreens
-                                            .showSettingsCategory("folders");
+                                    settingsScreens.showSettingsCategory("folders");
                                 }
                             });
                             break;
@@ -5006,8 +5063,56 @@ public class MainActivity extends Activity
                             break;
                         default: deleteFolderDialog(folderId); break;
                     }
-                })
-                .show();
+                }, 90);
+            });
+            menu.addView(row, new LinearLayout.LayoutParams(menuW, rowH));
+            row.setAlpha(0f);
+            row.animate().alpha(1f).setStartDelay(9L * i)
+                    .setDuration(130)
+                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .start();
+        }
+        int menuH = dpInternal(50) + items.length * (rowH + 1);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        float anchorX = screenW / 2f, anchorY = screenH / 2f;
+        int anchorH = 0;
+        if (anchor != null) {
+            int[] loc = new int[2];
+            anchor.getLocationOnScreen(loc);
+            anchorX = loc[0] + anchor.getWidth() / 2f;
+            anchorY = loc[1];
+            anchorH = anchor.getHeight();
+        }
+        int left = Math.round(Math.max(dpInternal(14),
+                Math.min(anchorX - menuW / 2f,
+                        screenW - menuW - dpInternal(14))));
+        boolean below = anchorY + anchorH + menuH + dpInternal(20)
+                < screenH - navInset;
+        int top = Math.round(below
+                ? anchorY + anchorH + dpInternal(8)
+                : Math.max(statusInset + dpInternal(12),
+                        anchorY - menuH - dpInternal(8)));
+        FrameLayout.LayoutParams menuLp =
+                new FrameLayout.LayoutParams(menuW, menuH);
+        menuLp.leftMargin = left;
+        menuLp.topMargin = top;
+        appMenuOverlay.addView(menu, menuLp);
+        rootView.addView(appMenuOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        menu.setPivotX(Math.max(0, Math.min(menuW, anchorX - left)));
+        menu.setPivotY(below ? 0 : menuH);
+        menu.setScaleX(0.9f);
+        menu.setScaleY(0.9f);
+        menu.setAlpha(0f);
+        menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        appMenuOverlay.animate().alpha(1f).setDuration(110).start();
+        menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
+                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .withEndAction(() -> menu.setLayerType(
+                        View.LAYER_TYPE_NONE, null))
+                .start();
     }
 
     // ---------- Gestur per ikon (Fase 2.4, v1.59) ----------
@@ -5617,15 +5722,28 @@ public class MainActivity extends Activity
 
         FrameLayout wrap = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(105, 255, 255, 255));
-        bg.setCornerRadius(dpInternal(18));
-        bg.setStroke(dpInternal(1), Color.argb(90, 255, 255, 255));
-        wrap.setBackground(bg);
+        // Kaca teal gelap: mini ikon terbaca di wallpaper terang
+        // maupun gelap, sekeluarga panel folder.
+        bg.setColor(Color.argb(150, 24, 52, 58));
         int box = dpInternal(homeIconDp());
+        bg.setCornerRadius(Math.max(dpInternal(14), box * 0.30f));
+        bg.setStroke(dpInternal(1), Color.argb(110, 255, 255, 255));
+        wrap.setBackground(bg);
+        wrap.setClipToOutline(true);
+        // Geometri eksak piksel: padding + 2 ikon + celah = box.
+        // Dulu ikon 21dp+margin 4dp x2 + padding 14dp = 64dp di
+        // kotak 56dp, jadi kolom/baris kedua terpotong.
+        int miniPad = Math.max(dpInternal(5), Math.round(box * 0.11f));
+        int miniGap = Math.max(dpInternal(3), Math.round(box * 0.07f));
+        int miniIcon = Math.max(1, (box - miniPad * 2 - miniGap) / 2);
+        int miniUsed = miniPad * 2 + miniIcon * 2 + miniGap;
+        int miniSlack = Math.max(0, box - miniUsed);
         LinearLayout mini = new LinearLayout(this);
         mini.setOrientation(LinearLayout.VERTICAL);
         mini.setGravity(Gravity.CENTER);
-        mini.setPadding(dpInternal(7), dpInternal(7), dpInternal(7), dpInternal(7));
+        mini.setPadding(miniPad + miniSlack / 2, miniPad + miniSlack / 2,
+                miniPad + miniSlack - miniSlack / 2,
+                miniPad + miniSlack - miniSlack / 2);
         Set<String> hidden = csvSetInternal("hidden");
         List<AppEntry> inside = new ArrayList<>();
         for (AppEntry e : entriesFor(folder.pkgs)) {
@@ -5638,6 +5756,7 @@ public class MainActivity extends Activity
             for (int col = 0; col < 2; col++) {
                 int idx = row * 2 + col;
                 ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 if (idx < inside.size()) {
                     iv.setImageBitmap(iconFor(inside.get(idx)));
                 } else {
@@ -5647,14 +5766,15 @@ public class MainActivity extends Activity
                     iv.setBackground(empty);
                 }
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                        dpInternal(21), dpInternal(21));
-                ilp.leftMargin = dpInternal(2);
-                ilp.rightMargin = dpInternal(2);
-                ilp.topMargin = dpInternal(2);
-                ilp.bottomMargin = dpInternal(2);
+                        miniIcon, miniIcon);
+                if (col == 0) ilp.rightMargin = miniGap;
                 rowView.addView(iv, ilp);
             }
-            mini.addView(rowView);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (row == 0) rlp.bottomMargin = miniGap;
+            mini.addView(rowView, rlp);
         }
         wrap.addView(mini, new FrameLayout.LayoutParams(box, box));
         int badge = 0;
@@ -5711,11 +5831,15 @@ public class MainActivity extends Activity
             llp.topMargin = dpInternal(3);
             cell.addView(label, llp);
         }
-        cell.setOnClickListener(v -> onFolderTap(folder, v));
-        cell.setOnLongClickListener(v -> {
-            showFolderMenu(folder.id);
-            return true;
-        });
+        if (inDock) {
+            cell.setOnClickListener(v -> onFolderTap(folder, v));
+            cell.setOnLongClickListener(v -> {
+                showFolderMenu(folder.id, v);
+                return true;
+            });
+        } else {
+            attachFolderDrag(cell, folder);
+        }
         return cell;
     }
 
@@ -5727,6 +5851,7 @@ public class MainActivity extends Activity
         bg.setColor(Color.argb(70, 255, 255, 255));
         bg.setCornerRadius(dpInternal(999));
         chip.setBackground(bg);
+        chip.setMinHeight(dpInternal(48));
         chip.setPadding(dpInternal(12), dpInternal(9), dpInternal(12), dpInternal(9));
         chip.setOnClickListener(v -> action.run());
         return chip;
@@ -5850,8 +5975,16 @@ public class MainActivity extends Activity
         scroll.addView(grid, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        int rows = inside.isEmpty() ? 1
+                : (inside.size() + 3) / 4;
+        int gridH = inside.isEmpty() ? dpInternal(104)
+                : rows * dpInternal(94);
+        int maxGridH = Math.min(dpInternal(392),
+                (int) (getResources().getDisplayMetrics().heightPixels
+                        * 0.46f));
         card.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(gridH, maxGridH)));
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -5878,10 +6011,9 @@ public class MainActivity extends Activity
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(actions, actLp);
 
-        int screenH = getResources().getDisplayMetrics().heightPixels;
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.min(dpInternal(560), (int) (screenH * 0.74f)));
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.gravity = Gravity.CENTER;
         cardLp.leftMargin = dpInternal(22);
         cardLp.rightMargin = dpInternal(22);
@@ -7277,6 +7409,11 @@ public class MainActivity extends Activity
             if (child instanceof IconCellView) {
                 IconCellView ic = (IconCellView) child;
                 if (ic.entry != null && dirty.contains(ic.entry.key)) {
+                    // v1.94: cachedIcon placeholder WAJIB dibuang,
+                    // kalau tidak onDraw melihat cache non-null dan
+                    // tidak pernah memanggil iconFor lagi, ikon
+                    // asli yang sudah siap tidak pernah tampil.
+                    ic.cachedIcon = null;
                     ic.placeholderRequested = false;
                     child.invalidate();
                 }
@@ -7444,11 +7581,14 @@ public class MainActivity extends Activity
             // LruCache sinkron per sel per frame. Gen berubah saat
             // tema ikon diganti, cache lama dibuang.
             if (cachedIcon == null || cachedGen != iconGen
-                    || cachedVersion != entry.iconVersion) {
+                    || cachedVersion != entry.iconVersion
+                    || (placeholderRequested
+                            && iconCache.get(entry.key) != null)) {
                 // v1.91: placeholder hanya minta load sekali per
                 // bind; onDraw scroll berikutnya murni menggambar.
                 // Ikon siap -> invalidateDirtyCells reset flag.
-                if (!placeholderRequested) {
+                if (!placeholderRequested
+                        || iconCache.get(entry.key) != null) {
                     cachedIcon = iconFor(entry);
                     placeholderRequested =
                             cachedIcon == placeholderIcon;
@@ -9117,6 +9257,195 @@ public class MainActivity extends Activity
                     }
                 })
                 .show();
+    }
+
+    /**
+     * Sentuh sel folder beranda: ketuk = buka/jalankan sesuai
+     * gaya folder, tekan lama tanpa geser = menu folder, tekan
+     * lama + geser = drag bebas (zona Remove saja; drop ke
+     * Remove meminta konfirmasi hapus folder, bukan langsung
+     * menghapus). Pola sama attachShortcutDrag. Dulu sel folder
+     * hanya punya OnLongClick menu, jadi tidak bisa dipindah.
+     */
+    private void attachFolderDrag(View cell, Folder folder) {
+        final int dragPage = homePage;
+        final float[] downRaw = new float[2];
+        final boolean[] dragStarted = {false};
+        final boolean[] longPressed = {false};
+        final boolean[] swallowUp = {false};
+        final int[] origMargin = new int[2];
+        final Runnable cancelDrag = () -> {
+            if (!dragStarted[0]) return;
+            dragStarted[0] = false;
+            swallowUp[0] = true;
+            draggingIcon = false;
+            dragView = null;
+            dragCancelAction = null;
+            hideDragOverlay();
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) cell.getLayoutParams();
+            lp.leftMargin = origMargin[0];
+            lp.topMargin = origMargin[1];
+            cell.setLayoutParams(lp);
+            cell.setElevation(0f);
+            cell.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(170)
+                    .setInterpolator(new PathInterpolator(
+                            0.05f, 0.7f, 0.1f, 1f))
+                    .withEndAction(() -> cell.setLayerType(
+                            View.LAYER_TYPE_NONE, null))
+                    .start();
+        };
+        final Runnable startDrag = () -> {
+            if (cell.getParent() == null || draggingIcon) return;
+            longPressed[0] = true;
+            if (lockDesktopInternal() || !prefInternal("freePos", true)) {
+                cell.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.LONG_PRESS);
+                return;
+            }
+            dragStarted[0] = true;
+            draggingIcon = true;
+            dragView = cell;
+            dragCancelAction = cancelDrag;
+            cell.bringToFront();
+            cell.setElevation(dpInternal(12));
+            cell.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            cell.animate().scaleX(1.15f).scaleY(1.15f).setDuration(170)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(1.6f)).start();
+            showDragOverlay(false);
+            cell.performHapticFeedback(
+                    android.view.HapticFeedbackConstants.LONG_PRESS);
+            if (homeCanvas != null && homeCanvas.getParent() != null) {
+                homeCanvas.getParent()
+                        .requestDisallowInterceptTouchEvent(true);
+            }
+        };
+        cell.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (draggingIcon) return true;
+                    downRaw[0] = ev.getRawX();
+                    downRaw[1] = ev.getRawY();
+                    dragStarted[0] = false;
+                    longPressed[0] = false;
+                    swallowUp[0] = false;
+                    FrameLayout.LayoutParams lp0 =
+                            (FrameLayout.LayoutParams)
+                                    cell.getLayoutParams();
+                    origMargin[0] = lp0.leftMargin;
+                    origMargin[1] = lp0.topMargin;
+                    dragOffX = ev.getRawX() - lp0.leftMargin;
+                    dragOffY = ev.getRawY() - lp0.topMargin;
+                    handler.postDelayed(startDrag, 420);
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (swallowUp[0]) { swallowUp[0] = false; return true; }
+                    if (dragStarted[0]) cancelDrag.run();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float moved = Math.max(
+                            Math.abs(ev.getRawX() - downRaw[0]),
+                            Math.abs(ev.getRawY() - downRaw[1]));
+                    if (!dragStarted[0] && moved > dpInternal(10)) {
+                        handler.removeCallbacks(startDrag);
+                    }
+                    if (dragStarted[0] && homeCanvas != null) {
+                        FrameLayout.LayoutParams lp =
+                                (FrameLayout.LayoutParams)
+                                        cell.getLayoutParams();
+                        int maxX = Math.max(0,
+                                homeCanvas.getWidth() - lp.width);
+                        int maxY = Math.max(0,
+                                homeCanvas.getHeight() - lp.height);
+                        int nx = Math.max(0, Math.min(maxX,
+                                Math.round(ev.getRawX() - dragOffX)));
+                        int ny = Math.max(0, Math.min(maxY,
+                                Math.round(ev.getRawY() - dragOffY)));
+                        lp.leftMargin = magnetSnap(nx,
+                                homeCanvas.getWidth(), lp.width, true);
+                        lp.topMargin = magnetSnap(ny,
+                                homeCanvas.getHeight(), lp.height, false);
+                        cell.setLayoutParams(lp);
+                        updateDragHover(ev.getRawX(), ev.getRawY(), cell);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handler.removeCallbacks(startDrag);
+                    if (swallowUp[0]) { swallowUp[0] = false; return true; }
+                    float totalMoved = Math.max(
+                            Math.abs(ev.getRawX() - downRaw[0]),
+                            Math.abs(ev.getRawY() - downRaw[1]));
+                    if (dragStarted[0]) {
+                        int dropZone = ev.getActionMasked()
+                                != MotionEvent.ACTION_UP ? 0
+                                : zoneHit(dragRemoveZone,
+                                        ev.getRawX(), ev.getRawY()) ? 1 : 0;
+                        draggingIcon = false;
+                        dragView = null;
+                        dragCancelAction = null;
+                        hideDragOverlay();
+                        cell.setElevation(0f);
+                        cell.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(170)
+                                .setInterpolator(new PathInterpolator(
+                                        0.05f, 0.7f, 0.1f, 1f))
+                                .withEndAction(() -> cell.setLayerType(
+                                        View.LAYER_TYPE_NONE, null))
+                                .start();
+                        if (dropZone == 1
+                                || ev.getActionMasked()
+                                        == MotionEvent.ACTION_CANCEL) {
+                            FrameLayout.LayoutParams lp =
+                                    (FrameLayout.LayoutParams)
+                                            cell.getLayoutParams();
+                            lp.leftMargin = origMargin[0];
+                            lp.topMargin = origMargin[1];
+                            cell.setLayoutParams(lp);
+                            if (dropZone == 1) {
+                                deleteFolderDialog(folder.id);
+                            }
+                        } else {
+                            FrameLayout.LayoutParams lp =
+                                    (FrameLayout.LayoutParams)
+                                            cell.getLayoutParams();
+                            if (totalMoved >= dpInternal(12)) {
+                                nudgeIfStacked(cell, lp);
+                                cell.setLayoutParams(lp);
+                            }
+                            if (homeCanvas != null
+                                    && homeCanvas.getWidth() > 0
+                                    && homeCanvas.getHeight() > 0) {
+                                saveHomePosition(dragPage,
+                                        "folder_" + folder.id,
+                                        lp.leftMargin * 1000f
+                                                / homeCanvas.getWidth(),
+                                        lp.topMargin * 1000f
+                                                / homeCanvas.getHeight());
+                            }
+                            if (totalMoved < dpInternal(12)) {
+                                showFolderMenu(folder.id, cell);
+                            }
+                        }
+                    } else if (ev.getActionMasked()
+                            == MotionEvent.ACTION_UP
+                            && totalMoved < dpInternal(12)) {
+                        if (longPressed[0]) {
+                            showFolderMenu(folder.id, cell);
+                        } else {
+                            onFolderTap(folder, cell);
+                        }
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        cell.setOnClickListener(null);
+        cell.setOnLongClickListener(null);
     }
 
     /**

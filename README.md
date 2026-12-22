@@ -1,3 +1,22 @@
+## v1.95
+- Folder diperbagus + diperbaiki: mini ikon 2x2 di sel folder
+  beranda/dock kini dihitung eksak dari ukuran kotak ikon
+  (dulu 64dp di kotak 56dp, kolom/baris kedua terpotong),
+  latar kaca teal gelap terbaca di wallpaper terang/gelap.
+  Folder beranda bisa dipindah: tekan lama + geser = drag
+  bebas seperti ikon/shortcut (posisi tersimpan, magnet grid,
+  zona Remove meminta konfirmasi hapus folder), tekan lama
+  tanpa geser = menu folder kartu anchored baru (bukan
+  AlertDialog abu), ketuk tetap buka folder/aplikasi pertama
+  sesuai gaya folder. Panel folder tingginya mengikuti isi
+  (tidak lagi kartu tinggi kosong), chip aksi 48dp.
+
+## v1.94
+- Fix ikon drawer placeholder permanen: sel yang ikonnya baru siap membuang cachedIcon placeholder sebelum invalidate, jadi onDraw mengambil ikon asli dari cache. Packaging resources.arsc stored + zipalign.
+
+## v1.93
+- Fix packaging: resources.arsc stored uncompressed + zipalign 4-byte (error install -124 target R+). Tanpa perubahan fitur dari v1.92.
+
 ## v1.92
 
 - Fix ikon drawer placeholder Android sesudah aplikasi lain lama di depan: trim memory tidak lagi membuang seluruh cache ikon (LRU 6-8MB dipertahankan), ikon halaman pertama drawer dihangatkan di background saat kembali ke launcher, load ikon 3 thread, refresh sel 32ms.
