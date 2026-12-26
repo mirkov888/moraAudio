@@ -1244,6 +1244,12 @@ public class MainActivity extends Activity
      *  ukuran baru, ikon bebas tidak tertinggal di luar layar. */
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // v2.6: mode gelap/terang sistem berubah di tengah
+        // jalan (configChanges uiMode ditangani sendiri):
+        // palet Material 3 dibaca ulang, jangan tertinggal
+        // surface putih/teks pudar dari mode sebelumnya.
+        frostedPalette = null;
+        applyFrostedMonetCards(true);
         // Rotasi mengubah koordinat canvas: akhiri mode resize
         // (ukuran yang sudah dilepas tersimpan) sebelum rebuild.
         if (widgetController != null) widgetController.finishResize();
@@ -1694,7 +1700,7 @@ public class MainActivity extends Activity
         webSearchIcon.setImageResource(android.R.drawable.ic_menu_search);
         webSearchIcon.clearColorFilter();
         webSearchBar.addView(webSearchIcon, new LinearLayout.LayoutParams(dpInternal(30), dpInternal(30)));
-        TextView webLabel = makeText("Cari di Fennec", 15, frostedSub(), false);
+        TextView webLabel = makeText("Cari di Fennec", 15, frostedText(), false);
         webLabel.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams webLabelLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);

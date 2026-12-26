@@ -154,6 +154,36 @@ public class FrostedMonetTest {
                 FrostedMonet.STYLE_MONET) < 255);
     }
 
+    @Test public void surfaceGelapTidakPutihWashed() {
+        // v2.6 screenshot user: surface putih + teks abu
+        // pudar. Surface gelap dipaksa tonal rendah walau
+        // warna dynamic awal putih, teks turun dari
+        // surface akhir dengan kontras penuh.
+        int dark = FrostedMonet.tonalSurface(0xFFFFFFFF, true);
+        assertTrue(FrostedMonet.luminance(dark) <= 0.085);
+        assertEquals(0xFFFFFFFF,
+                FrostedMonet.onSurface(dark));
+        assertTrue(FrostedMonet.contrast(
+                FrostedMonet.onSurface(dark), dark) >= 7.0);
+        assertTrue(FrostedMonet.contrast(
+                FrostedMonet.onSurfaceVariant(dark), dark)
+                >= 4.5);
+        int light = FrostedMonet.tonalSurface(0xFF000000,
+                false);
+        assertTrue(FrostedMonet.luminance(light) >= 0.52);
+        assertTrue(FrostedMonet.contrast(
+                FrostedMonet.onSurface(light), light) >= 7.0);
+        assertTrue(FrostedMonet.contrast(
+                FrostedMonet.onSurfaceVariant(light), light)
+                >= 4.5);
+        // Warna tonal berwarna dipertahankan hue-nya,
+        // hanya digelapkan seperlunya.
+        int purple = FrostedMonet.tonalSurface(0xFFB388FF,
+                true);
+        assertTrue(FrostedMonet.blue(purple)
+                > FrostedMonet.green(purple));
+    }
+
     @Test public void kontrasMaterial3Otomatis() {
         // Surface terang -> teks gelap; surface gelap ->
         // teks terang; aksen lemah dibalik seperlunya.

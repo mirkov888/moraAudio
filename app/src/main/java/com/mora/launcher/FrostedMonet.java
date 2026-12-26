@@ -1,6 +1,7 @@
 package com.mora.launcher;
 
 import android.Manifest;
+import android.app.UiModeManager;
 import android.app.WallpaperManager;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -168,19 +169,22 @@ final class FrostedMonet {
         Palette(int tintTop, int tintBottom, int border,
                 int text, int subText, int accent, int accent2,
                 boolean dynamic, int style) {
-            this.tintTop = tintTop;
-            this.tintBottom = tintBottom;
+            // v2.6: semua warna palet opaque. Warna dynamic
+            // sistem yang kebetulan ber-alpha rendah tidak
+            // boleh membuat teks/surface pudar di wallpaper.
+            this.tintTop = withAlpha(tintTop, 255);
+            this.tintBottom = withAlpha(tintBottom, 255);
             this.border = border;
-            this.text = text;
-            this.subText = subText;
-            this.accent = accent;
-            this.accent2 = accent2;
+            this.text = withAlpha(text, 255);
+            this.subText = withAlpha(subText, 255);
+            this.accent = withAlpha(accent, 255);
+            this.accent2 = withAlpha(accent2, 255);
             this.onAccent = contrast(0xFFFFFFFF, accent)
                     >= contrast(0xFF111418, accent)
                     ? 0xFFFFFFFF : 0xFF111418;
             this.primaryContainer = withAlpha(blend(
-                    tintBottom, accent, 0.58f), 255);
-            this.onPrimaryContainer = ensureContrast(text,
+                    this.tintBottom, this.accent, 0.58f), 255);
+            this.onPrimaryContainer = ensureContrast(this.text,
                     primaryContainer, 4.5);
             this.outlineVariant = withAlpha(blend(
                     border, tintBottom, 0.45f), 255);
@@ -388,11 +392,82 @@ final class FrostedMonet {
      * strukturnya. Kontras teks/aksen dicek terhadap
      * surface dan dibalik bila perlu.
      */
+    /**
+     * Mode gelap sistem dari beberapa sinyal. v2.5 hanya
+     * membaca uiMode konfigurasi dan hasilnya di HP user
+     * surface jadi putih washed dengan teks pudar, jauh
+     * dari preview tonal gelap. Sinyal: uiMode malam,
+     * UiModeManager MODE_NIGHT_YES; uiMode tidak
+     * terdefinisi + manager otomatis = gelap (estetika
+     * launcher/drawer hitam). Terang hanya bila sistem
+     * eksplisit bukan malam.
+     */
+    static boolean isDark(Context ctx) {
+        int night = ctx.getResources().getConfiguration()
+                .uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        if (night == Configuration.UI_MODE_NIGHT_YES) {
+            return true;
+        }
+        try {
+            UiModeManager um = (UiModeManager) ctx
+                    .getSystemService(Context.UI_MODE_SERVICE);
+            if (um != null && um.getNightMode()
+                    == UiModeManager.MODE_NIGHT_YES) {
+                return true;
+            }
+            if (night == Configuration.UI_MODE_NIGHT_UNDEFINED
+                    && um != null && um.getNightMode()
+                    == UiModeManager.MODE_NIGHT_AUTO) {
+                return true;
+            }
+        } catch (Exception ignored) { }
+        return night == Configuration.UI_MODE_NIGHT_UNDEFINED;
+    }
+
+    /**
+     * Paksa surface ke rentang tonal yang benar walau
+     * warna dynamic ROM memberi nilai di luar rentang:
+     * gelap = luminansi rendah berwarna, terang =
+     * luminansi tinggi. Hue dynamic dipertahankan,
+     * hanya digeser ke hitam/putih seperlunya. Ini akar
+     * perbaikan v2.6: surface tidak bisa lagi putih
+     * washed di mode gelap.
+     */
+    static int tonalSurface(int color, boolean dark) {
+        int c = withAlpha(color, 255);
+        for (int i = 0; i < 12; i++) {
+            double lum = luminance(c);
+            if (dark && lum <= 0.085) break;
+            if (!dark && lum >= 0.52) break;
+            c = blend(c, dark ? 0xFF000000 : 0xFFFFFFFF,
+                    0.28f);
+        }
+        return c;
+    }
+
+    /** Teks utama diturunkan dari luminansi surface
+     *  akhir, bukan warna dynamic terpisah yang bisa
+     *  tidak cocok: kontras selalu >= 7. */
+    static int onSurface(int surface) {
+        return luminance(surface) < 0.18
+                ? 0xFFFFFFFF : 0xFF14100F;
+    }
+
+    /** Teks sekunder: campuran teks/surface yang
+     *  digeser sampai kontras >= 4,5, tidak pudar. */
+    static int onSurfaceVariant(int surface) {
+        int text = onSurface(surface);
+        int c = blend(text, surface, 0.28f);
+        for (int i = 0; i < 10
+                && contrast(c, surface) < 4.5; i++) {
+            c = blend(c, text, 0.35f);
+        }
+        return withAlpha(c, 255);
+    }
+
     private static Palette materialPalette(Context ctx,
             Resources r, boolean dynamic) {
-        boolean dark = (ctx.getResources().getConfiguration()
-                .uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = isDark(ctx);
         int surfaceTop, surfaceBottom, text, sub;
         int accent, accent2, outline;
         if (dynamic && r != null) {
@@ -419,10 +494,10 @@ final class FrostedMonet {
                 // dynamic berani tapi harmonis, bukan
                 // cokelat datar. Tetap solid opaque.
                 surfaceTop = blend(n800 != 0 ? n800 : 0xFF23262B,
-                        a1_800 != 0 ? a1_800 : 0xFF2A3040, 0.42f);
+                        a1_800 != 0 ? a1_800 : 0xFF2A3040, 0.58f);
                 surfaceBottom = blend(n900 != 0 ? n900
                         : 0xFF17191D,
-                        a1_900 != 0 ? a1_900 : 0xFF1D2230, 0.34f);
+                        a1_900 != 0 ? a1_900 : 0xFF1D2230, 0.50f);
                 text = n100 != 0 ? n100 : 0xFFF2F4F7;
                 sub = n300 != 0 ? n300 : 0xFFC7CCD4;
                 accent = a1_200 != 0 ? a1_200 : 0xFFBFD7EA;
@@ -460,10 +535,20 @@ final class FrostedMonet {
             accent2 = 0xFF0E7C66;
             outline = 0xFFC4A9B8;
         }
-        text = ensureContrast(text, surfaceBottom, 7.0);
-        sub = ensureContrast(sub, surfaceBottom, 4.5);
-        accent = ensureContrast(accent, surfaceBottom, 3.0);
-        accent2 = ensureContrast(accent2, surfaceBottom, 3.0);
+        // v2.6 akar perbaikan: surface dipaksa tonal
+        // gelap/terang sesuai mode, teks diturunkan dari
+        // surface akhir. Warna dynamic text/sub lama
+        // tidak dipakai lagi karena di HP user pasangan
+        // surface/teks tidak cocok (putih + abu pudar).
+        surfaceTop = tonalSurface(surfaceTop, dark);
+        surfaceBottom = tonalSurface(surfaceBottom, dark);
+        text = onSurface(surfaceBottom);
+        sub = onSurfaceVariant(surfaceBottom);
+        accent = ensureContrast(withAlpha(accent, 255),
+                surfaceBottom, 3.0);
+        accent2 = ensureContrast(withAlpha(accent2, 255),
+                surfaceBottom, 3.0);
+        outline = withAlpha(outline, 255);
         return new Palette(surfaceTop, surfaceBottom,
                 withAlpha(outline, 255), text, sub,
                 accent, accent2, dynamic, STYLE_MATERIAL3);

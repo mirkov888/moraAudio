@@ -1,3 +1,25 @@
+## v2.6
+- Perbaikan screenshot user "aduh apa ini jelek sekali
+  gak sesuai preview": cuaca/search/dock/Fennec jadi
+  putih washed, teks abu pudar hampir tidak terbaca,
+  jauh dari preview Material 3 Expressive tonal gelap.
+  Akar: pasangan surface/teks dynamic bisa tidak
+  cocok dan deteksi mode gelap hanya dari uiMode.
+  Sekarang mode gelap dibaca dari uiMode +
+  UiModeManager, surface dipaksa rentang tonal
+  gelap/terang sesuai mode (hue dynamic wallpaper
+  dipertahankan), teks utama/sekunder diturunkan
+  dari luminansi surface akhir dengan kontras
+  >=7 / >=4,5, semua warna palet opaque. Ganti mode
+  gelap sistem di tengah jalan membaca ulang palet.
+  Warna persis mengikuti dynamic Monet wallpaper,
+  bukan ungu/pink tetap seperti ilustrasi preview.
+- Media card tidak diubah: hilang saat tidak ada
+  media memang perilaku benar (user tidak memutar
+  musik), tampil lagi saat media aktif.
+- Drawer hitam, menu simple, SF Pro, Kartu Pastel,
+  hapus halaman kosong, smooth tetap.
+
 ## v2.5
 - Perbaikan screenshot user "kok malah gini?": v2.4
   masih bisa tertinggal state Monet transparan/mati,
