@@ -70,7 +70,7 @@ public class DynamicPagesTest {
                 + "glassStyle=i:9\n");
         assertNull(r.error);
         assertEquals(1, r.parsed.get("homePages"));
-        assertEquals(2, r.parsed.get("glassStyle"));
+        assertEquals(4, r.parsed.get("glassStyle"));
         assertEquals(0, CoreLogic.shiftedPageAfterDelete(0, 1));
         assertEquals(1, CoreLogic.shiftedPageAfterDelete(2, 1));
         assertEquals(0, CoreLogic.shiftedPageAfterDelete(1, 0));

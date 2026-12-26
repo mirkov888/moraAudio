@@ -608,13 +608,17 @@ final class CoreLogic {
             // tilt ganti halaman, keduanya default mati.
             {"themedMonet", "b", "false"},
             {"tiltPages", "b", "false"},
-            {"glassStyle", "i", "2"},
+            {"glassStyle", "i", "3"},
             {"glassStyleV24", "b", "false"},
             // v2.5: penanda pilihan gaya eksplisit sesudah
             // migrasi Material 3 solid; backup lama tanpa
             // kunci ini dimigrasi sekali ke Material 3.
             {"glassStyleV25", "b", "false"},
             {"glassStyleV28", "b", "false"},
+            // v2.9: penanda pilihan eksplisit sesudah
+            // migrasi Dark biasa; backup lama tanpa
+            // kunci ini dimigrasi sekali ke Dark biasa.
+            {"glassStyleV29", "b", "false"},
             // v2.7 tema Material 3: 0 Sistem/1 Terang/
             // 2 Gelap (default). Backup lama = Gelap.
             {"materialTheme", "i", "1"},
@@ -635,7 +639,7 @@ final class CoreLogic {
             case "drawerScrubberSide": return new int[]{0, 1};
             case "frostedIntensity": return new int[]{0, 2};
             case "fontStyle": return new int[]{0, 2};
-            case "glassStyle": return new int[]{0, 2};
+            case "glassStyle": return new int[]{0, 4};
             case "materialTheme": return new int[]{0, 2};
             case "homePages": return new int[]{1, 8};
             case "folderStyle": return new int[]{0, 1};

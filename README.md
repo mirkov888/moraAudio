@@ -1,3 +1,33 @@
+## v2.9
+- User: "bikin jadi dark mode biasa aja deh".
+  Default semua permukaan kartu cuaca/media/search/
+  dock/Fennec/menu/folder/Settings/Statistik Dark
+  biasa solid: kartu #1C1C1E, menu #242426, teks
+  putih #FFFFFF, sekunder #B0B0B0, chip gelap
+  #2C2C2E teks terang, aksen biru/teal secukupnya.
+  Bukan pastel terang, bukan putih washed, bukan
+  tonal warna-warni berlebihan. Kartu Pastel jam
+  tetap biru muda identitasnya, drawer hitam pekat.
+- Gaya lama tetap di Settings > Home screen > Gaya
+  tampilan: Dark biasa default, Kaca Gelap v1.97
+  (hitam transparan 55-65%, border putih tipis,
+  teks putih, progress/play pink, dock/Fennec sama
+  seperti screenshot sebelum frost), Material 3
+  Terang seperti jam, Material 3 Gelap, Monet
+  transparan, Frosted putih, Mati. Ganti langsung
+  terlihat tanpa restart. Migrasi paksa
+  sekali glassStyleV29 ke Dark biasa; pilihan
+  eksplisit sesudah v2.9 dihormati. Pref
+  glassStyleV29 ikut backup Java+Rust, rentang
+  glassStyle 0..4, backup lama restore lalu
+  migrasi Dark biasa.
+- Diagnostik warna menunjukkan gaya Dark biasa,
+  sumber dark biasa, container #1C1C1E, onSurface
+  #FFFFFF, kontras teks putih teruji >=7.
+- Menu simple, SF Pro, hapus halaman kosong, media
+  hilang saat tidak putar musik, smooth tetap.
+  Belum diuji di HP.
+
 ## v2.8
 - Koreksi user "material 3 itu kayak jam itu lo":
   acuan Material 3 adalah Kartu Pastel jam biru muda

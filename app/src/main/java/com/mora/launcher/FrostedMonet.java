@@ -103,9 +103,21 @@ final class FrostedMonet {
     static final int STYLE_MONET = 0;
     static final int STYLE_FROSTED = 1;
     static final int STYLE_MATERIAL3 = 2;
+    /** v2.9 dark mode biasa: abu gelap solid, teks
+     *  putih, aksen biru/teal secukupnya. */
+    static final int STYLE_DARK = 3;
+    /** v2.9 opsi Kaca Gelap v1.97: hitam transparan
+     *  55-65%, border putih tipis, teks putih, aksen
+     *  pink, seperti screenshot sebelum frost. */
+    static final int STYLE_GLASS_DARK = 4;
     static int clampStyle(int v) {
         return v == STYLE_MONET || v == STYLE_FROSTED
-                ? v : STYLE_MATERIAL3;
+                || v == STYLE_MATERIAL3
+                || v == STYLE_GLASS_DARK ? v : STYLE_DARK;
+    }
+    static boolean solidStyle(int style) {
+        int s = clampStyle(style);
+        return s == STYLE_MATERIAL3 || s == STYLE_DARK;
     }
 
     /**
@@ -122,25 +134,28 @@ final class FrostedMonet {
      */
     static int resolveStyle(SharedPreferences prefs) {
         try {
-            // v2.8 migrasi paksa sekali: screenshot v2.7
-            // masih putih washed teks pink pudar. Instalasi
-            // yang belum memilih sesudah v2.8 dipaksa
-            // Material 3 Terang seperti Kartu Pastel jam; picker/toggle sesudah v2.8
-            // menulis glassStyleV28 dan dihormati.
-            if (!prefs.getBoolean("glassStyleV28", false)) {
+            // v2.9 migrasi paksa sekali: user minta
+            // "bikin jadi dark mode biasa aja deh".
+            // Instalasi yang belum memilih sesudah v2.9
+            // dipaksa Dark biasa; picker/toggle sesudah
+            // v2.9 menulis glassStyleV29 dan dihormati.
+            // Tema Material 3 lama tidak ditimpa, jadi
+            // pilihan Terang/Gelap tetap ada bila gaya
+            // Material 3 dipilih lagi.
+            if (!prefs.getBoolean("glassStyleV29", false)) {
                 prefs.edit()
-                        .putInt("glassStyle", STYLE_MATERIAL3)
+                        .putInt("glassStyle", STYLE_DARK)
                         .putBoolean("frostedMonet", true)
-                        .putInt("materialTheme", THEME_LIGHT)
                         .putBoolean("glassStyleV24", true)
                         .putBoolean("glassStyleV25", true)
                         .putBoolean("glassStyleV28", true)
+                        .putBoolean("glassStyleV29", true)
                         .apply();
-                return STYLE_MATERIAL3;
+                return STYLE_DARK;
             }
         } catch (Exception ignored) { }
         return clampStyle(prefs.getInt("glassStyle",
-                STYLE_MATERIAL3));
+                STYLE_DARK));
     }
 
     /** Alpha permukaan akhir. Material 3 biasa selalu
@@ -148,7 +163,14 @@ final class FrostedMonet {
      *  0,95/1,6; gaya transparan/frosted tetap diskala. */
     static int surfaceAlpha(int alpha, float alphaScale,
             int style) {
-        if (clampStyle(style) == STYLE_MATERIAL3) return 255;
+        if (solidStyle(style)) return 255;
+        if (clampStyle(style) == STYLE_GLASS_DARK) {
+            // Kartu 55-65% hitam; menu/popup sedikit
+            // lebih pekat demi teks, tetap kaca gelap.
+            return Math.max(0, Math.min(225,
+                    Math.round(alpha * Math.min(
+                            alphaScale, 1.35f))));
+        }
         return Math.max(0, Math.min(255,
                 Math.round(alpha * alphaScale)));
     }
@@ -233,6 +255,12 @@ final class FrostedMonet {
 
         Palette(int[] roles, boolean dark, boolean dynamic,
                 String source) {
+            this(roles, dark, dynamic, source,
+                    STYLE_MATERIAL3);
+        }
+
+        Palette(int[] roles, boolean dark, boolean dynamic,
+                String source, int style) {
             this.surface = withAlpha(roles[R_SURFACE], 255);
             this.surfaceLowest = withAlpha(
                     roles[R_SURFACE_LOWEST], 255);
@@ -265,13 +293,17 @@ final class FrostedMonet {
                     roles[R_TERTIARY_CONTAINER], 255);
             this.onTertiaryContainer = withAlpha(
                     roles[R_ON_TERTIARY_CONTAINER], 255);
-            this.outline = withAlpha(roles[R_OUTLINE], 255);
-            this.outlineVariant = withAlpha(
+            boolean glass = clampStyle(style)
+                    == STYLE_GLASS_DARK;
+            this.outline = glass ? 0x5AFFFFFF
+                    : withAlpha(roles[R_OUTLINE], 255);
+            this.outlineVariant = glass ? 0x46FFFFFF
+                    : withAlpha(
                     roles[R_OUTLINE_VARIANT], 255);
-            this.border = this.outlineVariant;
+            this.border = this.outline;
             this.dark = dark;
             this.dynamic = dynamic;
-            this.style = STYLE_MATERIAL3;
+            this.style = clampStyle(style);
             this.source = source;
         }
     }
@@ -410,7 +442,14 @@ final class FrostedMonet {
         return tintAlphaTop(intensity, STYLE_FROSTED);
     }
     static int tintAlphaTop(int intensity, int style) {
-        if (clampStyle(style) == STYLE_MATERIAL3) return 255;
+        if (solidStyle(style)) return 255;
+        if (clampStyle(style) == STYLE_GLASS_DARK) {
+            switch (clampIntensity(intensity)) {
+                case 0: return 140;
+                case 1: return 153;
+                default: return 166;
+            }
+        }
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 92;
@@ -429,7 +468,14 @@ final class FrostedMonet {
         return tintAlphaBottom(intensity, STYLE_FROSTED);
     }
     static int tintAlphaBottom(int intensity, int style) {
-        if (clampStyle(style) == STYLE_MATERIAL3) return 255;
+        if (solidStyle(style)) return 255;
+        if (clampStyle(style) == STYLE_GLASS_DARK) {
+            switch (clampIntensity(intensity)) {
+                case 0: return 128;
+                case 1: return 140;
+                default: return 153;
+            }
+        }
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 84;
@@ -451,7 +497,10 @@ final class FrostedMonet {
         return scrimAlpha(intensity, STYLE_FROSTED);
     }
     static int scrimAlpha(int intensity, int style) {
-        if (clampStyle(style) == STYLE_MATERIAL3) return 0;
+        if (solidStyle(style)
+                || clampStyle(style) == STYLE_GLASS_DARK) {
+            return 0;
+        }
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 52;
@@ -475,7 +524,10 @@ final class FrostedMonet {
         return grainAlpha(intensity, STYLE_FROSTED);
     }
     static int grainAlpha(int intensity, int style) {
-        if (clampStyle(style) == STYLE_MATERIAL3) return 0;
+        if (solidStyle(style)
+                || clampStyle(style) == STYLE_GLASS_DARK) {
+            return 0;
+        }
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 0;
@@ -496,7 +548,10 @@ final class FrostedMonet {
         return topHighlightAlpha(intensity, STYLE_FROSTED);
     }
     static int topHighlightAlpha(int intensity, int style) {
-        if (clampStyle(style) == STYLE_MATERIAL3) return 0;
+        if (solidStyle(style)) return 0;
+        if (clampStyle(style) == STYLE_GLASS_DARK) {
+            return 36;
+        }
         switch (clampIntensity(intensity)) {
             case 0: return 48;
             case 1: return 62;
@@ -505,7 +560,7 @@ final class FrostedMonet {
     }
 
     static Palette from(Context ctx) {
-        return from(ctx, STYLE_MATERIAL3);
+        return from(ctx, STYLE_DARK);
     }
 
     static Palette from(Context ctx, int style) {
@@ -515,6 +570,12 @@ final class FrostedMonet {
     static Palette from(Context ctx, int style,
             SharedPreferences prefs) {
         style = clampStyle(style);
+        if (style == STYLE_DARK) {
+            return darkPalette();
+        }
+        if (style == STYLE_GLASS_DARK) {
+            return glassDarkPalette();
+        }
         if (style == STYLE_MATERIAL3) {
             return materialPalette(ctx, prefs);
         }
@@ -721,6 +782,9 @@ final class FrostedMonet {
     static String diagnostic(Palette p, int style,
             int theme, boolean frostedOn) {
         String styleName = !frostedOn ? "Mati (lama)"
+                : style == STYLE_GLASS_DARK
+                ? "Kaca Gelap v1.97"
+                : style == STYLE_DARK ? "Dark biasa"
                 : style == STYLE_MATERIAL3 ? "Material 3"
                 : style == STYLE_FROSTED
                 ? "Frosted putih" : "Monet transparan";
@@ -752,6 +816,41 @@ final class FrostedMonet {
                 + "\nkontras teks/container="
                 + String.format("%.2f", contrast(p.text,
                         p.surfaceContainer));
+    }
+
+    /** Peran dark mode biasa v2.9, tetap dan teruji
+     *  kontras: kartu #1C1C1E, menu #242426, teks putih,
+     *  sekunder #B0B0B0, chip gelap teks terang. */
+    static int[] darkRoles() {
+        return new int[]{
+                0xFF64B5F6, 0xFF0D1B2A, 0xFF2C2C2E,
+                0xFFFFFFFF, 0xFF4DB6AC, 0xFF0D1B2A,
+                0xFF2C2C2E, 0xFFFFFFFF, 0xFF1C1C1E,
+                0xFFFFFFFF, 0xFFB0B0B0, 0xFF48484A,
+                0xFF38383A, 0xFF121212, 0xFF1C1C1E,
+                0xFF1C1C1E, 0xFF242426, 0xFF2C2C2E,
+                0xFF2C2C2E, 0xFFFFFFFF};
+    }
+
+    static int[] glassDarkRoles() {
+        return new int[]{
+                0xFFF06292, 0xFFFFFFFF, 0xFF2A2A2A,
+                0xFFFFFFFF, 0xFFF48FB1, 0xFF2A0A14,
+                0xFF2A2A2A, 0xFFFFFFFF, 0xFF000000,
+                0xFFFFFFFF, 0xFFD8D8D8, 0xFFFFFFFF,
+                0xFFFFFFFF, 0xFF000000, 0xFF000000,
+                0xFF000000, 0xFF0A0A0A, 0xFF141414,
+                0xFF2A2A2A, 0xFFFFFFFF};
+    }
+
+    static Palette glassDarkPalette() {
+        return new Palette(glassDarkRoles(), true, false,
+                "kaca gelap v1.97", STYLE_GLASS_DARK);
+    }
+
+    static Palette darkPalette() {
+        return new Palette(darkRoles(), true, false,
+                "dark biasa", STYLE_DARK);
     }
 
     private static Palette materialPalette(Context ctx,
@@ -820,14 +919,15 @@ final class FrostedMonet {
      * ukuran layar berubah.
      */
     static synchronized Bitmap backdrop(Context ctx) {
-        return backdrop(ctx, STYLE_MATERIAL3);
+        return backdrop(ctx, STYLE_DARK);
     }
 
     static synchronized Bitmap backdrop(Context ctx, int style) {
         style = clampStyle(style);
-        // v2.4 Material 3 solid: tidak ada backdrop blur
-        // sama sekali, lebih ringan dari gaya glass.
-        if (style == STYLE_MATERIAL3) return null;
+        // Gaya solid: tidak ada backdrop blur sama
+        // sekali, lebih ringan dari gaya glass.
+        if (solidStyle(style)
+                || style == STYLE_GLASS_DARK) return null;
         long now = System.currentTimeMillis();
         if (backdropTried && now - backdropCheckedAt < 5000L) {
             return backdropCache;
@@ -1229,7 +1329,7 @@ final class FrostedMonet {
          *  permukaan rendah (<1) container-low. Semua
          *  tetap opaque dan satu keluarga dynamic color. */
         private int materialColor(boolean top) {
-            if (palette.style != STYLE_MATERIAL3) {
+            if (!solidStyle(palette.style)) {
                 return top ? palette.tintTop
                         : palette.tintBottom;
             }

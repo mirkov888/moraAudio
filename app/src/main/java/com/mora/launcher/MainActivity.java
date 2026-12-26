@@ -1533,7 +1533,9 @@ public class MainActivity extends Activity
     }
     private boolean material3On() {
         return frostedOn()
-                && glassStyle() == FrostedMonet.STYLE_MATERIAL3;
+                && (FrostedMonet.solidStyle(glassStyle())
+                || glassStyle()
+                        == FrostedMonet.STYLE_GLASS_DARK);
     }
     private FrostedMonet.Palette materialPalette() {
         if (!material3On()) return null;

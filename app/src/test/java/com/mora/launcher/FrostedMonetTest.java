@@ -100,7 +100,7 @@ public class FrostedMonetTest {
                 < FrostedMonet.tintAlphaTop(2));
         assertTrue(FrostedMonet.tintAlphaTop(2, m) <= 160);
         assertTrue(FrostedMonet.grainAlpha(2, m) <= 12);
-        assertEquals(2, FrostedMonet.clampStyle(7));
+        assertEquals(3, FrostedMonet.clampStyle(7));
         assertEquals(1, FrostedMonet.clampStyle(1));
         assertEquals(0, FrostedMonet.clampStyle(0));
     }
@@ -118,7 +118,7 @@ public class FrostedMonetTest {
             assertEquals(0,
                     FrostedMonet.topHighlightAlpha(i, m3));
         }
-        assertEquals(2, CoreLogic.clampBackupInt(
+        assertEquals(4, CoreLogic.clampBackupInt(
                 "glassStyle", 9));
         assertEquals(0, CoreLogic.clampBackupInt(
                 "glassStyle", -3));
@@ -128,7 +128,7 @@ public class FrostedMonetTest {
         for (String[] spec : CoreLogic.BACKUP_KEYS) {
             if ("glassStyle".equals(spec[0])) {
                 style = true;
-                assertEquals("2", spec[2]);
+                assertEquals("3", spec[2]);
             }
             if ("glassStyleV24".equals(spec[0])) {
                 marker = true;
@@ -295,5 +295,79 @@ public class FrostedMonetTest {
             }
         }
         assertTrue(marker28);
+        boolean marker29 = false;
+        for (String[] spec : CoreLogic.BACKUP_KEYS) {
+            if ("glassStyleV29".equals(spec[0])) {
+                marker29 = true;
+                assertEquals("b", spec[1]);
+                assertEquals("false", spec[2]);
+            }
+        }
+        assertTrue(marker29);
+    }
+
+    @Test public void darkBiasaSolidKontras() {
+        FrostedMonet.Palette dp = FrostedMonet.darkPalette();
+        assertEquals(FrostedMonet.STYLE_DARK, dp.style);
+        assertTrue(dp.dark);
+        assertEquals("dark biasa", dp.source);
+        assertEquals(0xFF1C1C1E, dp.surfaceContainer);
+        assertEquals(0xFF242426, dp.surfaceHigh);
+        assertEquals(0xFFFFFFFF, dp.text);
+        assertEquals(0xFFB0B0B0, dp.subText);
+        assertTrue(FrostedMonet.contrast(dp.text,
+                dp.surfaceContainer) >= 7.0);
+        assertTrue(FrostedMonet.contrast(dp.subText,
+                dp.surfaceContainer) >= 4.5);
+        assertTrue(FrostedMonet.contrast(
+                dp.onPrimaryContainer,
+                dp.primaryContainer) >= 4.5);
+        for (int i = 0; i <= 2; i++) {
+            assertEquals(255, FrostedMonet.tintAlphaTop(
+                    i, FrostedMonet.STYLE_DARK));
+            assertEquals(0, FrostedMonet.scrimAlpha(
+                    i, FrostedMonet.STYLE_DARK));
+            assertEquals(0, FrostedMonet.grainAlpha(
+                    i, FrostedMonet.STYLE_DARK));
+        }
+        String diag = FrostedMonet.diagnostic(dp,
+                FrostedMonet.STYLE_DARK,
+                FrostedMonet.THEME_LIGHT, true);
+        assertTrue(diag.contains("gaya=Dark biasa"));
+        assertTrue(diag.contains("sumber=dark biasa"));
+        assertTrue(diag.contains("container=#1C1C1E"));
+        assertTrue(diag.contains("onSurface=#FFFFFF"));
+    }
+
+    @Test public void kacaGelapV197TransparanPink() {
+        FrostedMonet.Palette gp =
+                FrostedMonet.glassDarkPalette();
+        assertEquals(FrostedMonet.STYLE_GLASS_DARK,
+                gp.style);
+        assertEquals(4, FrostedMonet.clampStyle(4));
+        assertEquals("kaca gelap v1.97", gp.source);
+        assertEquals(0xFF000000, gp.surfaceContainer);
+        assertEquals(0xFFFFFFFF, gp.text);
+        assertEquals(0xFFF06292, gp.accent);
+        assertEquals(0x5AFFFFFF, gp.border);
+        int top = FrostedMonet.tintAlphaTop(2,
+                FrostedMonet.STYLE_GLASS_DARK);
+        int bottom = FrostedMonet.tintAlphaBottom(2,
+                FrostedMonet.STYLE_GLASS_DARK);
+        assertTrue(top >= 140 && top <= 166);
+        assertTrue(bottom >= 140 && bottom <= 166);
+        assertEquals(0, FrostedMonet.scrimAlpha(2,
+                FrostedMonet.STYLE_GLASS_DARK));
+        assertEquals(0, FrostedMonet.grainAlpha(2,
+                FrostedMonet.STYLE_GLASS_DARK));
+        assertTrue(FrostedMonet.surfaceAlpha(top, 1f,
+                FrostedMonet.STYLE_GLASS_DARK) <= 166);
+        assertTrue(FrostedMonet.surfaceAlpha(top, 1.6f,
+                FrostedMonet.STYLE_GLASS_DARK) <= 225);
+        String diag = FrostedMonet.diagnostic(gp,
+                FrostedMonet.STYLE_GLASS_DARK,
+                FrostedMonet.THEME_LIGHT, true);
+        assertTrue(diag.contains("gaya=Kaca Gelap v1.97"));
+        assertTrue(diag.contains("sumber=kaca gelap v1.97"));
     }
 }

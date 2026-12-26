@@ -609,6 +609,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("glassStyleV24", 'b'),
     ("glassStyleV25", 'b'),
     ("glassStyleV28", 'b'),
+    ("glassStyleV29", 'b'),
     ("materialTheme", 'i'),
 ];
 
@@ -626,7 +627,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "drawerScrubberSide" => Some((0, 1)),
         "frostedIntensity" => Some((0, 2)),
         "fontStyle" => Some((0, 2)),
-        "glassStyle" => Some((0, 2)),
+        "glassStyle" => Some((0, 4)),
         "materialTheme" => Some((0, 2)),
         "homePages" => Some((1, 8)),
         "folderStyle" => Some((0, 1)),
@@ -1456,11 +1457,12 @@ mod tests {
         let out = validate_backup(v154);
         assert!(out.starts_with("OK\n"), "{}", out);
         assert!(out.contains("homePages=i:8"), "{}", out);
-        let v23 = "# Mora Launcher backup v3\nhomePages=i:1\nthemedMonet=b:true\ntiltPages=b:false\nglassStyle=i:9\nglassStyleV25=b:true\nmaterialTheme=i:9\n";
+        let v23 = "# Mora Launcher backup v3\nhomePages=i:1\nthemedMonet=b:true\ntiltPages=b:false\nglassStyle=i:9\nglassStyleV25=b:true\nglassStyleV29=b:true\nmaterialTheme=i:9\n";
         let out23 = validate_backup(v23);
         assert!(out23.contains("homePages=i:1"), "{}", out23);
-        assert!(out23.contains("glassStyle=i:2"), "{}", out23);
+        assert!(out23.contains("glassStyle=i:4"), "{}", out23);
         assert!(out23.contains("glassStyleV25=b:true"), "{}", out23);
+        assert!(out23.contains("glassStyleV29=b:true"), "{}", out23);
         assert!(out23.contains("materialTheme=i:2"), "{}", out23);
         assert!(out.contains("pinned_3=s:com.whatsapp"), "{}", out);
         // Backup lama dipetakan ke kunci generik.

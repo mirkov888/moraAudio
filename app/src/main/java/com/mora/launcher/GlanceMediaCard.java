@@ -545,7 +545,11 @@ final class GlanceMediaCard {
                 FrostedMonet.Palette mp = host.frostedPalette();
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(mp != null
-                        && mp.style == FrostedMonet.STYLE_MATERIAL3
+                        && mp.style
+                                == FrostedMonet.STYLE_GLASS_DARK
+                        ? mp.accent
+                        : mp != null
+                        && FrostedMonet.solidStyle(mp.style)
                         ? mp.primaryContainer
                         : host.mediaAccentColor());
                 float inset = host.dp(2);
@@ -554,7 +558,11 @@ final class GlanceMediaCard {
                         getHeight() - inset,
                         r * 0.72f, r * 0.72f, paint);
                 paint.setColor(mp != null
-                        && mp.style == FrostedMonet.STYLE_MATERIAL3
+                        && mp.style
+                                == FrostedMonet.STYLE_GLASS_DARK
+                        ? 0xFFFFFFFF
+                        : mp != null
+                        && FrostedMonet.solidStyle(mp.style)
                         ? mp.onPrimaryContainer
                         : mp != null ? mp.onAccent
                         : Color.WHITE);
