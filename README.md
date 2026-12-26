@@ -1,3 +1,15 @@
+## v1.96
+- Optimasi performa buka aplikasi + scroll UI (tanpa fitur/
+  tampilan baru): indeks identitas/paket aplikasi (entriesFor
+  tidak lagi O(kunci x semua aplikasi) di rebuild beranda,
+  dock, folder, saran), prefetch ikon dua baris di arah scroll
+  drawer, filter pencarian digabung 56ms selama mengetik
+  (Enter tetap flush dulu), metrik badge/label sel drawer
+  dihitung di bind/ukuran bukan per frame onDraw, pencatatan
+  buka aplikasi ditunda 350ms keluar dari frame ketuk.
+  Target jank lama belum diklaim tercapai; ukur gfxinfo
+  sebelum/sesudah di HP.
+
 ## v1.95
 - Folder diperbagus + diperbaiki: mini ikon 2x2 di sel folder
   beranda/dock kini dihitung eksak dari ukuran kotak ikon

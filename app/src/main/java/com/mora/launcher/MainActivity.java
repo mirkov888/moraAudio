@@ -224,6 +224,13 @@ public class MainActivity extends Activity
     private GestureController gestureController;
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> filtered = new ArrayList<>();
+    // v1.96: indeks identitas/paket dibangun sekali tiap daftar
+    // aplikasi berubah. entriesFor lama O(kunci x semua aplikasi)
+    // dipanggil rebuild beranda, dock, folder, dan saran drawer.
+    private final java.util.Map<String, AppEntry> appByKey =
+            new java.util.HashMap<>();
+    private final java.util.Map<String, AppEntry> appByPkgFirst =
+            new java.util.HashMap<>();
     // v1.78: cache ikon 16MB (dari 24MB). Data HP v1.77: 112
     // buffer HARDWARE 168px = 14MB hanya untuk ikon yang jarang
     // terlihat. 16MB cukup untuk pin/dock/folder + layar drawer
@@ -3655,6 +3662,14 @@ public class MainActivity extends Activity
                 // urutan lama, samakan urutannya.
                 Collections.sort(allApps, (a, b) ->
                         a.label.compareToIgnoreCase(b.label));
+                appByKey.clear();
+                appByPkgFirst.clear();
+                for (AppEntry e : allApps) {
+                    appByKey.put(e.key, e);
+                    if (!appByPkgFirst.containsKey(e.pkg)) {
+                        appByPkgFirst.put(e.pkg, e);
+                    }
+                }
                 ensureDefaultsInternal();
                 drawerController.markFilterDirty();
                 drawerController.applyFilter();
@@ -4118,21 +4133,28 @@ public class MainActivity extends Activity
     }
 
     @Override public List<AppEntry> entriesFor(Set<String> keys) {
-        List<AppEntry> out = new ArrayList<>();
+        List<AppEntry> out = new ArrayList<>(keys.size());
         Set<String> seen = new HashSet<>();
         for (String token : keys) {
-            for (AppEntry e : allApps) {
-                // Token lama tanpa '/' (aplikasi belum terpasang
-                // saat migrasi) cocok ke ikon pertama paketnya.
-                boolean match = e.key.equals(token)
-                        || (token.indexOf('/') < 0 && e.pkg.equals(token));
-                if (match) {
-                    if (seen.add(e.key)) out.add(e);
-                    break;
-                }
-            }
+            // Token lama tanpa '/' cocok ke ikon pertama paketnya.
+            AppEntry e = token.indexOf('/') < 0
+                    ? appByPkgFirst.get(token) : appByKey.get(token);
+            if (e != null && seen.add(e.key)) out.add(e);
         }
         return out;
+    }
+
+    /** v1.96: panaskan ikon dua baris di arah scroll drawer. */
+    @Override public void prefetchDrawerIcons(int first, int visible,
+            int total, int direction) {
+        if (filtered.isEmpty() || visible <= 0) return;
+        int cols = Math.max(1, drawerColumnCount());
+        int ahead = cols * 2;
+        int start = direction >= 0 ? first + visible : first - ahead;
+        int end = direction >= 0 ? start + ahead : first;
+        start = Math.max(0, Math.min(start, filtered.size()));
+        end = Math.max(start, Math.min(end, filtered.size()));
+        for (int i = start; i < end; i++) iconFor(filtered.get(i));
     }
 
     /** Ikon Fennec asli di search bar beranda (bukan placeholder). */
@@ -4180,7 +4202,29 @@ public class MainActivity extends Activity
         }
         return map;
     }
+    private final Set<String> pendingLaunchRecords =
+            new LinkedHashSet<>();
+    private boolean launchRecordScheduled = false;
+
+    /**
+     * v1.96: pencatatan buka aplikasi (scan newApp + serialisasi
+     * hitungan) keluar dari frame ketuk/animasi buka aplikasi.
+     * Digabung 350ms; launcher biasanya sudah di background saat
+     * kerja ini jalan, hitungan tetap tercatat.
+     */
     private void recordLaunch(String key) {
+        pendingLaunchRecords.add(key);
+        if (launchRecordScheduled) return;
+        launchRecordScheduled = true;
+        handler.postDelayed(() -> {
+            launchRecordScheduled = false;
+            List<String> keys = new ArrayList<>(pendingLaunchRecords);
+            pendingLaunchRecords.clear();
+            for (String k : keys) recordLaunchNow(k);
+        }, 350);
+    }
+
+    private void recordLaunchNow(String key) {
         // T.2: dibuka lewat launcher = titik aplikasi baru hilang
         // permanen untuk paket ini (semua ikonnya).
         String pkg = pkgOfAppKey(key);
@@ -6936,6 +6980,7 @@ public class MainActivity extends Activity
                             ic.badgeLabel = ic.badgeStyle == 1 ? ""
                                     : ic.badgeCount > 99 ? "99+"
                                     : String.valueOf(ic.badgeCount);
+                            ic.computeDrawMetrics();
                         }
                     }
                     child.invalidate();
@@ -7520,6 +7565,12 @@ public class MainActivity extends Activity
         private int cachedVersion = -1;
         private int sizePx;
         private int topPx;
+        // v1.96: metrik gambar dihitung di bind/onSizeChanged,
+        // onDraw scroll tidak lagi dp/measureText/setTypeface
+        // berulang per sel per frame.
+        private int dp2, dp3, dp4, dp5, dp6, dp7, dp10, dp20, dp999;
+        private float badgeTextW, badgeH, badgeW, badgeBaselineOff2;
+        private String lastContentDesc;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
                 | Paint.FILTER_BITMAP_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -7529,7 +7580,52 @@ public class MainActivity extends Activity
         private final RectF badgeRect = new RectF();
         private final RectF badgeStrokeRect = new RectF();
 
-        IconCellView(Context c) { super(c); }
+        IconCellView(Context c) {
+            super(c);
+            dp2 = dpInternal(2); dp3 = dpInternal(3);
+            dp4 = dpInternal(4); dp5 = dpInternal(5);
+            dp6 = dpInternal(6); dp7 = dpInternal(7);
+            dp10 = dpInternal(10); dp20 = dpInternal(20);
+            dp999 = dpInternal(999);
+            dotPaint.setTextSize(dpInternal(11));
+            dotPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        private void computeDrawMetrics() {
+            if (badgeCount > 0) {
+                dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                badgeTextW = dotPaint.measureText(badgeLabel);
+                badgeH = dpInternal(badgeStyle == 1 ? 14 : 20);
+                badgeW = Math.max(badgeH, badgeTextW + dp10);
+                dotPaint.getFontMetrics(fm);
+                badgeBaselineOff2 = -(fm.ascent + fm.descent) / 2f;
+            }
+            if (showDrawerLabel && entry != null
+                    && entry.label != null && getWidth() > 0) {
+                dotPaint.setTypeface(Typeface.DEFAULT);
+                drawLabelWidth = getWidth();
+                float maxW = Math.max(dpInternal(40),
+                        getWidth() - dp6);
+                int fit = dotPaint.breakText(entry.label, true,
+                        maxW, null);
+                if (fit >= entry.label.length()) {
+                    drawLabel = entry.label;
+                } else {
+                    // Sisakan ruang elipsis, sama tampilan lama.
+                    int fit2 = dotPaint.breakText(entry.label, true,
+                            Math.max(0f, maxW
+                                    - dotPaint.measureText("…")), null);
+                    drawLabel = entry.label.substring(0,
+                            Math.max(1, fit2)) + "…";
+                }
+            }
+        }
+
+        @Override protected void onSizeChanged(int w, int h,
+                int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w != oldw) computeDrawMetrics();
+        }
 
         void bind(AppEntry e, int sizeDp) {
             entry = e;
@@ -7547,9 +7643,13 @@ public class MainActivity extends Activity
             newAppDot = e.newApp && prefInternal("newAppDot", true);
             bulkSelected = drawerController != null
                     && drawerController.isBulkSelected(e.key);
-            setContentDescription(e.label
+            String desc = e.label
                     + (newAppDot ? ", aplikasi baru" : "")
-                    + (bulkSelected ? ", dipilih" : ""));
+                    + (bulkSelected ? ", dipilih" : "");
+            if (!desc.equals(lastContentDesc)) {
+                lastContentDesc = desc;
+                setContentDescription(desc);
+            }
             cachedIcon = null;
             placeholderRequested = false;
             cachedGen = -1;
@@ -7561,7 +7661,8 @@ public class MainActivity extends Activity
             setScaleX(1f);
             setScaleY(1f);
             sizePx = dpInternal(sizeDp);
-            topPx = dpInternal(6);
+            topPx = dp6;
+            computeDrawMetrics();
             invalidate();
         }
 
@@ -7575,7 +7676,7 @@ public class MainActivity extends Activity
             if (entry == null) return;
             int size = sizePx > 0 ? sizePx : dpInternal(iconSizeDp);
             int left = (getWidth() - size) / 2;
-            int top = topPx > 0 ? topPx : dpInternal(6);
+            int top = topPx > 0 ? topPx : dp6;
             iconRect.set(left, top, left + size, top + size);
             // Bitmap di-cache di sel: onDraw scroll tidak lagi lookup
             // LruCache sinkron per sel per frame. Gen berubah saat
@@ -7602,90 +7703,67 @@ public class MainActivity extends Activity
                 // notifikasi kanan-atas, titik baru kiri-atas).
                 // Paint yang sudah ada, tanpa alokasi di onDraw.
                 dotStroke.setStyle(Paint.Style.STROKE);
-                dotStroke.setStrokeWidth(dpInternal(3));
+                dotStroke.setStrokeWidth(dp3);
                 dotStroke.setColor(badgeColor);
                 canvas.drawCircle(left + size / 2f, top + size / 2f,
-                        size / 2f + dpInternal(2), dotStroke);
+                        size / 2f + dp2, dotStroke);
                 dotStroke.setStyle(Paint.Style.FILL);
                 // Centang utuh di dalam sel (v1.70): pusat
                 // digeser masuk sejauh radius, dijepit ke batas
                 // sel supaya tidak terpotong tepi/kolom sebelah.
-                float cr = dpInternal(10);
-                float ccx = Math.min(left + size - dpInternal(7),
-                        getWidth() - cr - dpInternal(2));
-                float ccy = Math.min(top + size - dpInternal(7),
-                        getHeight() - cr - dpInternal(2));
+                float cr = dp10;
+                float ccx = Math.min(left + size - dp7,
+                        getWidth() - cr - dp2);
+                float ccy = Math.min(top + size - dp7,
+                        getHeight() - cr - dp2);
                 badgeBg.setColor(badgeColor);
                 canvas.drawCircle(ccx, ccy, cr, badgeBg);
                 dotPaint.setStyle(Paint.Style.STROKE);
-                dotPaint.setStrokeWidth(dpInternal(2));
+                dotPaint.setStrokeWidth(dp2);
                 dotPaint.setStrokeCap(Paint.Cap.ROUND);
                 dotPaint.setColor(Color.rgb(30, 41, 59));
-                canvas.drawLine(ccx - dpInternal(5), ccy,
-                        ccx - dpInternal(1), ccy + dpInternal(4),
-                        dotPaint);
+                canvas.drawLine(ccx - dp5, ccy,
+                        ccx - dpInternal(1), ccy + dp4, dotPaint);
                 canvas.drawLine(ccx - dpInternal(1),
-                        ccy + dpInternal(4), ccx + dpInternal(6),
-                        ccy - dpInternal(4), dotPaint);
+                        ccy + dp4, ccx + dp6, ccy - dp4, dotPaint);
                 dotPaint.setStyle(Paint.Style.FILL);
             }
             if (newAppDot) {
                 // Titik aksen kecil kiri-atas ikon (badge notifikasi
                 // di kanan-atas, jadi tidak bertumpuk). Tanpa alokasi.
-                float r = dpInternal(5);
-                float cx = left + dpInternal(2);
-                float cy = top + dpInternal(2);
+                float r = dp5;
+                float cx = left + dp2;
+                float cy = top + dp2;
                 dotStroke.setColor(Color.rgb(19, 47, 53));
-                canvas.drawCircle(cx, cy, r + dpInternal(2), dotStroke);
+                canvas.drawCircle(cx, cy, r + dp2, dotStroke);
                 badgeBg.setColor(badgeColor);
                 canvas.drawCircle(cx, cy, r, badgeBg);
             }
-            if (showDrawerLabel && entry.label != null) {
+            if (showDrawerLabel && drawLabel != null) {
                 dotPaint.setColor(Color.WHITE);
-                dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT);
-                dotPaint.setTextAlign(Paint.Align.CENTER);
-                if (drawLabel == null
-                        || drawLabelWidth != getWidth()) {
-                    drawLabelWidth = getWidth();
-                    String name = entry.label;
-                    float maxW = Math.max(dpInternal(40),
-                            getWidth() - dpInternal(6));
-                    while (name.length() > 1
-                            && dotPaint.measureText(name) > maxW) {
-                        name = name.substring(0, name.length() - 1);
-                    }
-                    drawLabel = name.equals(entry.label)
-                            ? name : name + "…";
-                }
                 canvas.drawText(drawLabel, getWidth() / 2f,
-                        top + size + dpInternal(20), dotPaint);
+                        top + size + dp20, dotPaint);
             }
-            int count = badgeCount;
-            if (count > 0) {
+            if (badgeCount > 0) {
                 // Badge angka seperti Lawnchair, di semua aplikasi.
-                String label = badgeLabel;
                 dotPaint.setColor(Color.rgb(30, 41, 59));
-                dotPaint.setTextSize(dpInternal(11));
                 dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
-                dotPaint.setTextAlign(Paint.Align.CENTER);
-                float textW = dotPaint.measureText(label);
-                float badgeH = dpInternal(badgeStyle == 1 ? 14 : 20);
-                float badgeW = Math.max(badgeH, textW + dpInternal(10));
-                float right = left + size + dpInternal(4);
-                float badgeTop = top - dpInternal(2);
+                float right = left + size + dp4;
+                float badgeTop = top - dp2;
                 badgeRect.set(right - badgeW, badgeTop,
                         right, badgeTop + badgeH);
-                RectF badge = badgeRect;
                 dotStroke.setColor(Color.rgb(19, 47, 53));
-                badgeStrokeRect.set(badge.left - dpInternal(2), badge.top - dpInternal(2),
-                        badge.right + dpInternal(2), badge.bottom + dpInternal(2));
-                canvas.drawRoundRect(badgeStrokeRect, dpInternal(999), dpInternal(999), dotStroke);
+                badgeStrokeRect.set(badgeRect.left - dp2,
+                        badgeRect.top - dp2, badgeRect.right + dp2,
+                        badgeRect.bottom + dp2);
+                canvas.drawRoundRect(badgeStrokeRect, dp999, dp999,
+                        dotStroke);
                 badgeBg.setColor(badgeColor);
-                canvas.drawRoundRect(badge, dpInternal(999), dpInternal(999), badgeBg);
-                dotPaint.getFontMetrics(fm);
-                float baseline = badge.centerY() - (fm.ascent + fm.descent) / 2f;
-                canvas.drawText(label, badge.centerX(), baseline, dotPaint);
+                canvas.drawRoundRect(badgeRect, dp999, dp999, badgeBg);
+                canvas.drawText(badgeLabel, badgeRect.centerX(),
+                        badgeRect.centerY() + badgeBaselineOff2,
+                        dotPaint);
             }
         }
     }

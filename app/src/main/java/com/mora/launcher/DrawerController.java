@@ -86,6 +86,8 @@ final class DrawerController {
         java.util.Map<String, Integer> launchCounts();
         List<String> frequentKeys(int limit);
         List<MainActivity.AppEntry> entriesFor(Set<String> keys);
+        void prefetchDrawerIcons(int first, int visible, int total,
+                int direction);
         View makeIconCell(MainActivity.AppEntry e, int sizeDp);
         BaseAdapter createDrawerAdapter(List<MainActivity.AppEntry> items);
         void configureDrawerAdapter(int iconSizeDp);
@@ -114,7 +116,10 @@ final class DrawerController {
     private LinearLayout historyBox;
     private int localSearchToken = 0;
     private final Runnable localSearchRunnable = this::fetchLocalSearch;
-    void destroy() { searchExecutor.shutdownNow(); }
+    void destroy() {
+        host.handler().removeCallbacks(filterRunnable);
+        searchExecutor.shutdownNow();
+    }
 
     private final ExecutorService searchExecutor =
             Executors.newSingleThreadExecutor(r -> {
@@ -134,6 +139,10 @@ final class DrawerController {
     private BaseAdapter drawerAdapter;
     private boolean drawerOpen = false;
     private boolean filterDirty = true;
+    // v1.96: filter aplikasi digabung 56ms selama mengetik;
+    // applyFilter penuh per ketikan berebut frame dengan IME.
+    private final Runnable filterRunnable = () -> applyFilter();
+    private int lastFirstVisible = 0;
     private boolean searchWasEmpty = true;
     private boolean drawerDragging = false;
     private boolean drawerDragWasOpen = false;
@@ -387,7 +396,14 @@ final class DrawerController {
         searchBox.setSelectAllOnFocus(true);
         searchBox.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { filterDirty = true; applyFilter(); }
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                filterDirty = true;
+                host.handler().removeCallbacks(filterRunnable);
+                // Hapus sampai kosong langsung terasa; mengetik
+                // digabung supaya skor/sort tidak per ketikan.
+                if (s == null || s.length() == 0) applyFilter();
+                else host.handler().postDelayed(filterRunnable, 56);
+            }
             public void afterTextChanged(Editable s) { }
         });
         // N5: riwayat tampil saat kolom pencarian aktif+kosong.
@@ -397,6 +413,8 @@ final class DrawerController {
             // Mode pilih banyak: Enter tidak meluncurkan aplikasi.
             if (bulkMode) return true;
             String q = searchBox.getText().toString().trim();
+            host.handler().removeCallbacks(filterRunnable);
+            if (filterDirty) applyFilter();
             if (!host.filtered().isEmpty()) host.launch(host.filtered().get(0), v);
             else if (!q.isEmpty()) openWebQuery(q);
             return true;
@@ -533,6 +551,16 @@ final class DrawerController {
                     public void onScroll(android.widget.AbsListView view,
                             int firstVisible, int visible, int total) {
                         syncDrawerHeader(firstVisible);
+                        // v1.96: ikon dua baris berikutnya dimuat
+                        // sebelum selnya masuk layar, placeholder
+                        // saat scroll cepat berkurang.
+                        if (firstVisible != lastFirstVisible) {
+                            int dir = firstVisible > lastFirstVisible
+                                    ? 1 : -1;
+                            lastFirstVisible = firstVisible;
+                            host.prefetchDrawerIcons(firstVisible,
+                                    visible, total, dir);
+                        }
                     }
                 });
         // Grid + scrubber overlay dalam satu FrameLayout setinggi
@@ -656,6 +684,7 @@ final class DrawerController {
     }
 
     void applyFilter() {
+        host.handler().removeCallbacks(filterRunnable);
         Trace.beginSection("Mora applyFilter");
         try {
             applyFilterTraced();
