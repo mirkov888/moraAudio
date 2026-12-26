@@ -36,7 +36,8 @@ public class FramePerfMeterTest {
         m.recordNs(16_700_000L);
         assertEquals(3, m.frames());
         assertEquals(1, m.jank8());
-        assertTrue(m.summary().contains("target 120fps"));
+        assertTrue(m.summary().contains("<=8,3ms (target 120fps): 2 (66.7%)"));
+        assertTrue(m.summary().contains("p95 target <=8,3ms:"));
     }
 
     @Test public void resetMengosongkan() {

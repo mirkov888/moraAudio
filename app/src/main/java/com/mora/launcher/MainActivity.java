@@ -276,6 +276,14 @@ public class MainActivity extends Activity
             INTERP_STD = new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f);
     private static final android.view.animation.Interpolator
             INTERP_IN = new android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f);
+    // v3.0: decelerate juga dipakai ulang, bukan alokasi
+    // tiap animasi menu/folder/intro.
+    private static final android.view.animation.Interpolator
+            INTERP_DECEL = new DecelerateInterpolator();
+    private static final android.view.animation.Interpolator
+            INTERP_DECEL_15 = new DecelerateInterpolator(1.5f);
+    private static final android.view.animation.Interpolator
+            INTERP_DECEL_16 = new DecelerateInterpolator(1.6f);
     private boolean canvasRebuildDeferred = false;
     private boolean dockRebindDeferred = false;
     private int homePage = 0; // 0-based, maks homePages()-1 (1..8)
@@ -887,6 +895,10 @@ public class MainActivity extends Activity
     // di 120Hz sweet2.
     private float cachedDensity = 0f;
     private java.lang.reflect.Method setFrameRateMethod;
+    // v3.0: nilai refresh terakhir yang sudah diterapkan;
+    // resume berulang tidak lagi setAttributes/setFrameRate
+    // (relayout window) bila tidak ada yang berubah.
+    private int appliedRefreshKey = Integer.MIN_VALUE;
     private int dpInternal(float v) {
         if (cachedDensity == 0f) {
             cachedDensity = getResources()
@@ -1014,7 +1026,7 @@ public class MainActivity extends Activity
         v.setTranslationY(dpInternal(fromY));
         v.animate().alpha(1f).translationY(0f)
                 .setStartDelay(delay).setDuration(520)
-                .setInterpolator(new DecelerateInterpolator(1.6f)).start();
+                .setInterpolator(INTERP_DECEL_16).start();
     }
 
     /** Rekreasi native preview intro: ikon anime + ring/glow,
@@ -1060,7 +1072,7 @@ public class MainActivity extends Activity
                     .translationY(-dpInternal(10 + random.nextInt(18)))
                     .setStartDelay(random.nextInt(900))
                     .setDuration(1600 + random.nextInt(900))
-                    .setInterpolator(new DecelerateInterpolator())
+                    .setInterpolator(INTERP_DECEL)
                     .start();
         }
 
@@ -1161,10 +1173,10 @@ public class MainActivity extends Activity
             dots.addView(dot, lp);
             dot.animate().translationY(-dpInternal(7)).setStartDelay(500 + i * 160L)
                     .setDuration(420)
-                    .setInterpolator(new DecelerateInterpolator())
+                    .setInterpolator(INTERP_DECEL)
                     .withEndAction(() -> dot.animate().translationY(0f)
                             .setDuration(420)
-                            .setInterpolator(new DecelerateInterpolator())
+                            .setInterpolator(INTERP_DECEL)
                             .start())
                     .start();
         }
@@ -1186,12 +1198,12 @@ public class MainActivity extends Activity
         ring.setScaleY(0.82f);
         ring.animate().scaleX(1.18f).scaleY(1.18f).alpha(0f)
                 .setStartDelay(220).setDuration(1250)
-                .setInterpolator(new DecelerateInterpolator()).start();
+                .setInterpolator(INTERP_DECEL).start();
         glow.setScaleX(0.8f);
         glow.setScaleY(0.8f);
         glow.animate().scaleX(1.08f).scaleY(1.08f).alpha(0.45f)
                 .setStartDelay(120).setDuration(1100)
-                .setInterpolator(new DecelerateInterpolator()).start();
+                .setInterpolator(INTERP_DECEL).start();
         introEnter(title, 420, 22);
         introEnter(subtitle, 540, 18);
         introEnter(divider, 660, 12);
@@ -1227,11 +1239,11 @@ public class MainActivity extends Activity
         if (home != null) {
             home.animate().alpha(1f).scaleX(1f).scaleY(1f)
                     .setDuration(skipped ? 220 : 460)
-                    .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+                    .setInterpolator(INTERP_DECEL_15).start();
         }
         overlay.animate().alpha(0f).scaleX(1.035f).scaleY(1.035f)
                 .setDuration(skipped ? 200 : 440)
-                .setInterpolator(new DecelerateInterpolator(1.5f))
+                .setInterpolator(INTERP_DECEL_15)
                 .withEndAction(() -> {
                     cancelIntroAnimations(overlay);
                     if (overlay.getParent() instanceof ViewGroup) {
@@ -1388,23 +1400,27 @@ public class MainActivity extends Activity
     private void applyRefreshRateInternal() {
         try {
             Window w = getWindow();
-            WindowManager.LayoutParams lp = w.getAttributes();
-            if (prefs.getBoolean("hz120", true)) {
-                lp.preferredRefreshRate = 120f;
+            boolean want120 = prefs.getBoolean("hz120", true);
+            int modeId = 0;
+            if (want120) {
                 Display display = getWindowManager().getDefaultDisplay();
                 Display.Mode current = display.getMode();
+                float bestRate = 118.9f;
                 for (Display.Mode m : display.getSupportedModes()) {
                     if (m.getPhysicalWidth() == current.getPhysicalWidth()
                             && m.getPhysicalHeight() == current.getPhysicalHeight()
-                            && m.getRefreshRate() >= 119f) {
-                        lp.preferredDisplayModeId = m.getModeId();
-                        break;
+                            && m.getRefreshRate() > bestRate) {
+                        bestRate = m.getRefreshRate();
+                        modeId = m.getModeId();
                     }
                 }
-            } else {
-                lp.preferredRefreshRate = 0f;
-                lp.preferredDisplayModeId = 0;
             }
+            int refreshKey = (want120 ? 1 : 0) * 100000 + modeId;
+            if (refreshKey == appliedRefreshKey) return;
+            appliedRefreshKey = refreshKey;
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.preferredRefreshRate = want120 ? 120f : 0f;
+            lp.preferredDisplayModeId = modeId;
             w.setAttributes(lp);
             try {
                 // API 35+: minta frame rate 120 eksplisit ke
@@ -1416,7 +1432,7 @@ public class MainActivity extends Activity
                                     float.class, int.class);
                 }
                 setFrameRateMethod.invoke(w.getDecorView(),
-                        prefs.getBoolean("hz120", true) ? 120f : 60f, 1);
+                        want120 ? 120f : 60f, 1);
             } catch (Exception ignored) { }
         } catch (Exception ignored) { }
     }
@@ -2369,7 +2385,23 @@ public class MainActivity extends Activity
 
     private void applyFrostedMonetCards(boolean rebuild) {
         boolean on = frostedOn();
-        frostedPalette = on ? FrostedMonet.from(this, glassStyle(), prefs) : null;
+        FrostedMonet.Palette next = on
+                ? FrostedMonet.from(this, glassStyle(), prefs) : null;
+        // v3.0: resume dengan gaya solid/kaca gelap dan
+        // palet sama tidak membuat ulang drawable semua
+        // kartu (frame pertama sesudah Home lebih ringan).
+        // Gaya frosted/monet tetap rebuild: backdrop
+        // wallpaper bisa berubah saat background.
+        if (!rebuild && on && next != null
+                && next.sameAs(frostedPalette)
+                && (FrostedMonet.solidStyle(next.style)
+                        || next.style
+                                == FrostedMonet.STYLE_GLASS_DARK)
+                && glanceView != null
+                && glanceView.getBackground() != null) {
+            return;
+        }
+        frostedPalette = next;
         if (glanceView != null) {
             if (on) {
                 glanceView.setBackground(
@@ -5336,8 +5368,7 @@ public class MainActivity extends Activity
                     homeCanvas.setTranslationX(dir * dpInternal(46));
                     homeCanvas.animate().alpha(1f).translationX(0f)
                             .setDuration(210)
-                            .setInterpolator(new PathInterpolator(
-                                    0.05f, 0.7f, 0.1f, 1f))
+                            .setInterpolator(INTERP_SMOOTH)
                             .withEndAction(() -> {
                                 pageAnimating = false;
                                 homeCanvas.setLayerType(
@@ -7013,8 +7044,7 @@ public class MainActivity extends Activity
                 cell.setTranslationY(old[1] - lp.topMargin);
                 cell.animate().translationX(0f).translationY(0f)
                         .setDuration(280)
-                        .setInterpolator(new PathInterpolator(
-                                0.05f, 0.7f, 0.1f, 1f))
+                        .setInterpolator(INTERP_SMOOTH)
                         .start();
             }
         }
@@ -7079,8 +7109,7 @@ public class MainActivity extends Activity
                 cell.setTranslationY(old[1] - lp.topMargin);
                 cell.animate().translationX(0f).translationY(0f)
                         .setDuration(280)
-                        .setInterpolator(new PathInterpolator(
-                                0.05f, 0.7f, 0.1f, 1f))
+                        .setInterpolator(INTERP_SMOOTH)
                         .start();
             }
         }
@@ -7355,8 +7384,7 @@ public class MainActivity extends Activity
             cell.setElevation(0f);
             cell.animate().alpha(1f).scaleX(1f).scaleY(1f)
                     .setDuration(170)
-                    .setInterpolator(new PathInterpolator(
-                            0.05f, 0.7f, 0.1f, 1f))
+                    .setInterpolator(INTERP_SMOOTH)
                     .withEndAction(() -> cell.setLayerType(
                             View.LAYER_TYPE_NONE, null))
                     .start();
@@ -7463,8 +7491,7 @@ public class MainActivity extends Activity
                         cell.setElevation(0f);
                         cell.animate().scaleX(1f).scaleY(1f)
                                 .setDuration(170)
-                                .setInterpolator(new PathInterpolator(
-                                        0.05f, 0.7f, 0.1f, 1f))
+                                .setInterpolator(INTERP_SMOOTH)
                                 .withEndAction(() -> cell.setLayerType(
                                         View.LAYER_TYPE_NONE, null))
                                 .start();
@@ -10143,8 +10170,7 @@ public class MainActivity extends Activity
             cell.setElevation(0f);
             cell.animate().alpha(1f).scaleX(1f).scaleY(1f)
                     .setDuration(170)
-                    .setInterpolator(new PathInterpolator(
-                            0.05f, 0.7f, 0.1f, 1f))
+                    .setInterpolator(INTERP_SMOOTH)
                     .withEndAction(() -> cell.setLayerType(
                             View.LAYER_TYPE_NONE, null))
                     .start();
@@ -10244,8 +10270,7 @@ public class MainActivity extends Activity
                         cell.setElevation(0f);
                         cell.animate().scaleX(1f).scaleY(1f)
                                 .setDuration(170)
-                                .setInterpolator(new PathInterpolator(
-                                        0.05f, 0.7f, 0.1f, 1f))
+                                .setInterpolator(INTERP_SMOOTH)
                                 .withEndAction(() -> cell.setLayerType(
                                         View.LAYER_TYPE_NONE, null))
                                 .start();
@@ -10333,8 +10358,7 @@ public class MainActivity extends Activity
             cell.setElevation(0f);
             cell.animate().alpha(1f).scaleX(1f).scaleY(1f)
                     .setDuration(170)
-                    .setInterpolator(new PathInterpolator(
-                            0.05f, 0.7f, 0.1f, 1f))
+                    .setInterpolator(INTERP_SMOOTH)
                     .withEndAction(() -> cell.setLayerType(
                             View.LAYER_TYPE_NONE, null))
                     .start();
@@ -10434,8 +10458,7 @@ public class MainActivity extends Activity
                         cell.setElevation(0f);
                         cell.animate().scaleX(1f).scaleY(1f)
                                 .setDuration(170)
-                                .setInterpolator(new PathInterpolator(
-                                        0.05f, 0.7f, 0.1f, 1f))
+                                .setInterpolator(INTERP_SMOOTH)
                                 .withEndAction(() -> cell.setLayerType(
                                         View.LAYER_TYPE_NONE, null))
                                 .start();
@@ -10794,8 +10817,7 @@ public class MainActivity extends Activity
             cell.performHapticFeedback(
                     android.view.HapticFeedbackConstants.LONG_PRESS);
             cell.animate().scaleX(1.12f).scaleY(1.12f).setDuration(150)
-                    .setInterpolator(new PathInterpolator(
-                            0.05f, 0.7f, 0.1f, 1f)).start();
+                    .setInterpolator(INTERP_SMOOTH).start();
             if (cell.getParent() != null) {
                 cell.getParent().requestDisallowInterceptTouchEvent(true);
             }
@@ -10812,8 +10834,7 @@ public class MainActivity extends Activity
                     external[0] = false;
                     cell.animate().scaleX(0.93f).scaleY(0.93f)
                             .setDuration(90)
-                            .setInterpolator(new PathInterpolator(
-                                    0.2f, 0f, 0f, 1f)).start();
+                            .setInterpolator(INTERP_STD).start();
                     // Mode pilih banyak (T.3): tekan lama tidak
                     // membuka menu/drag, ketuk menandai.
                     if (!drawerController.isBulkMode()) {
@@ -10951,8 +10972,7 @@ public class MainActivity extends Activity
         externalDragOverlay.addView(zones, zonesLp);
         zones.setTranslationY(-dpInternal(18));
         zones.animate().translationY(0f).setDuration(210)
-                .setInterpolator(new PathInterpolator(
-                        0.05f, 0.7f, 0.1f, 1f)).start();
+                .setInterpolator(INTERP_SMOOTH).start();
 
         externalDragIcon = new ImageView(this);
         externalDragIcon.setImageBitmap(iconFor(e));
@@ -10968,8 +10988,7 @@ public class MainActivity extends Activity
             home.animate().cancel();
             home.animate().scaleX(0.9f).scaleY(0.9f).alpha(0.92f)
                     .setDuration(210)
-                    .setInterpolator(new PathInterpolator(
-                            0.05f, 0.7f, 0.1f, 1f)).start();
+                    .setInterpolator(INTERP_SMOOTH).start();
         }
         updateExternalDrag(rawX, rawY);
     }
@@ -11053,8 +11072,7 @@ public class MainActivity extends Activity
             home.animate().cancel();
             home.animate().scaleX(1f).scaleY(1f).alpha(1f)
                     .setDuration(190)
-                    .setInterpolator(new PathInterpolator(
-                            0.05f, 0.7f, 0.1f, 1f))
+                    .setInterpolator(INTERP_SMOOTH)
                     .withEndAction(() -> home.setLayerType(
                             View.LAYER_TYPE_NONE, null))
                     .start();
@@ -12453,10 +12471,10 @@ public class MainActivity extends Activity
         // Wallpaper/tema sistem bisa berubah saat background:
         // palet Monet dibaca ulang hanya bila toggle menyala.
         if (frostedOn()) {
-            // v2.8: cache palet/drawable lama dibuang,
-            // kartu home dibuat ulang tiap resume.
-            frostedPalette = null;
-            applyFrostedMonetCards(true);
+            // v3.0: palet dibaca ulang, drawable hanya
+            // dibuat ulang bila palet/gaya berubah
+            // (frosted/monet selalu, backdrop wallpaper).
+            applyFrostedMonetCards(false);
         }
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.

@@ -114,6 +114,17 @@ final class GlanceMediaCard {
         private final android.graphics.Path wavePath =
                 new android.graphics.Path();
         private float fraction = 0f;
+        // v3.0: metrik dp di-cache di onSizeChanged, onDraw
+        // tidak lagi host.dp()/sinus rapat 2px tiap tick.
+        private float ampPx, wavelengthPx, strokePx, dotPx;
+        @Override protected void onSizeChanged(int w, int h,
+                int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            ampPx = Math.min(host.dp(3), h * 0.32f);
+            wavelengthPx = host.dp(18);
+            strokePx = host.dp(3);
+            dotPx = host.dp(3);
+        }
         WavyProgressView(android.content.Context c) {
             super(c);
             wavePaint.setStyle(Paint.Style.STROKE);
@@ -131,10 +142,10 @@ final class GlanceMediaCard {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
             float cy = h / 2f;
-            float amp = Math.min(host.dp(3), h * 0.32f);
-            float wavelength = host.dp(18);
+            float amp = ampPx;
+            float wavelength = wavelengthPx;
             FrostedMonet.Palette p = host.frostedPalette();
-            wavePaint.setStrokeWidth(host.dp(3));
+            wavePaint.setStrokeWidth(strokePx);
             wavePaint.setColor(p != null
                     ? FrostedMonet.withAlpha(p.text, 70)
                     : Color.argb(70, 255, 255, 255));
@@ -142,16 +153,19 @@ final class GlanceMediaCard {
             float end = w * fraction;
             if (end <= 0) return;
             wavePath.reset();
-            for (float x = 0; x <= end; x += 2f) {
+            float step = Math.max(2f, wavelength / 12f);
+            for (float x = 0; x <= end; x += step) {
                 float y = cy + (float) Math.sin(
                         x / wavelength * Math.PI * 2.0) * amp;
                 if (x == 0) wavePath.moveTo(x, y);
                 else wavePath.lineTo(x, y);
             }
+            wavePath.lineTo(end, cy + (float) Math.sin(
+                    end / wavelength * Math.PI * 2.0) * amp);
             wavePaint.setColor(host.mediaAccentColor());
             c.drawPath(wavePath, wavePaint);
             wavePaint.setStyle(Paint.Style.FILL);
-            c.drawCircle(end, cy, host.dp(3), wavePaint);
+            c.drawCircle(end, cy, dotPx, wavePaint);
             wavePaint.setStyle(Paint.Style.STROKE);
         }
     }
@@ -164,6 +178,8 @@ final class GlanceMediaCard {
             muteBtn, openBtn;
     private boolean expanded = false;
     private ValueAnimator expandAnimator;
+    private final DecelerateInterpolator DECELERATE =
+            new DecelerateInterpolator();
     private boolean seekDragging = false;
     // Mode shuffle/repeat tidak terbaca dari framework
     // MediaController (hanya MediaControllerCompat); ikon
@@ -1157,7 +1173,7 @@ final class GlanceMediaCard {
         expandAnimator = ValueAnimator.ofInt(startH,
                 expanded ? targetH : 0);
         expandAnimator.setDuration(260);
-        expandAnimator.setInterpolator(new DecelerateInterpolator());
+        expandAnimator.setInterpolator(DECELERATE);
         expandAnimator.addUpdateListener(anim -> {
             int h = (Integer) anim.getAnimatedValue();
             extraRow.getLayoutParams().height = h;

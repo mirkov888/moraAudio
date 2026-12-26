@@ -1,3 +1,25 @@
+## v3.0
+- Poles smooth 120fps tanpa merubah tampilan:
+  Dark biasa/Kaca Gelap v1.97/Kartu Pastel/drawer
+  hitam/menu simple/SF Pro persis v2.9. Hanya
+  performa: interpolator animasi dipakai ulang
+  (path/decelerate, bukan alokasi tiap animasi
+  menu/folder/intro/bubble), header drawer hanya
+  transform/visibility bila berubah per onScroll,
+  scrolling cache bitmap grid drawer mati (HW accel
+  sudah menggambar), wavy progress media metrik dp
+  di-cache dan langkah sinus lebih jarang dengan
+  titik akhir persis, refresh rate 120Hz memilih
+  mode tertinggi >=119Hz resolusi sama dan hanya
+  diterapkan bila berubah (resume tidak relayout
+  window), resume gaya solid/kaca gelap dengan
+  palet sama tidak membuat ulang drawable kartu.
+- Alat ukur frame: ringkasan kini menampilkan
+  frame <=8,3ms (target 120fps) jumlah + persen
+  dan status p95 target <=8,3ms tercapai/belum.
+  Target belum diklaim tercapai sebelum data HP.
+- Tanpa pref/fitur/tampilan baru. Belum diuji di HP.
+
 ## v2.9
 - User: "bikin jadi dark mode biasa aja deh".
   Default semua permukaan kartu cuaca/media/search/

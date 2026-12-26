@@ -306,6 +306,20 @@ final class FrostedMonet {
             this.style = clampStyle(style);
             this.source = source;
         }
+
+        /** v3.0: palet sama persis (gaya + warna kunci),
+         *  drawable kartu resume tidak perlu dibuat ulang. */
+        boolean sameAs(Palette o) {
+            return o != null && style == o.style
+                    && dark == o.dark
+                    && tintTop == o.tintTop
+                    && tintBottom == o.tintBottom
+                    && text == o.text && subText == o.subText
+                    && accent == o.accent && border == o.border
+                    && surfaceContainer == o.surfaceContainer
+                    && surfaceHigh == o.surfaceHigh
+                    && primaryContainer == o.primaryContainer;
+        }
     }
 
     // Indeks peran Material 3 (urutan array peran).

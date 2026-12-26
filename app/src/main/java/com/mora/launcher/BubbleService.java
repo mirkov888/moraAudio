@@ -134,6 +134,10 @@ public class BubbleService extends Service {
     private FrameLayout stackView;
     private WindowManager.LayoutParams stackLp;
     private android.animation.ValueAnimator stackAnimator;
+    private static final android.view.animation.Interpolator
+            DECELERATE = new android.view.animation.DecelerateInterpolator();
+    private static final android.view.animation.Interpolator
+            DECELERATE_16 = new android.view.animation.DecelerateInterpolator(1.6f);
     private float dismissScaleTarget = 1f;
     private View outlineView;
     private WindowManager.LayoutParams outlineLp;

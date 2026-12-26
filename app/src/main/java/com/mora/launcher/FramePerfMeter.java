@@ -98,15 +98,21 @@ final class FramePerfMeter implements Choreographer.FrameCallback {
                     + "kembali ke beranda, scroll drawer 20 detik, "
                     + "lalu buka Statistik lagi.";
         }
+        long within120 = frames - jank8;
+        int p95 = percentile(95);
         return "Frame: " + frames
-                + " · >8,3ms (target 120fps): " + jank8
+                + " · <=8,3ms (target 120fps): " + within120
+                + " (" + pctText(within120) + ")"
+                + " · >8,3ms: " + jank8
                 + " (" + pctText(jank8) + ")"
+                + " · p95 target <=8,3ms: "
+                + (p95 <= 8 ? "tercapai" : "belum")
                 + " · jank >16ms: " + jank16
                 + " (" + pctText(jank16) + ")"
                 + " · >32ms: " + jank32
                 + " (" + pctText(jank32) + ")"
                 + " · p50 " + percentile(50) + "ms"
-                + " · p95 " + percentile(95) + "ms"
+                + " · p95 " + p95 + "ms"
                 + " · p99 " + percentile(99) + "ms";
     }
 

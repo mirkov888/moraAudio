@@ -572,6 +572,10 @@ final class DrawerController {
         drawerGrid.setVerticalScrollBarEnabled(false);
         drawerGrid.setHorizontalScrollBarEnabled(false);
         drawerGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // v3.0: hardware acceleration sudah menggambar grid;
+        // scrolling cache bitmap lama hanya menambah memori
+        // dan kerja salin saat fling 120Hz.
+        drawerGrid.setScrollingCacheEnabled(false);
         drawerGrid.setNestedScrollingEnabled(false);
         drawerGrid.setClipToPadding(false);
         // Perkiraan awal tinggi header; listener layout header
@@ -950,9 +954,15 @@ final class DrawerController {
                         drawerGrid.getNumColumns()),
                 first.getTop(), drawerGrid.getPaddingTop(),
                 rowPitch, headerH);
-        drawerHeader.setTranslationY(ty);
-        drawerHeader.setVisibility(ty <= -headerH
-                ? View.INVISIBLE : View.VISIBLE);
+        // v3.0: onScroll bisa terpanggil beberapa kali per
+        // frame; transform/visibility hanya bila berubah.
+        if (Math.abs(drawerHeader.getTranslationY() - ty) > 0.01f) {
+            drawerHeader.setTranslationY(ty);
+        }
+        int vis = ty <= -headerH ? View.INVISIBLE : View.VISIBLE;
+        if (drawerHeader.getVisibility() != vis) {
+            drawerHeader.setVisibility(vis);
+        }
     }
 
     private void scrollDrawerTop() {
