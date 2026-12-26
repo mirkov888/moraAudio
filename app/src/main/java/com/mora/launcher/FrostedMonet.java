@@ -21,7 +21,8 @@ import android.os.Build;
 import android.view.View;
 
 /**
- * Glass frosted Monet (v1.98, diperkuat v1.99): semua
+ * Glass frosted Monet (v1.98, v1.99, dirombak v2.0):
+ * semua
  * permukaan yang memang glass/transparan di launcher
  * (kartu cuaca, media, search home, dock, bar Fennec,
  * folder, menu, kartu Settings/Statistik, drawer
@@ -29,25 +30,35 @@ import android.view.View;
  * Permukaan solid (Kartu Pastel jam, drawer hitam, ikon)
  * tidak diubah.
  *
- * v1.98 tidak terlihat di HP: toggle default mati dan
- * tint neutral gelap alpha 128-150 menutup wallpaper,
- * tanpa blur latar di beranda (blur sistem hanya saat
- * drawer/menu). v1.99: default nyala (kunci pref hanya
- * ditulis saat user menyentuh toggle, jadi instalasi
- * lama yang belum pernah menyentuhnya langsung frosted;
- * yang sengaja mematikan tetap dihormati), tint Monet
- * terang jauh lebih transparan, highlight specular
- * atas/kiri, border terang, dan backdrop blur nyata:
- * salinan wallpaper statis diburamkan sekali (downscale
- * + box blur + saturasi naik), di-cache, lalu digambar
- * di dalam mask radius kartu dengan offset posisi kartu
- * di layar. Blur tidak dihitung ulang per frame/scroll/
- * tick media; cache dibuang hanya bila warna wallpaper
- * atau ukuran layar berubah. Wallpaper live / izin foto
- * belum diberikan / API lama = fallback translucency
- * kuat + specular (wallpaper tetap tembus terlihat),
- * tanpa meminta izin baru. RenderEffect tidak dipasang
- * ke kartu karena itu memburamkan isi kartu sendiri.
+ * v1.98 tidak terlihat (toggle default mati, tint
+ * gelap pekat). v1.99 kebablasan sebaliknya: tint
+ * alpha 54-72 terlalu bening, wallpaper wajah tembus
+ * tajam, teks sulit dibaca, dan highlight specular
+ * gradasi + busur elips di dalam kartu terlihat
+ * seperti goresan kaca retak (screenshot user
+ * 2026-12-26: "jelek aku pengen fosted bukan gini").
+ * v2.0 frosted beneran ala vibrancy: specular elips/
+ * arc/garis melengkung DIHAPUS total (highlight hanya
+ * garis lurus 1px di tepi atas), backdrop blur jauh
+ * lebih kuat dan milky (downscale 1/10 + box blur
+ * radius besar tiga lintasan), tint Monet gelap alpha
+ * sedang-besar sehingga permukaan kaca buram susu,
+ * wallpaper hanya warna/bentuk samar, scrim adaptif
+ * merata di seluruh kartu untuk kontras teks putih.
+ * Intensitas Kuat = blur+tint frosted paling terasa
+ * (paling milky), BUKAN paling bening. Popup/menu/
+ * folder memakai alphaScale besar sehingga jauh lebih
+ * opaque: teks belakang tidak terbaca menembus.
+ * Default nyala (kunci pref hanya ditulis saat user
+ * menyentuh toggle; yang sengaja mematikan tetap
+ * dihormati, mati = persis v1.97). Blur di-cache,
+ * tidak dihitung ulang per frame/scroll/tick media;
+ * cache dibuang hanya bila warna wallpaper atau
+ * ukuran layar berubah. Wallpaper live / izin foto
+ * belum diberikan / API lama = fallback tint milky
+ * pekat yang tetap terbaca, tanpa meminta izin baru.
+ * RenderEffect tidak dipasang ke kartu karena itu
+ * memburamkan isi kartu sendiri.
  */
 final class FrostedMonet {
 
@@ -79,30 +90,40 @@ final class FrostedMonet {
         return Math.max(0, Math.min(2, v));
     }
 
-    /** Alpha tint atas per intensitas (makin kuat makin
-     *  transparan, wallpaper makin tembus). */
+    /** Alpha tint atas per intensitas v2.0: makin kuat
+     *  makin milky/opaque (frosted paling terasa), bukan
+     *  makin bening seperti v1.99. */
     static int tintAlphaTop(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 148;
-            case 1: return 108;
-            default: return 72;
+            case 0: return 146;
+            case 1: return 168;
+            default: return 190;
         }
     }
 
     static int tintAlphaBottom(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 128;
-            case 1: return 88;
-            default: return 54;
+            case 0: return 138;
+            case 1: return 160;
+            default: return 182;
         }
     }
 
-    /** Alpha highlight specular atas per intensitas. */
-    static int specularAlpha(int intensity) {
+    /** Scrim gelap merata seluruh kartu (kontras teks). */
+    static int scrimAlpha(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 70;
-            case 1: return 100;
-            default: return 135;
+            case 0: return 26;
+            case 1: return 36;
+            default: return 46;
+        }
+    }
+
+    /** Highlight hanya garis lurus 1px tepi atas. */
+    static int topHighlightAlpha(int intensity) {
+        switch (clampIntensity(intensity)) {
+            case 0: return 46;
+            case 1: return 58;
+            default: return 70;
         }
     }
 
@@ -116,16 +137,16 @@ final class FrostedMonet {
                 int a1_300 = sysColor(r, "system_accent1_300");
                 int a2_200 = sysColor(r, "system_accent2_200");
                 if (n50 != 0 && a1_200 != 0) {
-                    // Tint terang jenuh Monet, bukan neutral
-                    // gelap: wallpaper harus tembus terlihat.
-                    int top = blend(blend(a1_200, 0xFFFFFFFF,
-                            0.38f), a2_200 != 0 ? a2_200 : a1_200,
-                            0.22f);
+                    // v2.0 tint Monet gelap milky: warna
+                    // wallpaper terasa, teks putih kontras.
+                    int top = blend(blend(a1_200, 0xFF14161C,
+                            0.58f), a2_200 != 0 ? a2_200 : a1_200,
+                            0.14f);
                     int bottom = blend(a1_300 != 0 ? a1_300
-                            : a1_200, 0xFF101018, 0.30f);
+                            : a1_200, 0xFF0C0E13, 0.66f);
                     return new Palette(top, bottom,
                             withAlpha(blend(a1_200, 0xFFFFFFFF,
-                                    0.55f), 215),
+                                    0.45f), 128),
                             withAlpha(n50, 248),
                             withAlpha(n2_100 != 0 ? n2_100 : n50,
                                     232),
@@ -137,9 +158,9 @@ final class FrostedMonet {
         }
         // Fallback pastel Mora (API <31 / dynamic tidak ada).
         return new Palette(
-                blend(0xFFF9A8D4, 0xFFFFFFFF, 0.38f),
-                blend(0xFF7C4D8C, 0xFF101018, 0.30f),
-                withAlpha(0xFFFBCFE8, 215),
+                blend(0xFFF9A8D4, 0xFF14161C, 0.58f),
+                blend(0xFF7C4D8C, 0xFF0C0E13, 0.55f),
+                withAlpha(0xFFFBCFE8, 128),
                 withAlpha(0xFFFFFFFF, 248),
                 withAlpha(0xFFF5E6F5, 232),
                 0xFFF9A8D4, 0xFF6EE7B7, false);
@@ -159,7 +180,7 @@ final class FrostedMonet {
 
     /**
      * Bitmap wallpaper statis yang sudah diburamkan +
-     * saturasi naik, ukuran ~1/6 layar. Null bila wallpaper
+     * saturasi naik, ukuran ~1/10 layar. Null bila wallpaper
      * live, izin foto belum ada, atau gagal: pemanggil
      * fallback translucency. Dicek ulang maks tiap 5 detik
      * dan hanya dibangun ulang bila warna wallpaper /
@@ -202,8 +223,8 @@ final class FrostedMonet {
                     .getDisplayMetrics();
             int sw = Math.max(1, dm.widthPixels);
             int sh = Math.max(1, dm.heightPixels);
-            int bw = Math.max(48, sw / 6);
-            int bh = Math.max(48, sh / 6);
+            int bw = Math.max(36, sw / 10);
+            int bh = Math.max(36, sh / 10);
             Bitmap small = Bitmap.createBitmap(bw, bh,
                     Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(small);
@@ -218,13 +239,17 @@ final class FrostedMonet {
                     (bw + w) / 2, (bh + h) / 2);
             Paint sat = new Paint(Paint.FILTER_BITMAP_FLAG);
             ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(1.35f);
+            cm.setSaturation(1.18f);
             sat.setColorFilter(new ColorMatrixColorFilter(cm));
             c.saveLayer(null, sat);
             d.draw(c);
             c.restore();
-            boxBlur(small, 6);
-            boxBlur(small, 6);
+            // v2.0 blur milky kuat: tiga lintasan radius
+            // besar di bitmap 1/10, bentuk wajah/detail
+            // hilang tinggal warna samar.
+            boxBlur(small, 12);
+            boxBlur(small, 12);
+            boxBlur(small, 12);
             backdropCache = small;
             backdropKey = key;
             return small;
@@ -321,10 +346,12 @@ final class FrostedMonet {
     }
 
     /**
-     * Permukaan frosted: backdrop blur wallpaper di dalam
-     * mask radius (offset posisi kartu di layar), tint
-     * Monet transparan, specular atas/kiri, scrim bawah
-     * tipis untuk kontras teks, border terang. Extends
+     * Permukaan frosted v2.0: backdrop blur milky di
+     * dalam mask radius (offset posisi kartu di layar),
+     * tint Monet gelap alpha sedang-besar, scrim merata
+     * untuk kontras teks, border tipis netral, highlight
+     * hanya garis lurus 1px tepi atas. Tidak ada
+     * specular elips/arc/kurva di tengah kartu. Extends
      * GradientDrawable supaya pemanggil lama yang memanggil
      * setStroke (chip kategori) tetap jalan.
      */
@@ -342,7 +369,13 @@ final class FrostedMonet {
         private final Path clip = new Path();
         private final RectF rect = new RectF();
         private final Rect dst = new Rect();
+        private final Rect src = new Rect();
         private final int[] loc = new int[2];
+        // v2.0 smooth: shader tint di-cache, draw animasi
+        // tanpa alokasi LinearGradient per frame.
+        private LinearGradient tintShader = null;
+        private int tintShaderTop = Integer.MIN_VALUE;
+        private int tintShaderBottom = Integer.MIN_VALUE;
 
         FrostedDrawable(Palette p, float radiusPx,
                 float strokePx, float alphaScale,
@@ -392,49 +425,55 @@ final class FrostedMonet {
                 if (cb instanceof View) {
                     ((View) cb).getLocationOnScreen(loc);
                 }
-                dst.set(b.left - loc[0], b.top - loc[1],
-                        b.left - loc[0] + screenW,
-                        b.top - loc[1] + screenH);
-                paint.setShader(null);
-                paint.setColor(0xFFFFFFFF);
-                canvas.drawBitmap(backdrop, null, dst, paint);
+                // v2.0: crop potongan backdrop sebesar
+                // kartu saja, bukan gambar bitmap
+                // full-screen di tiap kartu tiap frame.
+                float sx = (float) backdrop.getWidth()
+                        / screenW;
+                float sy = (float) backdrop.getHeight()
+                        / screenH;
+                src.set(Math.max(0, Math.round(
+                                (loc[0] - b.left) * sx)),
+                        Math.max(0, Math.round(
+                                (loc[1] - b.top) * sy)),
+                        Math.min(backdrop.getWidth(),
+                                Math.round((loc[0] - b.left
+                                        + b.width()) * sx)),
+                        Math.min(backdrop.getHeight(),
+                                Math.round((loc[1] - b.top
+                                        + b.height()) * sy)));
+                if (src.width() > 0 && src.height() > 0) {
+                    paint.setShader(null);
+                    paint.setColor(0xFFFFFFFF);
+                    canvas.drawBitmap(backdrop, src, b,
+                            paint);
+                }
             }
-            // Tint Monet transparan di atas backdrop.
-            paint.setShader(new LinearGradient(0, b.top, 0,
-                    b.bottom,
-                    withAlpha(palette.tintTop, scaled(
-                            tintAlphaTop(intensity))),
-                    withAlpha(palette.tintBottom, scaled(
-                            tintAlphaBottom(intensity))),
-                    Shader.TileMode.CLAMP));
+            // Tint Monet milky di atas backdrop, shader
+            // di-cache selama bounds tidak berubah.
+            if (tintShader == null
+                    || tintShaderTop != b.top
+                    || tintShaderBottom != b.bottom) {
+                tintShaderTop = b.top;
+                tintShaderBottom = b.bottom;
+                tintShader = new LinearGradient(0, b.top,
+                        0, b.bottom,
+                        withAlpha(palette.tintTop, scaled(
+                                tintAlphaTop(intensity))),
+                        withAlpha(palette.tintBottom, scaled(
+                                tintAlphaBottom(intensity))),
+                        Shader.TileMode.CLAMP);
+            }
+            paint.setShader(tintShader);
             canvas.drawRect(rect, paint);
-            // Specular atas: pantulan cahaya kaca.
-            int spec = specularAlpha(intensity);
-            paint.setShader(new LinearGradient(0, b.top, 0,
-                    b.top + b.height() * 0.55f,
-                    withAlpha(0xFFFFFFFF, spec),
-                    withAlpha(0xFFFFFFFF, 0),
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(rect, paint);
-            // Specular kiri tipis.
-            paint.setShader(new LinearGradient(b.left, 0,
-                    b.left + b.width() * 0.35f, 0,
-                    withAlpha(0xFFFFFFFF, spec / 2),
-                    withAlpha(0xFFFFFFFF, 0),
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(rect, paint);
-            // Scrim bawah tipis: teks putih tetap terbaca
-            // di wallpaper terang/ramai tanpa kartu opaque.
-            paint.setShader(new LinearGradient(0,
-                    b.top + b.height() * 0.45f, 0, b.bottom,
-                    withAlpha(0xFF06060C, 0),
-                    withAlpha(0xFF06060C, intensity == 2
-                            ? 78 : intensity == 1 ? 62 : 48),
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(rect, paint);
+            // Scrim gelap merata seluruh kartu: teks
+            // putih terbaca di wallpaper ramai/terang.
             paint.setShader(null);
+            paint.setColor(withAlpha(0xFF06060C,
+                    scaled(scrimAlpha(intensity))));
+            canvas.drawRect(rect, paint);
             canvas.restoreToCount(save);
-            // Border terang + garis highlight dalam atas.
+            // Border tipis netral.
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1f, strokePx));
             paint.setColor(strokeColor);
@@ -442,14 +481,20 @@ final class FrostedMonet {
             rect.set(b.left + inset, b.top + inset,
                     b.right - inset, b.bottom - inset);
             canvas.drawRoundRect(rect, r, r, paint);
+            // Highlight HANYA garis lurus 1px di tepi
+            // atas, terpotong radius sudut. Tanpa kurva.
+            int hlSave = canvas.save();
+            clip.reset();
+            rect.set(b);
+            clip.addRoundRect(rect, r, r, Path.Direction.CW);
+            canvas.clipPath(clip);
+            paint.setStyle(Paint.Style.FILL);
             paint.setColor(withAlpha(0xFFFFFFFF,
-                    Math.min(255, spec + 40)));
-            paint.setStrokeWidth(Math.max(1f, strokePx * 0.8f));
-            rect.set(b.left + inset + strokePx,
-                    b.top + inset + strokePx,
-                    b.right - inset - strokePx,
-                    b.bottom - inset - strokePx);
-            canvas.drawArc(rect, 180f, 180f, false, paint);
+                    topHighlightAlpha(intensity)));
+            canvas.drawRect(b.left + r * 0.6f, b.top,
+                    b.right - r * 0.6f,
+                    b.top + Math.max(1f, strokePx), paint);
+            canvas.restoreToCount(hlSave);
             paint.setStyle(Paint.Style.FILL);
         }
 

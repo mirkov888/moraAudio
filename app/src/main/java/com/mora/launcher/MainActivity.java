@@ -1391,9 +1391,11 @@ public class MainActivity extends Activity
             if (frostedPalette == null) {
                 frostedPalette = FrostedMonet.from(this);
             }
+            // v2.0 kartu home milky terbaca: skala alpha
+            // tidak lagi turun sampai bening.
             return frostedBg(dpInternal(radiusDp),
-                    Math.max(0.55f, Math.min(1.5f,
-                            alpha / 110f)));
+                    Math.max(0.95f, Math.min(1.2f,
+                            alpha / 100f)));
         }
         GradientDrawable g = new GradientDrawable();
         g.setColor(Color.argb(alpha, 18, 16, 28));
@@ -1402,7 +1404,7 @@ public class MainActivity extends Activity
         return g;
     }
 
-    /** v1.99: drawable frosted kuat + backdrop blur
+    /** v2.0: drawable frosted milky + backdrop blur
      *  wallpaper ter-cache. Intensitas dari pref
      *  frostedIntensity (0 Ringan/1 Sedang/2 Kuat). */
     private GradientDrawable frostedBg(float radiusPx,
@@ -1444,7 +1446,9 @@ public class MainActivity extends Activity
             if (frostedPalette == null) {
                 frostedPalette = FrostedMonet.from(this);
             }
-            return frostedBg(radiusPx, 1.35f);
+            // v2.0 popup/menu/folder jauh lebih opaque:
+            // teks belakang tidak terbaca menembus.
+            return frostedBg(radiusPx, 1.6f);
         }
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
@@ -5453,7 +5457,7 @@ public class MainActivity extends Activity
         menu.setScaleY(0.9f);
         menu.setAlpha(0f);
         menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        appMenuOverlay.animate().alpha(1f).setDuration(110).start();
+        appMenuOverlay.animate().alpha(1f).setDuration(110).withLayer().start();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
                 .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
                 .withEndAction(() -> menu.setLayerType(
@@ -6366,7 +6370,9 @@ public class MainActivity extends Activity
         folderOverlay.setAlpha(0f);
         card.setScaleX(0.92f);
         card.setScaleY(0.92f);
-        folderOverlay.animate().alpha(1f).setDuration(130).start();
+        folderOverlay.animate().alpha(1f).setDuration(130)
+                .withLayer().start();
+        card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         card.animate().scaleX(1f).scaleY(1f).setDuration(210)
                 .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
                 .start();
@@ -6386,6 +6392,7 @@ public class MainActivity extends Activity
         }
         overlay.animate().cancel();
         overlay.animate().alpha(0f).setDuration(140)
+                .withLayer()
                 .withEndAction(() -> {
                     if (rootView != null) rootView.removeView(overlay);
                 }).start();
@@ -6875,6 +6882,7 @@ public class MainActivity extends Activity
         if (overlay == null) return;
         overlay.animate().cancel();
         overlay.animate().alpha(0f).setDuration(140)
+                .withLayer()
                 .withEndAction(() -> {
                     if (rootView != null) rootView.removeView(overlay);
                 }).start();
@@ -8618,7 +8626,7 @@ public class MainActivity extends Activity
         menu.setScaleY(0.9f);
         menu.setAlpha(0f);
         menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        appMenuOverlay.animate().alpha(1f).setDuration(110).start();
+        appMenuOverlay.animate().alpha(1f).setDuration(110).withLayer().start();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setDuration(190)
                 .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
@@ -10069,7 +10077,7 @@ public class MainActivity extends Activity
         if (overlay == null) return;
         View menu = overlay.getChildCount() > 0 ? overlay.getChildAt(0) : null;
         overlay.animate().cancel();
-        overlay.animate().alpha(0f).setDuration(120).start();
+        overlay.animate().alpha(0f).setDuration(120).withLayer().start();
         if (menu != null) {
             menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             menu.animate().cancel();

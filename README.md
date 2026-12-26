@@ -1,3 +1,37 @@
+## v2.0
+- Perbaikan frosted jelek v1.99 (user screenshot:
+  "jelek aku pengen fosted bukan gini"): garis
+  specular elips/arc melengkung di tengah kartu
+  DIHAPUS total, highlight hanya garis lurus 1px
+  tepi atas. Backdrop blur jauh lebih kuat dan
+  milky (downscale 1/10 + box blur radius besar
+  tiga lintasan, saturasi 1,18), tint Monet gelap
+  alpha sedang-besar (Kuat 190/182) sehingga
+  permukaan kaca buram susu, wallpaper hanya
+  warna/bentuk samar tidak tajam, scrim gelap
+  merata seluruh kartu untuk kontras teks putih.
+  Intensitas Ringan/Sedang/Kuat tetap, Kuat =
+  frosted paling milky terbaca, bukan paling
+  bening. Popup/menu/folder/dialog jauh lebih
+  opaque (alphaScale 1,6), teks belakang tidak
+  terbaca menembus; Settings/Statistik/drawer
+  search terbaca. Border tipis netral, radius
+  sama, Kartu Pastel solid, drawer hitam dan
+  Statistik hitam tetap, cakupan permukaan glass
+  sama v1.99, toggle off persis v1.97, default on
+  untuk yang belum menyentuh toggle. Blur tetap
+  di-cache, tidak re-blur per frame/scroll/tick
+  media; pref tidak berubah, backup lama restore.
+  Smooth 120fps: FrostedDrawable tidak lagi alokasi
+  gradient per draw dan backdrop digambar crop
+  sebesar kartu saja (bukan bitmap full-screen per
+  kartu per frame), animasi folder/menu/drawer
+  memakai hardware layer selama animasi
+  (transform/alpha GPU), interpolator settle drawer
+  dipakai ulang. Alat ukur frame kini melaporkan
+  frame >8,3ms target 120fps dan p95; 120fps tidak
+  diklaim tercapai tanpa data ukur di HP.
+
 ## v1.99
 - Perbaikan frosted tidak terlihat (user: "mana gak
   frosted"): v1.98 toggle default mati + tint neutral

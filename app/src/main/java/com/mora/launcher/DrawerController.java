@@ -66,6 +66,10 @@ import java.util.concurrent.Executors;
  * yang dibuat Host.makeIconCell/createDrawerAdapter.
  */
 final class DrawerController {
+    // v2.0: interpolator dipakai ulang, tanpa alokasi
+    // per animasi settle drawer.
+    private static final PathInterpolator EMPHASIZED =
+            new PathInterpolator(0.05f, 0.7f, 0.1f, 1f);
 
     interface Host {
         Activity activity();
@@ -2068,7 +2072,8 @@ final class DrawerController {
         if (host.homeView() != null) host.homeView().setLayerType(View.LAYER_TYPE_HARDWARE, null);
         drawer.animate().translationY(target)
                 .setDuration(duration)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .withLayer()
+                .setInterpolator(EMPHASIZED)
                 .setUpdateListener(a -> applyDrawerProgress())
                 .withEndAction(() -> {
                     if (gen == drawerAnimGen && !drawerDragging) {

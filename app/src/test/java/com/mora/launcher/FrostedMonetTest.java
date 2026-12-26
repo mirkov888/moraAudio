@@ -5,7 +5,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-/** Logika warna frosted Monet v1.99 (murni, tanpa Android). */
+/** Logika warna frosted Monet v2.0 (murni, tanpa Android). */
 public class FrostedMonetTest {
 
     @Test public void blendDanAlpha() {
@@ -53,14 +53,19 @@ public class FrostedMonetTest {
                 "frostedIntensity", -3));
     }
 
-    @Test public void intensitasKuatPalingTransparan() {
+    @Test public void intensitasKuatPalingMilky() {
+        // v2.0 Kuat = frosted paling terasa (milky),
+        // bukan paling bening seperti v1.99.
         assertTrue(FrostedMonet.tintAlphaTop(2)
-                < FrostedMonet.tintAlphaTop(1));
+                > FrostedMonet.tintAlphaTop(1));
         assertTrue(FrostedMonet.tintAlphaTop(1)
-                < FrostedMonet.tintAlphaTop(0));
-        assertTrue(FrostedMonet.tintAlphaTop(2) <= 80);
-        assertTrue(FrostedMonet.specularAlpha(2)
-                > FrostedMonet.specularAlpha(0));
+                > FrostedMonet.tintAlphaTop(0));
+        assertTrue(FrostedMonet.tintAlphaTop(2) >= 185);
+        assertTrue(FrostedMonet.tintAlphaBottom(2) >= 175);
+        assertTrue(FrostedMonet.scrimAlpha(2)
+                > FrostedMonet.scrimAlpha(0));
+        // Highlight hanya garis tepi tipis, alpha kecil.
+        assertTrue(FrostedMonet.topHighlightAlpha(2) <= 80);
         assertEquals(2, FrostedMonet.clampIntensity(7));
         assertEquals(0, FrostedMonet.clampIntensity(-1));
     }

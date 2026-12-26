@@ -233,7 +233,7 @@ public class BubbleService extends Service {
                         getResources().getDisplayMetrics();
                 return FrostedMonet.drawable(
                         FrostedMonet.from(this), dp(radiusDp),
-                        dp(1), 1.35f,
+                        dp(1), 1.6f,
                         FrostedMonet.clampIntensity(
                                 getSharedPreferences(
                                         "mora_launcher",

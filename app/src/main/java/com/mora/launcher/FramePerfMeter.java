@@ -18,6 +18,7 @@ final class FramePerfMeter implements Choreographer.FrameCallback {
 
     private final int[] buckets = new int[MAX_MS + 2];
     private long frames = 0;
+    private long jank8 = 0;
     private long jank16 = 0;
     private long jank32 = 0;
     private long lastFrameNs = 0;
@@ -41,10 +42,17 @@ final class FramePerfMeter implements Choreographer.FrameCallback {
     @Override public void doFrame(long frameTimeNs) {
         if (!running) return;
         if (lastFrameNs != 0) {
-            recordMs((frameTimeNs - lastFrameNs) / 1_000_000L);
+            recordNs(frameTimeNs - lastFrameNs);
         }
         lastFrameNs = frameTimeNs;
         Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    /** Sampel presisi ns: target 120fps = 8,33ms/frame. */
+    void recordNs(long ns) {
+        if (ns < 0) return;
+        if (ns > 8_333_333L) jank8++;
+        recordMs(ns / 1_000_000L);
     }
 
     /** Satu sampel frame time ms; dipisah supaya bisa diuji. */
@@ -60,12 +68,14 @@ final class FramePerfMeter implements Choreographer.FrameCallback {
     void reset() {
         java.util.Arrays.fill(buckets, 0);
         frames = 0;
+        jank8 = 0;
         jank16 = 0;
         jank32 = 0;
         lastFrameNs = 0;
     }
 
     long frames() { return frames; }
+    long jank8() { return jank8; }
     long jank16() { return jank16; }
     long jank32() { return jank32; }
 
@@ -89,6 +99,8 @@ final class FramePerfMeter implements Choreographer.FrameCallback {
                     + "lalu buka Statistik lagi.";
         }
         return "Frame: " + frames
+                + " · >8,3ms (target 120fps): " + jank8
+                + " (" + pctText(jank8) + ")"
                 + " · jank >16ms: " + jank16
                 + " (" + pctText(jank16) + ")"
                 + " · >32ms: " + jank32

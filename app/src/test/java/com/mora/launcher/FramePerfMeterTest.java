@@ -29,6 +29,16 @@ public class FramePerfMeterTest {
         assertTrue(m.summary().contains("p95 20ms"));
     }
 
+    @Test public void target120fps() {
+        FramePerfMeter m = new FramePerfMeter();
+        m.recordNs(8_000_000L);
+        m.recordNs(8_333_333L);
+        m.recordNs(16_700_000L);
+        assertEquals(3, m.frames());
+        assertEquals(1, m.jank8());
+        assertTrue(m.summary().contains("target 120fps"));
+    }
+
     @Test public void resetMengosongkan() {
         FramePerfMeter m = new FramePerfMeter();
         m.recordMs(200);
