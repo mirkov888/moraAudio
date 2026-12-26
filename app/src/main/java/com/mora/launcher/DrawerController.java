@@ -106,6 +106,7 @@ final class DrawerController {
         void bulkUninstall(Set<String> keys);
         GradientDrawable surfaceBg(int color, float radiusDp,
                 int strokeColor);
+        FrostedMonet.Palette frostedPalette();
     }
 
     private final Host host;
@@ -979,6 +980,10 @@ final class DrawerController {
         }
 
         @Override protected void onDraw(Canvas canvas) {
+            FrostedMonet.Palette fp = host.frostedPalette();
+            bgPaint.setColor(fp != null
+                    ? FrostedMonet.withAlpha(fp.surfaceBottom, 150)
+                    : Color.argb(110, 10, 30, 36));
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
