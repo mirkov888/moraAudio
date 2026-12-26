@@ -1,3 +1,26 @@
+## v2.3
+- Adopsi Lawnchair 16.0.0-20261221 relevan: ikon
+  bertema Monet (toggle default mati, fallback asli),
+  badge folder drawer terbuka ikut refresh notifikasi,
+  backup pending diterapkan saat startup + export flush,
+  cover folder yang sudah ada dipertahankan, tilt ganti
+  halaman toggle default mati (sensor hanya saat nyala
+  dan launcher resumed).
+- Hapus halaman kosong mana pun termasuk halaman 2:
+  pill halaman kosong, menu Beranda, tekan lama titik
+  halaman, Settings; konfirmasi, minimal 1 halaman,
+  halaman berisi ditolak, layout sesudahnya digeser,
+  tidak muncul lagi sesudah restart.
+- Glass Monet transparan default menggantikan frosted
+  putih susu: tint Monet transparan, wallpaper menembus
+  blur lembut, teks putih + scrim gelap tipis, grain
+  sangat tipis. Frosted putih lama pilihan Settings.
+- Search drawer sedikit lebih kecil (56dp), drawer
+  hitam pekat, Kartu Pastel solid, SF Pro tetap.
+- Optimasi: interpolator animasi cache, typeface cache,
+  grain alpha 0 dilewati, hardware layer folder
+  dibersihkan sesudah animasi. Alat ukur frame tetap.
+
 ## v2.2
 - Perbagus frosted dari screenshot v2.1 ("perbagus"):
   backdrop blur lebih kuat lagi (downscale 1/16,

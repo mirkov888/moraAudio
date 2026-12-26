@@ -103,6 +103,9 @@ final class BackupManager {
         if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return true;
         try {
             if (requestCode == 41) {
+                // v2.3: flush perubahan pending (apply async)
+                // sebelum snapshot backup ditulis.
+                host.prefs().edit().commit();
                 StringBuilder sb = new StringBuilder();
                 sb.append("# Mora Launcher backup v3: layout + pengaturan\n");
                 sb.append("# Berisi pin beranda, posisi bebas ikon, dock, ")
@@ -220,11 +223,17 @@ final class BackupManager {
                 if (!parsed.containsKey("pinned_1")) {
                     editor.putString("pinned_1", "");
                 }
+                // v2.3: penanda pending dalam commit yang sama;
+                // startup berikutnya menerapkan refresh penuh
+                // bila proses mati sebelum UI sempat refresh.
+                editor.putBoolean("backupRestorePending", true);
                 if (!editor.commit()) {
                     host.toast("Restore gagal: tidak bisa menyimpan pengaturan");
                     return true;
                 }
                 host.onBackupRestored();
+                host.prefs().edit()
+                        .remove("backupRestorePending").commit();
             }
         } catch (Exception e) {
             host.toast("Gagal: " + e.getMessage());

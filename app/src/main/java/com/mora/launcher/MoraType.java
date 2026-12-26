@@ -25,7 +25,7 @@ final class MoraType {
     static final int OLD = 2;
 
     private static Typeface sfRegular, sfBold;
-    private static boolean sfTried = false;
+    private static volatile boolean sfTried = false;
     private static Typeface regular, medium, semibold, bold;
 
     private MoraType() { }
@@ -101,8 +101,7 @@ final class MoraType {
     static void apply(TextView t, float sp, boolean boldFlag,
             int style) {
         if (style == OLD) {
-            if (boldFlag) t.setTypeface(Typeface.create(
-                    "sans-serif-medium", Typeface.NORMAL));
+            if (boldFlag) t.setTypeface(medium());
             return;
         }
         if (style == SF && sfRegular != null) {

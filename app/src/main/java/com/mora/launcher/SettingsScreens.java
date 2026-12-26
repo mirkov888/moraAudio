@@ -118,6 +118,9 @@ final class SettingsScreens {
         void onDrawerBlackBgToggled();
         void onFrostedMonetToggled();
         void onFontStyleChanged();
+        void onGlassStyleChanged();
+        void onTiltToggled();
+        void deleteEmptyPage(int page);
         void onStatsBlackBgToggled();
         GradientDrawable surfaceBg(int color, float radiusDp,
                 int strokeColor);
@@ -503,6 +506,14 @@ final class SettingsScreens {
                             host.applyIconTheme();
                             showSettingsCategory("general");
                         });
+                toggleRow(card, "Ikon bertema Monet",
+                        "Lapisan monochrome ikon adaptif tint "
+                                + "Monet wallpaper; aplikasi tanpa "
+                                + "lapisan itu memakai ikon asli",
+                        "themedMonet", false, () -> {
+                            host.applyIconTheme();
+                            showSettingsCategory("general");
+                        });
                 valueRow(card, "Icon pack eksternal",
                         host.iconPackPkg().isEmpty()
                                 ? "Mono/asli · ketuk untuk pilih pack terpasang"
@@ -544,13 +555,13 @@ final class SettingsScreens {
                 valueRow(card, "Style jam", host.clockStyleName()
                                 + " · Default tetap tampilan sekarang",
                         this::chooseClockStyle);
-                toggleRow(card, "Glass frosted Monet",
-                        "Kaca es putih susu bergrain halus "
+                toggleRow(card, "Glass Monet transparan",
+                        "Tint transparan warna Monet wallpaper "
                                 + "di kartu cuaca, media, search, "
                                 + "dock, folder, menu, "
-                                + "Settings/Statistik; tint putih "
-                                + "Monet dari wallpaper, teks "
-                                + "gelap. Drawer tetap solid hitam pekat",
+                                + "Settings/Statistik; wallpaper "
+                                + "terlihat menembus blur lembut, "
+                                + "teks putih. Drawer hitam pekat",
                         "frostedMonet", true,
                         host::onFrostedMonetToggled);
                 valueRow(card, "Gaya font",
@@ -558,7 +569,12 @@ final class SettingsScreens {
                                 + " \u00b7 SF Pro dari kamu, "
                                 + "Sistem, atau Lama",
                         this::chooseFontStyle);
-                valueRow(card, "Intensitas frosted",
+                valueRow(card, "Gaya glass",
+                        glassStyleLabel()
+                                + " · Monet transparan atau "
+                                + "frosted putih lama",
+                        this::chooseGlassStyle);
+                valueRow(card, "Intensitas glass",
                         frostedIntensityLabel()
                                 + " · makin kuat makin milky "
                                 + "dan grain kaca es terasa",
@@ -591,6 +607,11 @@ final class SettingsScreens {
                 valueRow(card, "Bentuk ikon", host.iconShapeName()
                                 + " · bulat/squircle/tetes/segi enam",
                         this::chooseIconShape);
+                toggleRow(card, "Tilt ganti halaman",
+                        "Miringkan HP kiri/kanan untuk pindah "
+                                + "halaman; sensor hanya saat "
+                                + "launcher terbuka",
+                        "tiltPages", false, host::onTiltToggled);
                 toggleRow(card, "Gelembung kategori Smart",
                         "Chip Sosial/Media/Game/Sistem/Lainnya di "
                                 + "beranda, ketuk membuka kategorinya",
@@ -623,7 +644,7 @@ final class SettingsScreens {
                                 + " · geser kiri halaman berikutnya, "
                                 + "dari terakhir ke Statistik",
                         () -> chooseInt("Jumlah halaman beranda",
-                                new int[]{2, 3, 4, 5, 6, 7, 8},
+                                new int[]{1, 2, 3, 4, 5, 6, 7, 8},
                                 host.homePageCount(), v -> {
                                     host.setHomePageCount(v);
                                     showSettingsCategory("home");
@@ -640,17 +661,16 @@ final class SettingsScreens {
                                 showSettingsCategory("home");
                             });
                 }
-                if (host.homePageCount() > 2
-                        && host.pageItemCountHost(
-                                host.homePageCount() - 1) == 0) {
-                    valueRow(card, "Hapus halaman terakhir",
-                            "Halaman " + host.homePageCount()
-                                    + " kosong · jadi "
-                                    + (host.homePageCount() - 1)
-                                    + " halaman",
+                if (host.homePageCount() > 1) {
+                    valueRow(card, "Hapus halaman ini",
+                            "Halaman " + (host.currentHomePage() + 1)
+                                    + (host.pageItemCountHost(
+                                            host.currentHomePage()) == 0
+                                            ? " kosong" : " masih ada isinya")
+                                    + " · minimal 1 halaman",
                             () -> {
-                                host.setHomePageCount(
-                                        host.homePageCount() - 1);
+                                host.deleteEmptyPage(
+                                        host.currentHomePage());
                                 showSettingsCategory("home");
                             });
                 }
@@ -1689,14 +1709,43 @@ final class SettingsScreens {
         for (int i = 0; i < names.length; i++) {
             if (i == current) names[i] += "  \u2713";
         }
-        host.prettyMenu("Intensitas frosted",
-                "Kuat = kaca es paling milky, grain "
-                        + "halus paling terasa",
+        host.prettyMenu("Intensitas glass",
+                "Kuat = tint Monet paling terasa, "
+                        + "blur dan scrim paling kuat",
                 names, new String[]{"\u25cb", "\u25d0",
                         "\u25cf"}, which -> {
                     host.prefs().edit().putInt(
                             "frostedIntensity", which).apply();
                     host.onFrostedMonetToggled();
+                    if (settingsOpen && "home".equals(
+                            settingsCategory)) {
+                        showSettingsCategory("home");
+                    }
+                });
+    }
+
+    String glassStyleLabel() {
+        return FrostedMonet.clampStyle(host.prefs()
+                .getInt("glassStyle", 0))
+                == FrostedMonet.STYLE_FROSTED
+                ? "Frosted putih" : "Monet transparan";
+    }
+
+    void chooseGlassStyle() {
+        String[] names = {"Monet transparan", "Frosted putih"};
+        int current = FrostedMonet.clampStyle(host.prefs()
+                .getInt("glassStyle", 0));
+        for (int i = 0; i < names.length; i++) {
+            if (i == current) names[i] += "  \u2713";
+        }
+        host.prettyMenu("Gaya glass",
+                "Monet transparan = tint warna wallpaper, "
+                        + "teks putih. Frosted putih = kaca es "
+                        + "putih susu lama, teks gelap",
+                names, new String[]{"\u25d0", "\u25cb"}, which -> {
+                    host.prefs().edit().putInt(
+                            "glassStyle", which).apply();
+                    host.onGlassStyleChanged();
                     if (settingsOpen && "home".equals(
                             settingsCategory)) {
                         showSettingsCategory("home");

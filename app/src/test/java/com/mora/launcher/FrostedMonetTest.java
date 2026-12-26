@@ -93,4 +93,14 @@ public class FrostedMonetTest {
         assertEquals(2, FrostedMonet.clampIntensity(7));
         assertEquals(0, FrostedMonet.clampIntensity(-1));
     }
+
+    @Test public void monetTransparanLebihBening() {
+        int m = FrostedMonet.STYLE_MONET;
+        assertTrue(FrostedMonet.tintAlphaTop(2, m)
+                < FrostedMonet.tintAlphaTop(2));
+        assertTrue(FrostedMonet.tintAlphaTop(2, m) <= 160);
+        assertTrue(FrostedMonet.grainAlpha(2, m) <= 12);
+        assertEquals(0, FrostedMonet.clampStyle(7));
+        assertEquals(1, FrostedMonet.clampStyle(1));
+    }
 }

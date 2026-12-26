@@ -472,7 +472,8 @@ final class CoreLogic {
     static final String BACKUP_HEADER = "# Mora Launcher backup";
     static final String[][] BACKUP_KEYS = {
             // {kunci, tipe, default}
-            // Fase 2.1 (v1.54): halaman dinamis 2..8, kunci generik
+            // Fase 2.1 (v1.54): halaman dinamis 1..8 (v2.3 halaman
+            // kosong terakhir pun bisa dihapus, minimal 1), kunci generik
             // pinned_<n>/pos_<n> (n 1-based). Kunci lama pinned/
             // pinned2/homePos/homePos2 hanya diterima saat restore
             // backup lama lalu dipetakan (parseBackup), tidak ditulis.
@@ -603,6 +604,11 @@ final class CoreLogic {
             // 1 Sistem / 2 Lama. Backup lama tanpa
             // kunci ini = SF Pro.
             {"fontStyle", "i", "0"},
+            // v2.3 adopsi Lawnchair: ikon bertema Monet +
+            // tilt ganti halaman, keduanya default mati.
+            {"themedMonet", "b", "false"},
+            {"tiltPages", "b", "false"},
+            {"glassStyle", "i", "0"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -620,7 +626,8 @@ final class CoreLogic {
             case "drawerScrubberSide": return new int[]{0, 1};
             case "frostedIntensity": return new int[]{0, 2};
             case "fontStyle": return new int[]{0, 2};
-            case "homePages": return new int[]{2, 8};
+            case "glassStyle": return new int[]{0, 1};
+            case "homePages": return new int[]{1, 8};
             case "folderStyle": return new int[]{0, 1};
             case "edgeZoneDp": return new int[]{8, 32};
             case "wallpaperIntervalH": return new int[]{1, 168};
@@ -645,6 +652,12 @@ final class CoreLogic {
     /** Halaman beranda valid 0..7 (maks 8 halaman, Fase 2.1). */
     static int clampPage(int page) {
         return Math.max(0, Math.min(7, page));
+    }
+
+    /** v2.3: nomor halaman sesudah halaman kosong dihapus;
+     *  halaman sesudahnya geser turun satu, sebelumnya tetap. */
+    static int shiftedPageAfterDelete(int page, int deleted) {
+        return page > deleted ? page - 1 : page;
     }
 
     // ---------- Folder di dock + swipe-up (Fase 2.3, v1.57) ----------

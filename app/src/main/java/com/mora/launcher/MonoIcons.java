@@ -144,9 +144,13 @@ final class MonoIcons {
     }
 
     private static Canvas paperCanvas(Bitmap bmp) {
+        return paperCanvas(bmp, PAPER);
+    }
+
+    private static Canvas paperCanvas(Bitmap bmp, int paperColor) {
         Canvas c = new Canvas(bmp);
         Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paper.setColor(PAPER);
+        paper.setColor(paperColor);
         c.drawCircle(96, 96, 96, paper);
         // Ring tipis supaya lingkaran tetap terbaca di wallpaper terang.
         Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -178,11 +182,24 @@ final class MonoIcons {
      * Dipanggil hanya dari thread background pemuat ikon.
      */
     static Bitmap renderMonochrome(Drawable layer) {
+        return renderMonochrome(layer, PAPER, INK);
+    }
+
+    /** v2.3 ikon bertema Monet (adopsi Lawnchair): lapisan
+     *  monochrome adaptif di atas latar Monet muda, glyph warna
+     *  aksen Monet pekat. Null bila aplikasi tidak menyediakan
+     *  lapisan monochrome, pemanggil jatuh ke ikon asli. */
+    static Bitmap renderThemed(Drawable layer, int bg, int fg) {
+        return renderMonochrome(layer, bg, fg);
+    }
+
+    private static Bitmap renderMonochrome(Drawable layer,
+            int paperColor, int inkColor) {
         if (layer == null) return null;
         Bitmap bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
-        Canvas c = paperCanvas(bmp);
+        Canvas c = paperCanvas(bmp, paperColor);
         Drawable d = layer.mutate();
-        d.setColorFilter(new PorterDuffColorFilter(INK, PorterDuff.Mode.SRC_IN));
+        d.setColorFilter(new PorterDuffColorFilter(inkColor, PorterDuff.Mode.SRC_IN));
         int inset = 10;
         d.setBounds(inset, inset, SIZE - inset, SIZE - inset);
         // Clip lingkaran paper: layer full-bleed tidak mengecat
@@ -207,8 +224,10 @@ final class MonoIcons {
                 }
                 sampled++;
                 int px = bmp.getPixel(x, y);
-                if (Color.red(px) < 100 && Color.green(px) < 100
-                        && Color.blue(px) < 100) ink++;
+                if (Math.abs(Color.red(px) - Color.red(paperColor))
+                        + Math.abs(Color.green(px) - Color.green(paperColor))
+                        + Math.abs(Color.blue(px) - Color.blue(paperColor))
+                        > 90) ink++;
             }
         }
         if (sampled == 0 || ink * 1000 < sampled) return null;

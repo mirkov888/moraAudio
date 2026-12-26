@@ -413,14 +413,15 @@ final class DrawerController {
         FrameLayout searchWrap = new FrameLayout(host.activity());
         searchBox = new EditText(host.activity());
         searchBox.setHint("Search web and more");
-        // Sebesar search bar Lawnchair: pill 64dp, teks 18sp.
-        searchBox.setTextSize(18);
-        searchBox.setMinHeight(host.dp(64));
+        // v2.3 sedikit lebih kecil dari 64dp: pill 56dp,
+        // teks 17sp, target sentuh tetap di atas 44dp.
+        searchBox.setTextSize(17);
+        searchBox.setMinHeight(host.dp(56));
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
         searchBox.setBackground(solidSearchBg());
-        searchBox.setPadding(host.dp(62), host.dp(14), host.dp(22), host.dp(14));
+        searchBox.setPadding(host.dp(54), host.dp(10), host.dp(20), host.dp(10));
         searchBox.setSingleLine(true);
         searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -454,13 +455,13 @@ final class DrawerController {
             return true;
         });
         searchWrap.addView(searchBox, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, host.dp(64)));
+                ViewGroup.LayoutParams.MATCH_PARENT, host.dp(56)));
         ImageView searchIcon = new ImageView(host.activity());
         searchIcon.setImageResource(android.R.drawable.ic_menu_search);
         searchIcon.setColorFilter(Color.rgb(143, 216, 232));
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(host.dp(28), host.dp(28));
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(host.dp(24), host.dp(24));
         iconLp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
-        iconLp.leftMargin = host.dp(22);
+        iconLp.leftMargin = host.dp(20);
         searchWrap.addView(searchIcon, iconLp);
         drawer.addView(searchWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

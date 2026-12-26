@@ -7,7 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-/** Halaman beranda dinamis 2..8 (Fase 2.1, v1.54). */
+/** Halaman beranda dinamis 1..8 (v2.3 hapus halaman kosong). */
 public class DynamicPagesTest {
 
     @Test public void kunciGenerikPerHalaman() {
@@ -61,5 +61,18 @@ public class DynamicPagesTest {
                 + "pinned_9=s:com.whatsapp\n").error);
         assertNotNull(CoreLogic.parseBackup(
                 "# Mora Launcher backup\nhomePages=b:true\n").error);
+    }
+
+    @Test public void satuHalamanDanGeserHapus() {
+        CoreLogic.BackupParse r = CoreLogic.parseBackup(
+                "# Mora Launcher backup v3\nhomePages=i:1\n"
+                + "themedMonet=b:true\ntiltPages=b:false\n"
+                + "glassStyle=i:9\n");
+        assertNull(r.error);
+        assertEquals(1, r.parsed.get("homePages"));
+        assertEquals(1, r.parsed.get("glassStyle"));
+        assertEquals(0, CoreLogic.shiftedPageAfterDelete(0, 1));
+        assertEquals(1, CoreLogic.shiftedPageAfterDelete(2, 1));
+        assertEquals(0, CoreLogic.shiftedPageAfterDelete(1, 0));
     }
 }

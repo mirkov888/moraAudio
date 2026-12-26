@@ -278,6 +278,18 @@ final class WidgetController {
         return out;
     }
 
+    /** v2.3: widget halaman sesudah halaman kosong yang
+     *  dihapus geser turun satu halaman. */
+    void shiftPagesAfterDelete(int deleted) {
+        List<WidgetItem> list = loadItems();
+        boolean changed = false;
+        for (WidgetItem w : list) {
+            int np = CoreLogic.shiftedPageAfterDelete(w.page, deleted);
+            if (np != w.page) { w.page = np; changed = true; }
+        }
+        if (changed) saveItems(list);
+    }
+
     private void saveItems(List<WidgetItem> list) {
         StringBuilder sb = new StringBuilder();
         for (WidgetItem w : list) {

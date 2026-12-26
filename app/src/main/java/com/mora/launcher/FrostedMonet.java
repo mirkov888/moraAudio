@@ -92,15 +92,28 @@ final class FrostedMonet {
 
     /** Intensitas: 0 Ringan, 1 Sedang, 2 Kuat (default). */
     static final int INTENSITY_DEFAULT = 2;
+    /** v2.3 gaya glass: 0 Monet transparan (default baru
+     *  perintah user), 1 frosted putih susu lama. */
+    static final int STYLE_MONET = 0;
+    static final int STYLE_FROSTED = 1;
+    static int clampStyle(int v) { return v == 1 ? 1 : 0; }
 
     static final class Palette {
         final int tintTop, tintBottom, border;
         final int text, subText, accent, accent2;
         final boolean dynamic;
+        final int style;
 
         Palette(int tintTop, int tintBottom, int border,
                 int text, int subText, int accent, int accent2,
                 boolean dynamic) {
+            this(tintTop, tintBottom, border, text, subText,
+                    accent, accent2, dynamic, STYLE_FROSTED);
+        }
+
+        Palette(int tintTop, int tintBottom, int border,
+                int text, int subText, int accent, int accent2,
+                boolean dynamic, int style) {
             this.tintTop = tintTop;
             this.tintBottom = tintBottom;
             this.border = border;
@@ -109,6 +122,7 @@ final class FrostedMonet {
             this.accent = accent;
             this.accent2 = accent2;
             this.dynamic = dynamic;
+            this.style = clampStyle(style);
         }
     }
 
@@ -122,6 +136,16 @@ final class FrostedMonet {
      *  makin milky/opaque (frosted paling terasa), bukan
      *  makin bening seperti v1.99. */
     static int tintAlphaTop(int intensity) {
+        return tintAlphaTop(intensity, STYLE_FROSTED);
+    }
+    static int tintAlphaTop(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MONET) {
+            switch (clampIntensity(intensity)) {
+                case 0: return 92;
+                case 1: return 118;
+                default: return 148;
+            }
+        }
         switch (clampIntensity(intensity)) {
             case 0: return 182;
             case 1: return 206;
@@ -130,6 +154,16 @@ final class FrostedMonet {
     }
 
     static int tintAlphaBottom(int intensity) {
+        return tintAlphaBottom(intensity, STYLE_FROSTED);
+    }
+    static int tintAlphaBottom(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MONET) {
+            switch (clampIntensity(intensity)) {
+                case 0: return 84;
+                case 1: return 108;
+                default: return 136;
+            }
+        }
         switch (clampIntensity(intensity)) {
             case 0: return 174;
             case 1: return 198;
@@ -141,15 +175,39 @@ final class FrostedMonet {
      *  seperti kaca es, teks gelap kontras di wallpaper
      *  segelap apa pun. */
     static int scrimAlpha(int intensity) {
+        return scrimAlpha(intensity, STYLE_FROSTED);
+    }
+    static int scrimAlpha(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MONET) {
+            switch (clampIntensity(intensity)) {
+                case 0: return 52;
+                case 1: return 68;
+                default: return 84;
+            }
+        }
         switch (clampIntensity(intensity)) {
             case 0: return 56;
             case 1: return 72;
             default: return 88;
         }
     }
+    static int scrimColor(int style) {
+        return clampStyle(style) == STYLE_MONET
+                ? 0xFF0B1220 : 0xFFFFFFFF;
+    }
 
     /** Alpha overlay grain kaca es per intensitas. */
     static int grainAlpha(int intensity) {
+        return grainAlpha(intensity, STYLE_FROSTED);
+    }
+    static int grainAlpha(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MONET) {
+            switch (clampIntensity(intensity)) {
+                case 0: return 0;
+                case 1: return 6;
+                default: return 10;
+            }
+        }
         switch (clampIntensity(intensity)) {
             case 0: return 42;
             case 1: return 58;
@@ -167,6 +225,11 @@ final class FrostedMonet {
     }
 
     static Palette from(Context ctx) {
+        return from(ctx, STYLE_MONET);
+    }
+
+    static Palette from(Context ctx, int style) {
+        style = clampStyle(style);
         if (Build.VERSION.SDK_INT >= 31) {
             try {
                 Resources r = ctx.getResources();
@@ -179,6 +242,24 @@ final class FrostedMonet {
                 int a2_100 = sysColor(r, "system_accent2_100");
                 int a2_600 = sysColor(r, "system_accent2_600");
                 if (n50 != 0 && a1_50 != 0) {
+                    if (style == STYLE_MONET) {
+                        int a1_200 = sysColor(r, "system_accent1_200");
+                        int a1_300 = sysColor(r, "system_accent1_300");
+                        int a2_200 = sysColor(r, "system_accent2_200");
+                        int a2_300 = sysColor(r, "system_accent2_300");
+                        int top = blend(a1_300 != 0 ? a1_300 : a1_600,
+                                0xFF101826, 0.38f);
+                        int bottom = blend(a2_300 != 0 ? a2_300
+                                : (a1_300 != 0 ? a1_300 : a1_600),
+                                0xFF0B1220, 0.48f);
+                        return new Palette(top, bottom,
+                                withAlpha(0xFFFFFFFF, 92),
+                                0xFFFFFFFF,
+                                withAlpha(0xFFFFFFFF, 218),
+                                a1_200 != 0 ? a1_200 : 0xFFBFD7EA,
+                                a2_200 != 0 ? a2_200 : 0xFFC9E8DD,
+                                true, STYLE_MONET);
+                    }
                     // v2.1 kaca es putih susu: tint putih
                     // Monet sangat muda, teks gelap kontras,
                     // aksen lebih pekat untuk play/progress
@@ -201,6 +282,12 @@ final class FrostedMonet {
                             true);
                 }
             } catch (Exception ignored) { }
+        }
+        if (style == STYLE_MONET) {
+            return new Palette(0xFF35455E, 0xFF24384A,
+                    withAlpha(0xFFFFFFFF, 92), 0xFFFFFFFF,
+                    withAlpha(0xFFFFFFFF, 218), 0xFFF2B8C6,
+                    0xFFBFE3DD, false, STYLE_MONET);
         }
         // Fallback pastel Mora (API <31 / dynamic tidak
         // ada): tetap kaca es putih susu, teks gelap.
@@ -234,6 +321,11 @@ final class FrostedMonet {
      * ukuran layar berubah.
      */
     static synchronized Bitmap backdrop(Context ctx) {
+        return backdrop(ctx, STYLE_MONET);
+    }
+
+    static synchronized Bitmap backdrop(Context ctx, int style) {
+        style = clampStyle(style);
         long now = System.currentTimeMillis();
         if (backdropTried && now - backdropCheckedAt < 5000L) {
             return backdropCache;
@@ -257,7 +349,7 @@ final class FrostedMonet {
                 backdropCache = null;
                 return null;
             }
-            int key = backdropKeyOf(ctx, wm);
+            int key = backdropKeyOf(ctx, wm) * 31 + style;
             if (backdropCache != null && key == backdropKey) {
                 return backdropCache;
             }
@@ -270,8 +362,9 @@ final class FrostedMonet {
                     .getDisplayMetrics();
             int sw = Math.max(1, dm.widthPixels);
             int sh = Math.max(1, dm.heightPixels);
-            int bw = Math.max(24, sw / 16);
-            int bh = Math.max(24, sh / 16);
+            int div = style == STYLE_MONET ? 10 : 16;
+            int bw = Math.max(24, sw / div);
+            int bh = Math.max(24, sh / div);
             Bitmap small = Bitmap.createBitmap(bw, bh,
                     Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(small);
@@ -289,11 +382,14 @@ final class FrostedMonet {
             // diangkat, backdrop jadi susu samar bukan
             // wallpaper gelap tajam di balik kaca.
             ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(0.52f);
+            boolean monet = style == STYLE_MONET;
+            cm.setSaturation(monet ? 1.05f : 0.52f);
+            float gain = monet ? 0.82f : 0.40f;
+            float off = monet ? 8f : 152f;
             ColorMatrix lift = new ColorMatrix(new float[]{
-                    0.40f, 0, 0, 0, 152f,
-                    0, 0.40f, 0, 0, 152f,
-                    0, 0, 0.40f, 0, 152f,
+                    gain, 0, 0, 0, off,
+                    0, gain, 0, 0, off,
+                    0, 0, gain, 0, off,
                     0, 0, 0, 1f, 0});
             lift.postConcat(cm);
             sat.setColorFilter(new ColorMatrixColorFilter(lift));
@@ -303,10 +399,15 @@ final class FrostedMonet {
             // v2.0 blur milky kuat: tiga lintasan radius
             // besar di bitmap 1/10, bentuk wajah/detail
             // hilang tinggal warna samar.
-            boxBlur(small, 14);
-            boxBlur(small, 14);
-            boxBlur(small, 14);
-            boxBlur(small, 14);
+            if (style == STYLE_MONET) {
+                boxBlur(small, 10);
+                boxBlur(small, 10);
+            } else {
+                boxBlur(small, 14);
+                boxBlur(small, 14);
+                boxBlur(small, 14);
+                boxBlur(small, 14);
+            }
             backdropCache = small;
             backdropKey = key;
             return small;
@@ -481,9 +582,9 @@ final class FrostedMonet {
                 int intensity, Bitmap backdrop,
                 int screenW, int screenH) {
             super(Orientation.TOP_BOTTOM, new int[]{
-                    withAlpha(p.tintTop, tintAlphaTop(intensity)),
+                    withAlpha(p.tintTop, tintAlphaTop(intensity, p.style)),
                     withAlpha(p.tintBottom,
-                            tintAlphaBottom(intensity))});
+                            tintAlphaBottom(intensity, p.style))});
             this.palette = p;
             this.radiusPx = radiusPx;
             this.strokePx = strokePx;
@@ -558,9 +659,9 @@ final class FrostedMonet {
                 tintShader = new LinearGradient(0, b.top,
                         0, b.bottom,
                         withAlpha(palette.tintTop, scaled(
-                                tintAlphaTop(intensity))),
+                                tintAlphaTop(intensity, palette.style))),
                         withAlpha(palette.tintBottom, scaled(
-                                tintAlphaBottom(intensity))),
+                                tintAlphaBottom(intensity, palette.style))),
                         Shader.TileMode.CLAMP);
             }
             paint.setShader(tintShader);
@@ -569,21 +670,24 @@ final class FrostedMonet {
             // cahaya lembut menyebar seperti kaca es,
             // teks gelap terbaca di wallpaper apa pun.
             paint.setShader(null);
-            paint.setColor(withAlpha(0xFFFFFFFF,
-                    scaled(scrimAlpha(intensity))));
+            paint.setColor(withAlpha(scrimColor(palette.style),
+                    scaled(scrimAlpha(intensity, palette.style))));
             canvas.drawRect(rect, paint);
             // Grain halus kaca es dari tile ter-cache
             // yang diulang; shader dibuat sekali per
             // drawable, draw hanya fill rect ter-clip.
-            if (grainShader == null) {
-                grainShader = new BitmapShader(grainTile(),
-                        Shader.TileMode.REPEAT,
-                        Shader.TileMode.REPEAT);
+            int grainA = scaled(grainAlpha(intensity, palette.style));
+            if (grainA > 0) {
+                if (grainShader == null) {
+                    grainShader = new BitmapShader(grainTile(),
+                            Shader.TileMode.REPEAT,
+                            Shader.TileMode.REPEAT);
+                }
+                paint.setShader(grainShader);
+                paint.setAlpha(grainA);
+                canvas.drawRect(rect, paint);
+                paint.setAlpha(255);
             }
-            paint.setShader(grainShader);
-            paint.setAlpha(scaled(grainAlpha(intensity)));
-            canvas.drawRect(rect, paint);
-            paint.setAlpha(255);
             paint.setShader(null);
             canvas.restoreToCount(save);
             // Border tipis netral.

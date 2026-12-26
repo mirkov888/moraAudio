@@ -268,9 +268,18 @@ public class MainActivity extends Activity
     private LinearLayout pageDots;
     private TextView homeSearchPill;
     private int pendingHomePage = -1;
+    // v2.3 optimasi: interpolator animasi dipakai ulang,
+    // bukan alokasi PathInterpolator tiap animasi.
+    private static final android.view.animation.Interpolator
+            INTERP_SMOOTH = new android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f);
+    private static final android.view.animation.Interpolator
+            INTERP_STD = new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f);
+    private static final android.view.animation.Interpolator
+            INTERP_IN = new android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f);
     private boolean canvasRebuildDeferred = false;
     private boolean dockRebindDeferred = false;
-    private int homePage = 0; // 0-based, maks homePages()-1 (2..8)
+    private int homePage = 0; // 0-based, maks homePages()-1 (1..8)
+    private TiltPages tiltPages;
     private boolean pageAnimating = false;
     private FrameLayout folderOverlay;
     private boolean folderOpen = false;
@@ -912,6 +921,21 @@ public class MainActivity extends Activity
         widgetController = new WidgetController(this);
         drawerController = new DrawerController(this);
         gestureController = new GestureController(this);
+        tiltPages = new TiltPages(this, new TiltPages.Host() {
+            @Override public boolean tiltEnabled() {
+                return prefInternal("tiltPages", false);
+            }
+            @Override public void tiltPage(int dir) {
+                if (drawerController.isOpen() || statsOpen
+                        || folderOpen || homeMenuOpen
+                        || appMenuOpen || draggingIcon) return;
+                int target = homePage + dir;
+                if (target >= 0
+                        && target < homePagesInternal()) {
+                    setHomePageInternal(target, true);
+                }
+            }
+        });
         registerBackCallback();
         backupManager.sanitizePrefs();
         migratePageKeys();
@@ -921,6 +945,12 @@ public class MainActivity extends Activity
         applyEdgeToEdge();
         applyRefreshRateInternal();
         buildUi();
+        // v2.3 backup pending: restore yang commit tapi proses
+        // mati sebelum refresh UI diterapkan penuh di startup.
+        if (prefs.getBoolean("backupRestorePending", false)) {
+            prefs.edit().remove("backupRestorePending").commit();
+            onBackupRestoredInternal(false);
+        }
         applyGlanceVisibilityInternal();
         applyDockSearchVisibilityInternal();
         updateSurfaceTranslucency();
@@ -1389,7 +1419,7 @@ public class MainActivity extends Activity
         // mati = persis warna lama.
         if (prefInternal("frostedMonet", true)) {
             if (frostedPalette == null) {
-                frostedPalette = FrostedMonet.from(this);
+                frostedPalette = FrostedMonet.from(this, glassStyle());
             }
             // v2.0 kartu home milky terbaca: skala alpha
             // tidak lagi turun sampai bening.
@@ -1410,7 +1440,7 @@ public class MainActivity extends Activity
     private GradientDrawable frostedBg(float radiusPx,
             float alphaScale) {
         if (frostedPalette == null) {
-            frostedPalette = FrostedMonet.from(this);
+            frostedPalette = FrostedMonet.from(this, glassStyle());
         }
         android.util.DisplayMetrics dm = getResources()
                 .getDisplayMetrics();
@@ -1419,7 +1449,7 @@ public class MainActivity extends Activity
                 FrostedMonet.clampIntensity(prefs.getInt(
                         "frostedIntensity",
                         FrostedMonet.INTENSITY_DEFAULT)),
-                FrostedMonet.backdrop(this),
+                FrostedMonet.backdrop(this, glassStyle()),
                 dm.widthPixels, dm.heightPixels);
     }
 
@@ -1444,7 +1474,7 @@ public class MainActivity extends Activity
             float radiusPx, int strokeColor) {
         if (prefInternal("frostedMonet", true)) {
             if (frostedPalette == null) {
-                frostedPalette = FrostedMonet.from(this);
+                frostedPalette = FrostedMonet.from(this, glassStyle());
             }
             // v2.0 popup/menu/folder jauh lebih opaque:
             // teks belakang tidak terbaca menembus.
@@ -1464,24 +1494,35 @@ public class MainActivity extends Activity
     private boolean frostedOn() {
         return prefInternal("frostedMonet", true);
     }
+    /** v2.3 gaya glass: 0 Monet transparan default, 1 frosted putih. */
+    int glassStyle() {
+        return FrostedMonet.clampStyle(prefs.getInt("glassStyle", 0));
+    }
+    public void onGlassStyleChanged() {
+        frostedPalette = null;
+        applyFrostedMonetCards(true);
+        refreshDockViews();
+        invalidateStatsPageIfToggleChanged();
+    }
     private int frostedText() {
         if (!frostedOn()) return Color.WHITE;
-        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this);
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
         return frostedPalette.text;
     }
     private int frostedSub() {
         if (!frostedOn()) return Color.argb(190, 210, 235, 240);
-        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this);
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
         return frostedPalette.subText;
     }
     private int frostedTitle() {
         if (!frostedOn()) return Color.rgb(143, 216, 232);
-        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this);
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
         return frostedPalette.accent;
     }
     private int frostedDivider() {
-        return frostedOn() ? Color.argb(36, 20, 28, 36)
-                : Color.argb(28, 255, 255, 255);
+        return frostedOn() && glassStyle() == FrostedMonet.STYLE_FROSTED
+                ? Color.argb(36, 20, 28, 36)
+                : Color.argb(36, 255, 255, 255);
     }
 
     /** v2.2 gaya font: 0 SF Pro user (default),
@@ -2248,7 +2289,16 @@ public class MainActivity extends Activity
     }
 
     @Override public void onFrostedMonetToggled() {
+        frostedPalette = null;
         applyFrostedMonetCards(true);
+    }
+
+    @Override public void onTiltToggled() {
+        if (tiltPages != null) tiltPages.sync(activityResumed);
+    }
+
+    @Override public void deleteEmptyPage(int page) {
+        confirmDeleteEmptyPage(page);
     }
 
     /** v2.2 gaya font berubah: bangun ulang jam, kartu,
@@ -2275,7 +2325,7 @@ public class MainActivity extends Activity
 
     private void applyFrostedMonetCards(boolean rebuild) {
         boolean on = prefInternal("frostedMonet", true);
-        frostedPalette = on ? FrostedMonet.from(this) : null;
+        frostedPalette = on ? FrostedMonet.from(this, glassStyle()) : null;
         if (glanceView != null) {
             if (on) {
                 glanceView.setBackground(
@@ -2358,6 +2408,7 @@ public class MainActivity extends Activity
     private void syncPerfMeter() {
         if (!prefInternal("perfMeter", false)) {
             if (perfMeter != null) perfMeter.stop();
+        if (tiltPages != null) tiltPages.sync(false);
             return;
         }
         if (perfMeter == null) perfMeter = new FramePerfMeter();
@@ -2541,7 +2592,7 @@ public class MainActivity extends Activity
         statsPage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         statsPage.animate().translationX(target)
                 .setDuration(duration)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .setInterpolator(INTERP_SMOOTH)
                 .setUpdateListener(a -> applyStatsProgress())
                 // Cancel (drag baru menyela) juga memicu end action:
                 // generasi lama tidak boleh menyembunyikan halaman.
@@ -4752,7 +4803,7 @@ public class MainActivity extends Activity
 
 
     // ---------- Halaman beranda dinamis (Fase 2.1, v1.54) ----------
-    // Jumlah halaman 2..8 (pref homePages, default 2 = perilaku
+    // Jumlah halaman 1..8 (pref homePages, default 2 = perilaku
     // lama). Pin/posisi per halaman kunci generik pinned_<n>/
     // pos_<n>; canvas hanya membangun halaman aktif, jadi halaman
     // lain tidak memakan RAM (sudah begitu sejak v1.34).
@@ -4766,7 +4817,7 @@ public class MainActivity extends Activity
 
     private int homePagesInternal() {
         try {
-            return Math.max(2, Math.min(8,
+            return Math.max(1, Math.min(8,
                     prefs.getInt("homePages", 2)));
         } catch (ClassCastException e) {
             return 2;
@@ -4836,7 +4887,7 @@ public class MainActivity extends Activity
 
     /** Naikkan homePages bila data memakai halaman lebih tinggi. */
     private void ensurePageCountCoversDataInternal() {
-        int needed = 2;
+        int needed = 1;
         for (int pg = 0; pg < 8; pg++) {
             if (!csvSetInternal(pinnedKey(pg)).isEmpty()) {
                 needed = Math.max(needed, pg + 1);
@@ -4890,7 +4941,7 @@ public class MainActivity extends Activity
      * tidak pernah dibuang diam-diam.
      */
     private boolean setHomePageCountInternal(int count) {
-        count = Math.max(2, Math.min(8, count));
+        count = Math.max(1, Math.min(8, count));
         int current = homePagesInternal();
         if (count == current) return true;
         if (lockDesktopInternal()) { toastLockedInternal(); return false; }
@@ -4920,6 +4971,72 @@ public class MainActivity extends Activity
         rebuildHomeCanvasInternal();
         toast("Halaman beranda: " + count);
         return true;
+    }
+
+    /** v2.3 hapus halaman kosong mana pun (termasuk halaman 2
+     *  saat total 2): konfirmasi singkat, data halaman sesudahnya
+     *  geser turun, minimal satu halaman tetap ada. */
+    void confirmDeleteEmptyPage(int page) {
+        int count = homePagesInternal();
+        if (count <= 1) { toast("Minimal 1 halaman"); return; }
+        if (page < 0 || page >= count) return;
+        if (lockDesktopInternal()) { toastLockedInternal(); return; }
+        if (pageItemCount(page) > 0) {
+            toast("Halaman " + (page + 1)
+                    + " masih ada isinya, kosongkan dulu");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus halaman " + (page + 1) + "?")
+                .setMessage("Halaman ini kosong. Halaman sesudahnya "
+                        + "geser naik, layout lain tidak berubah.")
+                .setPositiveButton("Hapus", (d, w) ->
+                        doDeleteEmptyPage(page))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void doDeleteEmptyPage(int page) {
+        int count = homePagesInternal();
+        if (count <= 1 || pageItemCount(page) > 0) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        // Pin/posisi halaman sesudahnya geser turun satu kunci.
+        for (int pg = page; pg < count - 1; pg++) {
+            String pin = prefs.getString(pinnedKey(pg + 1), "");
+            String pos = prefs.getString(posKey(pg + 1), "");
+            if (pin == null || pin.isEmpty()) ed.remove(pinnedKey(pg));
+            else ed.putString(pinnedKey(pg), pin);
+            if (pos == null || pos.isEmpty()) ed.remove(posKey(pg));
+            else ed.putString(posKey(pg), pos);
+        }
+        ed.remove(pinnedKey(count - 1)).remove(posKey(count - 1));
+        ed.putInt("homePages", count - 1);
+        ed.commit();
+        List<Folder> folders = loadFolders();
+        boolean fChanged = false;
+        for (Folder fo : folders) {
+            int np = CoreLogic.shiftedPageAfterDelete(fo.page, page);
+            if (np != fo.page) { fo.page = np; fChanged = true; }
+        }
+        if (fChanged) saveFolders(folders);
+        List<CoreLogic.PinnedShortcut> pins = loadPinnedShortcuts();
+        boolean pChanged = false;
+        for (CoreLogic.PinnedShortcut pin : pins) {
+            int np = CoreLogic.shiftedPageAfterDelete(pin.page, page);
+            if (np != pin.page) { pin.page = np; pChanged = true; }
+        }
+        if (pChanged) savePinnedShortcuts(pins);
+        if (widgetController != null) {
+            widgetController.shiftPagesAfterDelete(page);
+        }
+        if (homePage > page) homePage--;
+        if (homePage >= count - 1) homePage = count - 2;
+        if (homePage < 0) homePage = 0;
+        pendingHomePage = -1;
+        updatePageDotsInternal();
+        rebuildHomeCanvasInternal();
+        toast("Halaman " + (page + 1) + " dihapus · tersisa "
+                + (count - 1) + " halaman");
     }
 
     /** Dialog pilih halaman (pin/pindah folder/shortcut/widget). */
@@ -5032,12 +5149,12 @@ public class MainActivity extends Activity
      *  mengurangi halaman kosong dari beranda. */
     private void showPageDotsMenu() {
         int count = homePagesInternal();
-        boolean lastEmpty = pageItemCount(count - 1) == 0;
+        boolean curEmpty = pageItemCount(homePage) == 0;
         String[] items = {
                 "Tambah halaman",
-                lastEmpty && count > 2
-                        ? "Hapus halaman terakhir (kosong)"
-                        : "Hapus halaman terakhir",
+                curEmpty && count > 1
+                        ? "Hapus halaman ini (kosong)"
+                        : "Hapus halaman ini",
                 "Jumlah halaman: " + count
         };
         new AlertDialog.Builder(this)
@@ -5049,7 +5166,7 @@ public class MainActivity extends Activity
                             setHomePageInternal(count, true);
                         }
                     } else if (which == 1) {
-                        removeLastEmptyPage();
+                        confirmDeleteEmptyPage(homePage);
                     } else {
                         toast("Atur juga di Settings > Home screen");
                     }
@@ -5061,19 +5178,7 @@ public class MainActivity extends Activity
     /** Kurangi satu halaman: hanya halaman terakhir dan hanya
      *  bila kosong, data tidak pernah dibuang diam-diam. */
     private void removeLastEmptyPage() {
-        int count = homePagesInternal();
-        if (count <= 2) {
-            toast("Minimal 2 halaman");
-            return;
-        }
-        if (pageItemCount(count - 1) > 0) {
-            toast("Halaman " + count + " masih ada isinya, "
-                    + "kosongkan dulu");
-            return;
-        }
-        if (setHomePageCountInternal(count - 1)) {
-            setHomePageInternal(count - 2, true);
-        }
+        confirmDeleteEmptyPage(homePage);
     }
 
     private void setHomePageInternal(int page, boolean animate) {
@@ -5098,7 +5203,7 @@ public class MainActivity extends Activity
         homeCanvas.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         homeCanvas.animate().alpha(0f).translationX(-dir * dpInternal(46))
                 .setDuration(120)
-                .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                .setInterpolator(INTERP_IN)
                 .withEndAction(() -> {
                     rebuildHomeCanvasInternal();
                     homeCanvas.setTranslationX(dir * dpInternal(46));
@@ -5490,7 +5595,7 @@ public class MainActivity extends Activity
             row.setAlpha(0f);
             row.animate().alpha(1f).setStartDelay(9L * i)
                     .setDuration(130)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .setInterpolator(INTERP_STD)
                     .start();
         }
         int menuH = dpInternal(50) + items.length * (rowH + 1);
@@ -5530,7 +5635,7 @@ public class MainActivity extends Activity
         menu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         appMenuOverlay.animate().alpha(1f).setDuration(110).withLayer().start();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .setInterpolator(INTERP_SMOOTH)
                 .withEndAction(() -> menu.setLayerType(
                         View.LAYER_TYPE_NONE, null))
                 .start();
@@ -6445,7 +6550,9 @@ public class MainActivity extends Activity
                 .withLayer().start();
         card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         card.animate().scaleX(1f).scaleY(1f).setDuration(210)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .setInterpolator(INTERP_SMOOTH)
+                .withEndAction(() -> card.setLayerType(
+                        View.LAYER_TYPE_NONE, null))
                 .start();
     }
 
@@ -6646,8 +6753,7 @@ public class MainActivity extends Activity
             tapLp.gravity = Gravity.CENTER_HORIZONTAL;
             tapLp.topMargin = dpInternal(14);
             emptyCard.addView(tapHint, tapLp);
-            if (homePage == homePagesInternal() - 1
-                    && homePagesInternal() > 2) {
+            if (homePagesInternal() > 1) {
                 TextView del = makeText("Hapus halaman ini", 14,
                         Color.WHITE, true);
                 del.setShadowLayer(0, 0, 0, 0);
@@ -6666,11 +6772,11 @@ public class MainActivity extends Activity
                 delLp.gravity = Gravity.CENTER_HORIZONTAL;
                 delLp.topMargin = dpInternal(14);
                 del.setLayoutParams(delLp);
-                del.setOnClickListener(v -> removeLastEmptyPage());
+                del.setOnClickListener(v -> confirmDeleteEmptyPage(homePage));
                 emptyCard.addView(del);
-            } else if (homePagesInternal() > 2) {
+            } else if (homePagesInternal() <= 1) {
                 TextView hint = makeText(
-                        "Hapus halaman: tekan lama titik halaman",
+                        "Satu-satunya halaman, tidak bisa dihapus",
                         12, Color.argb(220, 255, 255, 255), false);
                 hint.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams hintLp =
@@ -6910,7 +7016,7 @@ public class MainActivity extends Activity
         zone.setBackground(bg);
         zone.animate().scaleX(hot ? 1.08f : 1f).scaleY(hot ? 1.08f : 1f)
                 .setDuration(130)
-                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                .setInterpolator(INTERP_STD)
                 .start();
     }
 
@@ -7402,9 +7508,27 @@ public class MainActivity extends Activity
             rebindHomeInPlace(true);
         }
         rebindDockInPlace();
+        // v2.3 badge di folder yang sedang dibuka ikut segar
+        // saat notifikasi berubah (adopsi Lawnchair).
+        if (folderOpen && folderOverlay != null) {
+            rebindFolderOverlayBadges(folderOverlay);
+        }
         if (drawerController.suggestionsRow() != null) {
             for (int i = 0; i < drawerController.suggestionsRow().getChildCount(); i++) {
                 drawerController.suggestionsRow().getChildAt(i).invalidate();
+            }
+        }
+    }
+
+    private void rebindFolderOverlayBadges(View v) {
+        Object tag = v.getTag();
+        if (tag instanceof Holder && ((Holder) tag).entry != null) {
+            bindCell(v, ((Holder) tag).entry, true, 0);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                rebindFolderOverlayBadges(g.getChildAt(i));
             }
         }
     }
@@ -7798,6 +7922,24 @@ public class MainActivity extends Activity
             }
             default:
                 break;
+        }
+        // v2.3 ikon bertema Monet (Lawnchair): lapisan
+        // monochrome adaptif tint Monet konsisten semua
+        // permukaan; tidak ada lapisan = ikon asli.
+        if (prefInternal("themedMonet", false)
+                && Build.VERSION.SDK_INT >= 33) {
+            try {
+                Drawable icon = activityIconDrawable(e);
+                if (icon instanceof AdaptiveIconDrawable) {
+                    FrostedMonet.Palette p =
+                            FrostedMonet.from(this, FrostedMonet.STYLE_MONET);
+                    Bitmap themed = MonoIcons.renderThemed(
+                            ((AdaptiveIconDrawable) icon).getMonochrome(),
+                            p.tintTop, p.accent);
+                    if (themed != null) return shapedIcon(themed);
+                }
+            } catch (Exception ignored) { }
+            return loadOriginalIcon(e);
         }
         // Icon pack eksternal menang bila dipilih; gagal/tak
         // terpetakan jatuh ke mono/asli, tidak pernah ikon kosong.
@@ -8639,7 +8781,7 @@ public class MainActivity extends Activity
             srow.setAlpha(0f);
             srow.animate().alpha(1f)
                     .setStartDelay(9L * shortcutRows).setDuration(130)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .setInterpolator(INTERP_STD)
                     .start();
             shortcutRows++;
         }
@@ -8700,7 +8842,7 @@ public class MainActivity extends Activity
             row.setAlpha(0f);
             row.animate().alpha(1f)
                     .setStartDelay(9L * i).setDuration(130)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .setInterpolator(INTERP_STD)
                     .start();
         }
 
@@ -8740,7 +8882,7 @@ public class MainActivity extends Activity
         appMenuOverlay.animate().alpha(1f).setDuration(110).withLayer().start();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setDuration(190)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .setInterpolator(INTERP_SMOOTH)
                 .withEndAction(() -> menu.setLayerType(
                         View.LAYER_TYPE_NONE, null))
                 .start();
@@ -10194,7 +10336,7 @@ public class MainActivity extends Activity
             menu.animate().cancel();
             menu.animate().alpha(0f).scaleX(0.92f).scaleY(0.92f)
                     .setDuration(140)
-                    .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                    .setInterpolator(INTERP_IN)
                     .withEndAction(() -> {
                         if (rootView != null) rootView.removeView(overlay);
                     })
@@ -10385,7 +10527,7 @@ public class MainActivity extends Activity
         undoBar.setAlpha(0f);
         undoBar.setTranslationY(dpInternal(18));
         undoBar.animate().alpha(1f).translationY(0f).setDuration(200)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .setInterpolator(INTERP_SMOOTH)
                 .start();
         undoDismissRunnable = () -> hideUndoBar(true);
         handler.postDelayed(undoDismissRunnable, 4200);
@@ -10876,6 +11018,17 @@ public class MainActivity extends Activity
                     closeHomeMenu();
                     handler.postDelayed(() -> homeMenuPick(10), 100);
                 }));
+        if (homePagesInternal() > 1) {
+            menu.addView(menuRow("✕",
+                    "Hapus halaman ini"
+                            + (pageItemCount(homePage) == 0
+                            ? " (kosong)" : ""),
+                    null, v -> {
+                        closeHomeMenu();
+                        handler.postDelayed(() ->
+                                confirmDeleteEmptyPage(homePage), 100);
+                    }));
+        }
         menu.addView(menuRow("⌂", "Pengaturan", null, v -> {
             closeHomeMenu();
             handler.postDelayed(() -> homeMenuPick(6), 100);
@@ -10916,7 +11069,7 @@ public class MainActivity extends Activity
         menu.animate().cancel();
         menu.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setDuration(180)
-                .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                .setInterpolator(INTERP_SMOOTH)
                 .withEndAction(() -> menu.setLayerType(
                         View.LAYER_TYPE_NONE, null))
                 .start();
@@ -10925,7 +11078,7 @@ public class MainActivity extends Activity
             home.animate().cancel();
             home.animate().scaleX(0.975f).scaleY(0.975f).alpha(0.9f)
                     .setDuration(170)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .setInterpolator(INTERP_STD)
                     .start();
         }
     }
@@ -11032,7 +11185,7 @@ public class MainActivity extends Activity
             home.animate().cancel();
             home.animate().scaleX(1f).scaleY(1f).alpha(1f)
                     .setDuration(170)
-                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f))
+                    .setInterpolator(INTERP_STD)
                     .withEndAction(() -> home.setLayerType(
                             View.LAYER_TYPE_NONE, null))
                     .start();
@@ -11046,7 +11199,7 @@ public class MainActivity extends Activity
             menu.animate().cancel();
             menu.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f)
                     .setDuration(150)
-                    .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+                    .setInterpolator(INTERP_IN)
                     .withEndAction(() -> {
                         if (rootView != null) rootView.removeView(overlay);
                     })
@@ -11335,6 +11488,10 @@ public class MainActivity extends Activity
     @Override public SharedPreferences prefs() { return prefs; }
 
     @Override public void onBackupRestored() {
+        onBackupRestoredInternal(true);
+    }
+
+    private void onBackupRestoredInternal(boolean showSettings) {
         // Restore bisa mengubah toggle kartu lanjutan Statistik.
         invalidateStatsPageIfToggleChanged();
         // Restore bisa mengubah toggle kartu media At a Glance.
@@ -11388,8 +11545,10 @@ public class MainActivity extends Activity
         refreshGlanceNowInternal();
         maybeRefreshWeather();
         refreshAdapterViews();
-        toast("Layout + pengaturan dipulihkan");
-        settingsScreens.showSettingsList();
+        if (showSettings) {
+            toast("Layout + pengaturan dipulihkan");
+            settingsScreens.showSettingsList();
+        }
     }
 
 
@@ -12046,6 +12205,7 @@ public class MainActivity extends Activity
         }
         widgetController.startListening();
         syncPerfMeter();
+        if (tiltPages != null) tiltPages.sync(true);
         // Kartu media: toggle bisa berubah lewat restore saat
         // background; sync membuat/menghancurkan sesuai pref,
         // lalu listener sesi hidup lagi hanya saat resumed.
