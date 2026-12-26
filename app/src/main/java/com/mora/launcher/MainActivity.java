@@ -1417,7 +1417,7 @@ public class MainActivity extends Activity
         // cuaca/media/search/dock/widget/dll). Toggle
         // frostedMonet nyala = frosted Monet konsisten;
         // mati = persis warna lama.
-        if (prefInternal("frostedMonet", true)) {
+        if (frostedOn()) {
             if (frostedPalette == null) {
                 frostedPalette = FrostedMonet.from(this, glassStyle());
             }
@@ -1472,7 +1472,7 @@ public class MainActivity extends Activity
 
     private GradientDrawable surfaceBgPx(int color,
             float radiusPx, int strokeColor) {
-        if (prefInternal("frostedMonet", true)) {
+        if (frostedOn()) {
             if (frostedPalette == null) {
                 frostedPalette = FrostedMonet.from(this, glassStyle());
             }
@@ -1492,11 +1492,14 @@ public class MainActivity extends Activity
     /** v2.1 kaca es putih: teks di permukaan frosted
      *  gelap kontras; toggle mati = putih persis lama. */
     private boolean frostedOn() {
+        // Migrasi v2.4 dulu: default Material 3 biasa.
+        FrostedMonet.resolveStyle(prefs);
         return prefInternal("frostedMonet", true);
     }
-    /** v2.3 gaya glass: 0 Monet transparan default, 1 frosted putih. */
+    /** v2.4 gaya permukaan: 2 Material 3 biasa default,
+     *  0 Monet transparan, 1 frosted putih. */
     int glassStyle() {
-        return FrostedMonet.clampStyle(prefs.getInt("glassStyle", 0));
+        return FrostedMonet.resolveStyle(prefs);
     }
     public void onGlassStyleChanged() {
         frostedPalette = null;
@@ -1520,7 +1523,11 @@ public class MainActivity extends Activity
         return frostedPalette.accent;
     }
     private int frostedDivider() {
-        return frostedOn() && glassStyle() == FrostedMonet.STYLE_FROSTED
+        if (!frostedOn()) return Color.argb(36, 255, 255, 255);
+        // Divider mengikuti luminansi teks permukaan:
+        // surface terang = garis gelap, gelap = garis putih.
+        int t = frostedText();
+        return FrostedMonet.luminance(t) < 0.35
                 ? Color.argb(36, 20, 28, 36)
                 : Color.argb(36, 255, 255, 255);
     }
@@ -1727,6 +1734,7 @@ public class MainActivity extends Activity
     private FramePerfMeter perfMeter = null;
     private boolean perfMeterBuilt = false;
     private boolean statsFrostedBuilt = false;
+    private int statsGlassStyleBuilt = -1;
     private TextView perfMeterText = null;
 
     private StatCard makeStatCard(LinearLayout parent, String title) {
@@ -1816,7 +1824,8 @@ public class MainActivity extends Activity
     }
 
     private void buildStatsPage(FrameLayout root) {
-        statsFrostedBuilt = prefInternal("frostedMonet", true);
+        statsFrostedBuilt = frostedOn();
+        statsGlassStyleBuilt = glassStyle();
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable statsBg = new GradientDrawable();
@@ -1929,7 +1938,9 @@ public class MainActivity extends Activity
                 && perfMeterBuilt
                 == prefInternal("perfMeter", false)
                 && statsFrostedBuilt
-                == prefInternal("frostedMonet", true)) return;
+                == frostedOn()
+                && statsGlassStyleBuilt
+                == glassStyle()) return;
         handler.removeCallbacks(statsRunnable);
         statsAnimGen++;
         statsOpen = false;
@@ -2324,7 +2335,7 @@ public class MainActivity extends Activity
     }
 
     private void applyFrostedMonetCards(boolean rebuild) {
-        boolean on = prefInternal("frostedMonet", true);
+        boolean on = frostedOn();
         frostedPalette = on ? FrostedMonet.from(this, glassStyle()) : null;
         if (glanceView != null) {
             if (on) {
@@ -2396,7 +2407,7 @@ public class MainActivity extends Activity
 
     // GlanceMediaCard.Host v1.98: null = frosted mati.
     @Override public FrostedMonet.Palette frostedPalette() {
-        return prefInternal("frostedMonet", true)
+        return frostedOn()
                 ? frostedPalette : null;
     }
 
@@ -5480,16 +5491,43 @@ public class MainActivity extends Activity
     /** Menu folder kartu anchored (sama bahasa visual menu
      *  aplikasi), bukan AlertDialog abu. Aksi persis sama. */
     private void showFolderMenu(String folderId, View anchor) {
+        showFolderMenu(folderId, anchor, false);
+    }
+
+    /** v2.4 menu folder simple: utama maks 5 baris
+     *  (Buka, Tambah/atur, Ganti nama, Pin dock,
+     *  Lainnya); Pindah halaman, Gestur ikon, dan Hapus
+     *  folder masuk submenu Lainnya, fungsi tidak hilang. */
+    private void showFolderMenu(String folderId, View anchor,
+            boolean more) {
         Folder folder = folderById(folderId);
         if (folder == null || rootView == null || appMenuOpen) return;
         boolean inDock = csvSetInternal("dock")
                 .contains("folder_" + folderId);
-        String[] items = {"Buka folder", "Tambah / atur aplikasi",
-                "Ganti nama", "Pindah halaman\u2026",
+        String[] allItems = {"Buka folder",
+                "Tambah / atur aplikasi", "Ganti nama",
+                "Pindah halaman\u2026",
                 inDock ? "Lepas dari dock" : "Pin ke dock",
                 "Gestur ikon", "Hapus folder"};
-        String[] icons = {"\u25a6", "\uff0b", "\u270e", "\u21c4",
-                "\u25a6", "\u2195", "\u2715"};
+        String[] allIcons = {"\u25a6", "\uff0b", "\u270e",
+                "\u21c4", "\u25a6", "\u2195", "\u2715"};
+        int[] visible = more
+                ? new int[]{-2, 3, 5, 6}
+                : new int[]{0, 1, 2, 4, -1};
+        String[] items = new String[visible.length];
+        String[] icons = new String[visible.length];
+        for (int i = 0; i < visible.length; i++) {
+            if (visible[i] == -1) {
+                items[i] = "Lainnya";
+                icons[i] = "\u22ef";
+            } else if (visible[i] == -2) {
+                items[i] = "Kembali";
+                icons[i] = "\u2039";
+            } else {
+                items[i] = allItems[visible[i]];
+                icons[i] = allIcons[visible[i]];
+            }
+        }
         appMenuOpen = true;
         updateWallpaperBlur();
         appMenuOverlay = new FrameLayout(this);
@@ -5502,8 +5540,10 @@ public class MainActivity extends Activity
         menu.setClipToOutline(true);
         menu.setElevation(dpInternal(14));
         int menuW = dpInternal(252);
-        TextView head = makeText(folder.name + "  \u00b7  "
-                + visibleFolderCount(folder) + " aplikasi",
+        TextView head = makeText(folder.name + (more
+                        ? "  \u00b7  Lainnya"
+                        : "  \u00b7  " + visibleFolderCount(folder)
+                                + " aplikasi"),
                 15, frostedText(), true);
         head.setShadowLayer(0, 0, 0, 0);
         head.setMaxLines(1);
@@ -5514,7 +5554,7 @@ public class MainActivity extends Activity
                 menuW, dpInternal(50)));
         int rowH = dpInternal(48);
         for (int i = 0; i < items.length; i++) {
-            final int which = i;
+            final int which = visible[i];
             View div = new View(this);
             div.setBackgroundColor(frostedDivider());
             LinearLayout.LayoutParams divLp =
@@ -5525,7 +5565,7 @@ public class MainActivity extends Activity
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dpInternal(18), 0, dpInternal(18), 0);
-            boolean danger = which == items.length - 1;
+            boolean danger = which == 6;
             TextView ic = makeText(icons[i], 15,
                     danger ? Color.rgb(198, 40, 40)
                             : frostedSub(), false);
@@ -5540,7 +5580,20 @@ public class MainActivity extends Activity
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
+            if (which == -1) {
+                TextView chev = makeText("\u203a", 18,
+                        frostedSub(), false);
+                chev.setShadowLayer(0, 0, 0, 0);
+                row.addView(chev);
+            }
+            row.setContentDescription(items[i]);
             row.setOnClickListener(v -> {
+                if (which == -1 || which == -2) {
+                    closeAppMenu();
+                    handler.postDelayed(() -> showFolderMenu(
+                            folderId, anchor, which == -1), 150);
+                    return;
+                }
                 closeAppMenu();
                 handler.postDelayed(() -> {
                     if (which > 0 && lockDesktopInternal()) {
@@ -7932,7 +7985,7 @@ public class MainActivity extends Activity
                 Drawable icon = activityIconDrawable(e);
                 if (icon instanceof AdaptiveIconDrawable) {
                     FrostedMonet.Palette p =
-                            FrostedMonet.from(this, FrostedMonet.STYLE_MONET);
+                            FrostedMonet.from(this, glassStyle());
                     Bitmap themed = MonoIcons.renderThemed(
                             ((AdaptiveIconDrawable) icon).getMonochrome(),
                             p.tintTop, p.accent);
@@ -8590,6 +8643,7 @@ public class MainActivity extends Activity
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dpInternal(6), dpInternal(11), dpInternal(6), dpInternal(11));
+            row.setMinimumHeight(dpInternal(48));
 
             TextView badge = makeText(icons != null && i < icons.length ? icons[i] : "•",
                     15, frostedTitle(), true);
@@ -8597,7 +8651,7 @@ public class MainActivity extends Activity
             badge.setGravity(Gravity.CENTER);
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setShape(GradientDrawable.OVAL);
-            badgeBg.setColor(frostedOn() ? Color.argb(46, 20, 60, 80) : Color.argb(70, 143, 216, 232));
+            badgeBg.setColor(frostedOn() ? FrostedMonet.withAlpha(frostedTitle(), 46) : Color.argb(70, 143, 216, 232));
             badge.setBackground(badgeBg);
             row.addView(badge, new LinearLayout.LayoutParams(dpInternal(38), dpInternal(38)));
 
@@ -8645,6 +8699,17 @@ public class MainActivity extends Activity
     /** Menu aplikasi anchored ala video Lawnchair: segmented gelap
      *  muncul dari ikon yang ditekan lama, bukan dialog bawah. */
     private void showAppMenu(AppEntry e, View anchor) {
+        showAppMenu(e, anchor, false);
+    }
+
+    /** v2.4 menu aplikasi simple Material 3: utama maks
+     *  5 baris (App info, Pin ke halaman, Tambah ke
+     *  folder, Pin ke dock, Lainnya). Sembunyikan,
+     *  Uninstall, Ubah nama & ikon, Gestur ikon, Bubble,
+     *  Pilih banyak, Customize, dan shortcut aplikasi
+     *  masuk submenu Lainnya; semua fungsi tetap ada. */
+    private void showAppMenu(AppEntry e, View anchor,
+            boolean more) {
         if (appMenuOpen || rootView == null || e == null) return;
         appMenuOpen = true;
         updateWallpaperBlur();
@@ -8657,7 +8722,7 @@ public class MainActivity extends Activity
                 pinPages.append(pg + 1);
             }
         }
-        String[] items = {
+        String[] allItems = {
                 "App info",
                 pinPages.length() == 0 ? "Pin ke halaman…"
                         : "Pin halaman " + pinPages + " · ubah…",
@@ -8671,15 +8736,33 @@ public class MainActivity extends Activity
                 "Pilih banyak",
                 "Customize · " + iconThemeLabel().replace("Tema ikon: ", "")
         };
-        String[] icons = {"ⓘ", "＋", "▭", "▦", "◐", "🗑", "✎", "↕", "◍", "☑", "◑"};
+        String[] allIcons = {"ⓘ", "＋", "▭", "▦", "◐", "✕",
+                "✎", "↕", "◍", "☑", "◑"};
+        int[] visible = more
+                ? new int[]{-2, 4, 5, 6, 7, 8, 9, 10}
+                : new int[]{0, 1, 2, 3, -1};
+        String[] items = new String[visible.length];
+        String[] icons = new String[visible.length];
+        for (int i = 0; i < visible.length; i++) {
+            if (visible[i] == -1) {
+                items[i] = "Lainnya";
+                icons[i] = "⋯";
+            } else if (visible[i] == -2) {
+                items[i] = "Kembali";
+                icons[i] = "‹";
+            } else {
+                items[i] = allItems[visible[i]];
+                icons[i] = allIcons[visible[i]];
+            }
+        }
         // Shortcut aplikasi (dinamis/statis) dari LauncherApps,
         // hanya bila Mora Launcher launcher bawaan (izin host).
-        List<ShortcutInfo> shortcuts = appShortcuts(e.pkg);
-        // Menu kini 11 baris + maks 4 shortcut: baris dipadatkan
-        // supaya menu tidak keluar layar di sweet2.
-        int estRows = items.length + Math.min(4, shortcuts.size()
-                + (hasShortcutHostPermission() ? 0 : 1));
-        int rowH = dpInternal(estRows > 12 ? 40 : 44);
+        // Shortcut hanya di submenu Lainnya supaya menu
+        // utama tetap tepat 5 baris.
+        List<ShortcutInfo> shortcuts = more
+                ? appShortcuts(e.pkg)
+                : java.util.Collections.emptyList();
+        int rowH = dpInternal(48);
 
         appMenuOverlay = new FrameLayout(this);
         appMenuOverlay.setBackgroundColor(Color.argb(28, 0, 0, 0));
@@ -8694,9 +8777,9 @@ public class MainActivity extends Activity
                 Color.rgb(43, 47, 49), 20, 0));
         menu.setClipToOutline(true);
         menu.setElevation(dpInternal(12));
-        int menuW = dpInternal(238);
+        int menuW = dpInternal(252);
         int shortcutRows = 0;
-        if (!hasShortcutHostPermission()) {
+        if (more && !hasShortcutHostPermission()) {
             // Jujur: shortcut hanya tersedia untuk launcher bawaan.
             TextView note = makeText(
                     "Shortcut tidak tersedia · Mora bukan launcher bawaan",
@@ -8786,25 +8869,43 @@ public class MainActivity extends Activity
             shortcutRows++;
         }
         for (int i = 0; i < items.length; i++) {
-            final int which = i;
+            final int which = visible[i];
+            boolean danger = which == 5;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dpInternal(16), 0, dpInternal(16), 0);
             TextView ic = makeText(icons[i], 15,
-                    frostedSub(), false);
+                    danger ? Color.rgb(198, 40, 40)
+                            : frostedSub(), false);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
             row.addView(ic, new LinearLayout.LayoutParams(dpInternal(26),
                     ViewGroup.LayoutParams.WRAP_CONTENT));
-            TextView label = makeText(items[i], 15, frostedText(), false);
+            TextView label = makeText(items[i], 15,
+                    danger ? Color.rgb(198, 40, 40)
+                            : frostedText(), false);
             label.setShadowLayer(0, 0, 0, 0);
+            label.setMaxLines(1);
+            label.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             labelLp.leftMargin = dpInternal(10);
             row.addView(label, labelLp);
+            if (which == -1) {
+                TextView chev = makeText("›", 18,
+                        frostedSub(), false);
+                chev.setShadowLayer(0, 0, 0, 0);
+                row.addView(chev);
+            }
+            row.setContentDescription(items[i]);
             row.setOnClickListener(v -> {
-                if (which == 10) {
+                if (which == -1 || which == -2) {
+                    closeAppMenu();
+                    handler.postDelayed(() -> showAppMenu(
+                            e, anchor, which == -1), 150);
+                } else if (which == 10) {
                     closeAppMenu();
                     handler.postDelayed(settingsScreens::chooseIconPack, 90);
                 } else if (which == 9) {
@@ -10966,7 +11067,7 @@ public class MainActivity extends Activity
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
             tile.setPadding(dpInternal(4), dpInternal(10), dpInternal(4), dpInternal(8));
-            tile.setBackground(menuRipple(frostedOn() ? Color.argb(26, 20, 28, 36) : Color.argb(30, 255, 255, 255),
+            tile.setBackground(menuRipple(frostedOn() ? FrostedMonet.withAlpha(frostedText(), 26) : Color.argb(30, 255, 255, 255),
                     16));
             tile.setContentDescription(tileLabels[i]);
             TextView ic = makeText(tileIcons[i], 20, currentAccentColor(), true);
@@ -11089,11 +11190,14 @@ public class MainActivity extends Activity
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dpInternal(999));
         bg.setColor(locked ? currentAccentColor()
-                : Color.argb(36, 255, 255, 255));
+                : FrostedMonet.withAlpha(frostedText(), 28));
         chip.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
+                ColorStateList.valueOf(
+                        FrostedMonet.withAlpha(frostedText(), 60)),
                 bg, null));
-        chip.setTextColor(Color.WHITE);
+        FrostedMonet.Palette lp = frostedPalette();
+        chip.setTextColor(locked && lp != null ? lp.onAccent
+                : frostedText());
     }
 
     private RippleDrawable menuRipple(int color, float radiusDp) {
@@ -11119,7 +11223,8 @@ public class MainActivity extends Activity
         badge.setGravity(Gravity.CENTER);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setShape(GradientDrawable.OVAL);
-        badgeBg.setColor(Color.argb(34, 255, 255, 255));
+        badgeBg.setColor(FrostedMonet.withAlpha(
+                currentAccentColor(), 34));
         badge.setBackground(badgeBg);
         row.addView(badge, new LinearLayout.LayoutParams(dpInternal(34), dpInternal(34)));
         TextView lb = makeText(label, 15, frostedText(), false);
@@ -12212,7 +12317,7 @@ public class MainActivity extends Activity
         syncGlanceMediaCard();
         // Wallpaper/tema sistem bisa berubah saat background:
         // palet Monet dibaca ulang hanya bila toggle menyala.
-        if (prefInternal("frostedMonet", true)) {
+        if (frostedOn()) {
             applyFrostedMonetCards();
         }
         // Drag yang UP-nya hilang (telepon masuk, power, gesture

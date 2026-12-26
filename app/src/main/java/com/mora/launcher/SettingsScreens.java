@@ -410,7 +410,8 @@ final class SettingsScreens {
                     bg.setColor(i == selected
                             ? host.accentColor()
                             : (host.frostedPalette() != null
-                                    ? Color.argb(40, 20, 28, 36)
+                                    ? FrostedMonet.withAlpha(
+                                            cardText(), 28)
                                     : Color.rgb(40, 48, 46)));
                     t.setBackground(bg);
                     t.setEnabled(!profileBusy);
@@ -555,13 +556,13 @@ final class SettingsScreens {
                 valueRow(card, "Style jam", host.clockStyleName()
                                 + " · Default tetap tampilan sekarang",
                         this::chooseClockStyle);
-                toggleRow(card, "Glass Monet transparan",
-                        "Tint transparan warna Monet wallpaper "
-                                + "di kartu cuaca, media, search, "
+                toggleRow(card, "Material 3 / glass",
+                        "Permukaan kartu cuaca, media, search, "
                                 + "dock, folder, menu, "
-                                + "Settings/Statistik; wallpaper "
-                                + "terlihat menembus blur lembut, "
-                                + "teks putih. Drawer hitam pekat",
+                                + "Settings/Statistik mengikuti "
+                                + "gaya di bawah. Default Material "
+                                + "3 biasa solid warna wallpaper. "
+                                + "Drawer hitam pekat",
                         "frostedMonet", true,
                         host::onFrostedMonetToggled);
                 valueRow(card, "Gaya font",
@@ -571,13 +572,15 @@ final class SettingsScreens {
                         this::chooseFontStyle);
                 valueRow(card, "Gaya glass",
                         glassStyleLabel()
-                                + " · Monet transparan atau "
-                                + "frosted putih lama",
+                                + " · Material 3 biasa, Monet "
+                                + "transparan, frosted putih, "
+                                + "atau mati",
                         this::chooseGlassStyle);
                 valueRow(card, "Intensitas glass",
                         frostedIntensityLabel()
-                                + " · makin kuat makin milky "
-                                + "dan grain kaca es terasa",
+                                + " · hanya gaya transparan/"
+                                + "frosted, Material 3 solid "
+                                + "tidak berubah",
                         this::chooseFrostedIntensity);
                 valueRow(card, "Kolom grid", String.valueOf(host.cols()),
                         () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, host.cols(), v -> {
@@ -1710,8 +1713,8 @@ final class SettingsScreens {
             if (i == current) names[i] += "  \u2713";
         }
         host.prettyMenu("Intensitas glass",
-                "Kuat = tint Monet paling terasa, "
-                        + "blur dan scrim paling kuat",
+                "Hanya Monet transparan/frosted putih. "
+                        + "Material 3 biasa tetap solid",
                 names, new String[]{"\u25cb", "\u25d0",
                         "\u25cf"}, which -> {
                     host.prefs().edit().putInt(
@@ -1725,26 +1728,51 @@ final class SettingsScreens {
     }
 
     String glassStyleLabel() {
-        return FrostedMonet.clampStyle(host.prefs()
-                .getInt("glassStyle", 0))
-                == FrostedMonet.STYLE_FROSTED
+        int style = FrostedMonet.resolveStyle(host.prefs());
+        if (!host.pref("frostedMonet", true)) return "Mati (lama)";
+        if (style == FrostedMonet.STYLE_MATERIAL3) {
+            return "Material 3 biasa";
+        }
+        return style == FrostedMonet.STYLE_FROSTED
                 ? "Frosted putih" : "Monet transparan";
     }
 
     void chooseGlassStyle() {
-        String[] names = {"Monet transparan", "Frosted putih"};
-        int current = FrostedMonet.clampStyle(host.prefs()
-                .getInt("glassStyle", 0));
+        String[] names = {"Material 3 biasa",
+                "Monet transparan", "Frosted putih",
+                "Mati (lama)"};
+        int style = FrostedMonet.resolveStyle(host.prefs());
+        boolean on = host.pref("frostedMonet", true);
+        int current = !on ? 3
+                : style == FrostedMonet.STYLE_MATERIAL3 ? 0
+                : style == FrostedMonet.STYLE_MONET ? 1 : 2;
         for (int i = 0; i < names.length; i++) {
             if (i == current) names[i] += "  \u2713";
         }
         host.prettyMenu("Gaya glass",
-                "Monet transparan = tint warna wallpaper, "
-                        + "teks putih. Frosted putih = kaca es "
-                        + "putih susu lama, teks gelap",
-                names, new String[]{"\u25d0", "\u25cb"}, which -> {
-                    host.prefs().edit().putInt(
-                            "glassStyle", which).apply();
+                "Material 3 biasa = solid opaque warna "
+                        + "Monet wallpaper, tanpa transparan/"
+                        + "blur/grain. Monet transparan dan "
+                        + "frosted putih gaya lama. Mati = "
+                        + "tampilan lama",
+                names, new String[]{"\u25cf", "\u25d0",
+                        "\u25cb", "\u2014"}, which -> {
+                    android.content.SharedPreferences.Editor e =
+                            host.prefs().edit()
+                                    .putBoolean("glassStyleV24", true);
+                    if (which == 3) {
+                        e.putBoolean("frostedMonet", false);
+                    } else {
+                        e.putBoolean("frostedMonet", true)
+                                .putInt("glassStyle", which == 0
+                                        ? FrostedMonet
+                                                .STYLE_MATERIAL3
+                                        : which == 1
+                                        ? FrostedMonet.STYLE_MONET
+                                        : FrostedMonet
+                                                .STYLE_FROSTED);
+                    }
+                    e.apply();
                     host.onGlassStyleChanged();
                     if (settingsOpen && "home".equals(
                             settingsCategory)) {

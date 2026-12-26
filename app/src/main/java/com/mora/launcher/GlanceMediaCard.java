@@ -504,7 +504,9 @@ final class GlanceMediaCard {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(host.mediaAccentColor());
                 c.drawCircle(cx, cy, r - host.dp(2), paint);
-                paint.setColor(Color.WHITE);
+                FrostedMonet.Palette mp = host.frostedPalette();
+                paint.setColor(mp != null ? mp.onAccent
+                        : Color.WHITE);
                 if (playingIcon) {
                     float bw = 4.5f * u, bh = 14f * u, gap = 3.5f * u;
                     c.drawRoundRect(cx - gap - bw, cy - bh / 2,

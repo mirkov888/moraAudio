@@ -226,10 +226,12 @@ public class BubbleService extends Service {
     /** v2.1 kaca es putih: teks panel bubble gelap. */
     private int panelText() {
         try {
+            FrostedMonet.resolveStyle(getSharedPreferences(
+                    "mora_launcher", MODE_PRIVATE));
             if (getSharedPreferences("mora_launcher",
                     MODE_PRIVATE).getBoolean(
                             "frostedMonet", true)) {
-                return FrostedMonet.from(this, FrostedMonet.clampStyle(getSharedPreferences("mora_launcher", MODE_PRIVATE).getInt("glassStyle", 0))).text;
+                return FrostedMonet.from(this, FrostedMonet.resolveStyle(getSharedPreferences("mora_launcher", MODE_PRIVATE))).text;
             }
         } catch (Exception ignored) { }
         return Color.WHITE;
@@ -238,13 +240,15 @@ public class BubbleService extends Service {
     private GradientDrawable panelBg(int color, float radiusDp,
             int strokeColor) {
         try {
+            FrostedMonet.resolveStyle(getSharedPreferences(
+                    "mora_launcher", MODE_PRIVATE));
             if (getSharedPreferences("mora_launcher",
                     MODE_PRIVATE).getBoolean(
                             "frostedMonet", true)) {
                 android.util.DisplayMetrics dm =
                         getResources().getDisplayMetrics();
                 return FrostedMonet.drawable(
-                        FrostedMonet.from(this, FrostedMonet.clampStyle(getSharedPreferences("mora_launcher", MODE_PRIVATE).getInt("glassStyle", 0))), dp(radiusDp),
+                        FrostedMonet.from(this, FrostedMonet.resolveStyle(getSharedPreferences("mora_launcher", MODE_PRIVATE))), dp(radiusDp),
                         dp(1), 1.6f,
                         FrostedMonet.clampIntensity(
                                 getSharedPreferences(
@@ -253,7 +257,7 @@ public class BubbleService extends Service {
                                         "frostedIntensity",
                                         FrostedMonet
                                                 .INTENSITY_DEFAULT)),
-                        FrostedMonet.backdrop(this, FrostedMonet.clampStyle(getSharedPreferences("mora_launcher", MODE_PRIVATE).getInt("glassStyle", 0))),
+                        FrostedMonet.backdrop(this, FrostedMonet.resolveStyle(getSharedPreferences("mora_launcher", MODE_PRIVATE))),
                         dm.widthPixels, dm.heightPixels);
             }
         } catch (Exception ignored) { }

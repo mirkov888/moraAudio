@@ -3,6 +3,8 @@ package com.mora.launcher;
 import android.Manifest;
 import android.app.WallpaperManager;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -92,15 +94,47 @@ final class FrostedMonet {
 
     /** Intensitas: 0 Ringan, 1 Sedang, 2 Kuat (default). */
     static final int INTENSITY_DEFAULT = 2;
-    /** v2.3 gaya glass: 0 Monet transparan (default baru
-     *  perintah user), 1 frosted putih susu lama. */
+    /** Gaya permukaan: 0 Monet transparan (v2.3),
+     *  1 frosted putih susu lama, 2 Material 3 biasa
+     *  solid opaque (default baru v2.4, koreksi user
+     *  "bukan monet transparant monet/material 3 biasa").
+     *  Mati/lama disimpan terpisah di pref frostedMonet. */
     static final int STYLE_MONET = 0;
     static final int STYLE_FROSTED = 1;
-    static int clampStyle(int v) { return v == 1 ? 1 : 0; }
+    static final int STYLE_MATERIAL3 = 2;
+    static int clampStyle(int v) {
+        return v == STYLE_MONET || v == STYLE_FROSTED
+                ? v : STYLE_MATERIAL3;
+    }
+
+    /**
+     * Migrasi default v2.4 sekali jalan: instalasi lama
+     * (termasuk backup lama tanpa penanda ini) langsung
+     * Material 3 biasa menyala, bukan Monet transparan.
+     * Pilihan gaya yang sengaja dibuat sesudah v2.4
+     * dihormati karena penanda sudah tertulis; picker
+     * Settings menulis penanda yang sama saat memilih.
+     */
+    static int resolveStyle(SharedPreferences prefs) {
+        try {
+            if (!prefs.getBoolean("glassStyleV24", false)) {
+                prefs.edit()
+                        .putInt("glassStyle", STYLE_MATERIAL3)
+                        .putBoolean("frostedMonet", true)
+                        .putBoolean("glassStyleV24", true)
+                        .apply();
+                return STYLE_MATERIAL3;
+            }
+        } catch (Exception ignored) { }
+        return clampStyle(prefs.getInt("glassStyle",
+                STYLE_MATERIAL3));
+    }
 
     static final class Palette {
         final int tintTop, tintBottom, border;
         final int text, subText, accent, accent2;
+        /** Teks/ikon di atas aksen primary (tombol play). */
+        final int onAccent;
         final boolean dynamic;
         final int style;
 
@@ -121,6 +155,9 @@ final class FrostedMonet {
             this.subText = subText;
             this.accent = accent;
             this.accent2 = accent2;
+            this.onAccent = contrast(0xFFFFFFFF, accent)
+                    >= contrast(0xFF111418, accent)
+                    ? 0xFFFFFFFF : 0xFF111418;
             this.dynamic = dynamic;
             this.style = clampStyle(style);
         }
@@ -139,6 +176,7 @@ final class FrostedMonet {
         return tintAlphaTop(intensity, STYLE_FROSTED);
     }
     static int tintAlphaTop(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MATERIAL3) return 255;
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 92;
@@ -157,6 +195,7 @@ final class FrostedMonet {
         return tintAlphaBottom(intensity, STYLE_FROSTED);
     }
     static int tintAlphaBottom(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MATERIAL3) return 255;
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 84;
@@ -178,6 +217,7 @@ final class FrostedMonet {
         return scrimAlpha(intensity, STYLE_FROSTED);
     }
     static int scrimAlpha(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MATERIAL3) return 0;
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 52;
@@ -201,6 +241,7 @@ final class FrostedMonet {
         return grainAlpha(intensity, STYLE_FROSTED);
     }
     static int grainAlpha(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MATERIAL3) return 0;
         if (clampStyle(style) == STYLE_MONET) {
             switch (clampIntensity(intensity)) {
                 case 0: return 0;
@@ -215,8 +256,13 @@ final class FrostedMonet {
         }
     }
 
-    /** Highlight hanya garis lurus 1px tepi atas. */
+    /** Highlight hanya garis lurus 1px tepi atas;
+     *  Material 3 solid tanpa highlight kaca. */
     static int topHighlightAlpha(int intensity) {
+        return topHighlightAlpha(intensity, STYLE_FROSTED);
+    }
+    static int topHighlightAlpha(int intensity, int style) {
+        if (clampStyle(style) == STYLE_MATERIAL3) return 0;
         switch (clampIntensity(intensity)) {
             case 0: return 48;
             case 1: return 62;
@@ -225,7 +271,7 @@ final class FrostedMonet {
     }
 
     static Palette from(Context ctx) {
-        return from(ctx, STYLE_MONET);
+        return from(ctx, STYLE_MATERIAL3);
     }
 
     static Palette from(Context ctx, int style) {
@@ -242,6 +288,9 @@ final class FrostedMonet {
                 int a2_100 = sysColor(r, "system_accent2_100");
                 int a2_600 = sysColor(r, "system_accent2_600");
                 if (n50 != 0 && a1_50 != 0) {
+                    if (style == STYLE_MATERIAL3) {
+                        return materialPalette(ctx, r, true);
+                    }
                     if (style == STYLE_MONET) {
                         int a1_200 = sysColor(r, "system_accent1_200");
                         int a1_300 = sysColor(r, "system_accent1_300");
@@ -283,6 +332,9 @@ final class FrostedMonet {
                 }
             } catch (Exception ignored) { }
         }
+        if (style == STYLE_MATERIAL3) {
+            return materialPalette(ctx, null, false);
+        }
         if (style == STYLE_MONET) {
             return new Palette(0xFF35455E, 0xFF24384A,
                     withAlpha(0xFFFFFFFF, 92), 0xFFFFFFFF,
@@ -298,6 +350,104 @@ final class FrostedMonet {
                 withAlpha(0xFF1E141C, 255),
                 withAlpha(0xFF3E323B, 255),
                 0xFFC2437E, 0xFF0E7C66, false);
+    }
+
+    /**
+     * Material 3 biasa (v2.4): permukaan SOLID opaque
+     * tonal surface dynamic color Monet sistem, tanpa
+     * transparansi/backdrop blur/grain. Terang/gelap
+     * mengikuti mode malam sistem; teks on-surface,
+     * aksen primary, outline tipis. API <31 / dynamic
+     * tidak tersedia = palet Mora terang/gelap yang sama
+     * strukturnya. Kontras teks/aksen dicek terhadap
+     * surface dan dibalik bila perlu.
+     */
+    private static Palette materialPalette(Context ctx,
+            Resources r, boolean dynamic) {
+        boolean dark = (ctx.getResources().getConfiguration()
+                .uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int surfaceTop, surfaceBottom, text, sub;
+        int accent, accent2, outline;
+        if (dynamic && r != null) {
+            int n50 = sysColor(r, "system_neutral1_50");
+            int n100 = sysColor(r, "system_neutral1_100");
+            int n300 = sysColor(r, "system_neutral1_300");
+            int n700 = sysColor(r, "system_neutral1_700");
+            int n800 = sysColor(r, "system_neutral1_800");
+            int n900 = sysColor(r, "system_neutral1_900");
+            int a1_50 = sysColor(r, "system_accent1_50");
+            int a1_100 = sysColor(r, "system_accent1_100");
+            int a1_200 = sysColor(r, "system_accent1_200");
+            int a1_600 = sysColor(r, "system_accent1_600");
+            int a1_800 = sysColor(r, "system_accent1_800");
+            int a1_900 = sysColor(r, "system_accent1_900");
+            int a2_100 = sysColor(r, "system_accent2_100");
+            int a2_200 = sysColor(r, "system_accent2_200");
+            int a2_600 = sysColor(r, "system_accent2_600");
+            int a2_800 = sysColor(r, "system_accent2_800");
+            int o300 = sysColor(r, "system_neutral2_300");
+            int o600 = sysColor(r, "system_neutral2_600");
+            if (dark) {
+                surfaceTop = blend(n800 != 0 ? n800 : 0xFF23262B,
+                        a1_800 != 0 ? a1_800 : 0xFF2A3040, 0.22f);
+                surfaceBottom = blend(n900 != 0 ? n900
+                        : 0xFF17191D,
+                        a1_900 != 0 ? a1_900 : 0xFF1D2230, 0.18f);
+                text = n100 != 0 ? n100 : 0xFFF2F4F7;
+                sub = n300 != 0 ? n300 : 0xFFC7CCD4;
+                accent = a1_200 != 0 ? a1_200 : 0xFFBFD7EA;
+                accent2 = a2_200 != 0 ? a2_200 : accent;
+                outline = o600 != 0 ? o600 : 0xFF5B6470;
+            } else {
+                surfaceTop = blend(n50 != 0 ? n50 : 0xFFF7F8FA,
+                        a1_50 != 0 ? a1_50 : 0xFFF3EAF2, 0.35f);
+                surfaceBottom = blend(n100 != 0 ? n100
+                        : 0xFFEEF0F3,
+                        a1_100 != 0 ? a1_100 : 0xFFEADCE8, 0.28f);
+                text = n900 != 0 ? n900 : 0xFF1B1D21;
+                sub = n700 != 0 ? n700 : 0xFF4A4F57;
+                accent = a1_600 != 0 ? a1_600 : 0xFF8A3B63;
+                accent2 = a2_600 != 0 ? a2_600 : accent;
+                outline = o300 != 0 ? o300 : 0xFFB9C0C9;
+            }
+            // a2_100/a2_800 dibaca untuk kelengkapan tonal;
+            // aksen kedua tetap shade kontras di atas.
+            if (a2_100 == 0 && a2_800 == 0) accent2 = accent;
+        } else if (dark) {
+            surfaceTop = 0xFF2A2430;
+            surfaceBottom = 0xFF1F1B26;
+            text = 0xFFF6EFF4;
+            sub = 0xFFD8CBD6;
+            accent = 0xFFF2B8C6;
+            accent2 = 0xFFBFE3DD;
+            outline = 0xFF6B5D6E;
+        } else {
+            surfaceTop = blend(0xFFF9A8D4, 0xFFFFFFFF, 0.78f);
+            surfaceBottom = blend(0xFFBFE3DD, 0xFFFFFFFF, 0.72f);
+            text = 0xFF24141F;
+            sub = 0xFF55404E;
+            accent = 0xFFB03A6E;
+            accent2 = 0xFF0E7C66;
+            outline = 0xFFC4A9B8;
+        }
+        text = ensureContrast(text, surfaceBottom, 7.0);
+        sub = ensureContrast(sub, surfaceBottom, 4.5);
+        accent = ensureContrast(accent, surfaceBottom, 3.0);
+        accent2 = ensureContrast(accent2, surfaceBottom, 3.0);
+        return new Palette(surfaceTop, surfaceBottom,
+                withAlpha(outline, 255), text, sub,
+                accent, accent2, dynamic, STYLE_MATERIAL3);
+    }
+
+    /** Balik ke hitam/putih bila warna pilihan tidak
+     *  mencapai kontras minimum di atas surface. */
+    static int ensureContrast(int color, int surface,
+            double min) {
+        if (contrast(color, surface) >= min) return color;
+        return contrast(0xFF111418, surface)
+                >= contrast(0xFFFFFFFF, surface)
+                ? 0xFF111418 : 0xFFFFFFFF;
     }
 
     private static int sysColor(Resources r, String name) {
@@ -321,11 +471,14 @@ final class FrostedMonet {
      * ukuran layar berubah.
      */
     static synchronized Bitmap backdrop(Context ctx) {
-        return backdrop(ctx, STYLE_MONET);
+        return backdrop(ctx, STYLE_MATERIAL3);
     }
 
     static synchronized Bitmap backdrop(Context ctx, int style) {
         style = clampStyle(style);
+        // v2.4 Material 3 solid: tidak ada backdrop blur
+        // sama sekali, lebih ringan dari gaya glass.
+        if (style == STYLE_MATERIAL3) return null;
         long now = System.currentTimeMillis();
         if (backdropTried && now - backdropCheckedAt < 5000L) {
             return backdropCache;
@@ -707,7 +860,7 @@ final class FrostedMonet {
             canvas.clipPath(clip);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(withAlpha(0xFFFFFFFF,
-                    topHighlightAlpha(intensity)));
+                    topHighlightAlpha(intensity, palette.style)));
             canvas.drawRect(b.left + r * 0.6f, b.top,
                     b.right - r * 0.6f,
                     b.top + Math.max(1f, strokePx), paint);

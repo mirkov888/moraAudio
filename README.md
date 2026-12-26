@@ -1,3 +1,38 @@
+## v2.4
+- Koreksi user "bukan monet transparant
+  monet/material 3 biasa": permukaan default
+  Material 3 biasa SOLID opaque tonal surface dynamic
+  color Monet sistem wallpaper (terang/gelap mengikuti
+  mode malam sistem), tanpa transparansi, tanpa
+  backdrop blur, tanpa grain frosted. Kartu
+  cuaca/media/search home/dock/Fennec/menu/folder/
+  Settings/Statistik memakai surface container,
+  on-surface, primary, outline tipis; teks/aksen
+  kontras dicek otomatis. API <31/dynamic tidak
+  tersedia = palet Mora terang/gelap. Migrasi sekali:
+  instalasi/backup lama langsung Material 3 biasa;
+  pilihan sesudah v2.4 dihormati. Settings > Home
+  screen > Gaya glass: Material 3 biasa (default),
+  Monet transparan, Frosted putih, Mati (lama).
+  Pref glassStyle 0..2 + penanda glassStyleV24 ikut
+  backup Java+Rust, backup lama restore.
+- Menu tekan lama aplikasi simple Material 3:
+  utama maks 5 baris (App info, Pin ke halaman,
+  Tambah ke folder, Pin ke dock, Lainnya).
+  Sembunyikan, Uninstall, Ubah nama & ikon, Gestur
+  ikon, Bubble, Pilih banyak, Customize, dan
+  shortcut aplikasi masuk submenu Lainnya dengan
+  Kembali; semua fungsi tetap ada. Menu folder pola
+  sama (utama Buka/Tambah-atur/Ganti nama/Pin dock/
+  Lainnya; Pindah halaman/Gestur/Hapus di Lainnya).
+  Menu beranda sudah ringkas dipertahankan. Ikon
+  bersih konsisten, divider seperlunya, baris 48dp,
+  SF Pro, permukaan solid Material 3 dynamic.
+- Drawer hitam pekat + search kecil, Kartu Pastel
+  solid, hapus halaman kosong, adopsi Lawnchair
+  v2.3, dan optimasi smooth tetap. Solid surface
+  tanpa blur lebih ringan. Belum diuji di HP.
+
 ## v2.3
 - Adopsi Lawnchair 16.0.0-20261221 relevan: ikon
   bertema Monet (toggle default mati, fallback asli),

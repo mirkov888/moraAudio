@@ -608,7 +608,8 @@ final class CoreLogic {
             // tilt ganti halaman, keduanya default mati.
             {"themedMonet", "b", "false"},
             {"tiltPages", "b", "false"},
-            {"glassStyle", "i", "0"},
+            {"glassStyle", "i", "2"},
+            {"glassStyleV24", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -626,7 +627,7 @@ final class CoreLogic {
             case "drawerScrubberSide": return new int[]{0, 1};
             case "frostedIntensity": return new int[]{0, 2};
             case "fontStyle": return new int[]{0, 2};
-            case "glassStyle": return new int[]{0, 1};
+            case "glassStyle": return new int[]{0, 2};
             case "homePages": return new int[]{1, 8};
             case "folderStyle": return new int[]{0, 1};
             case "edgeZoneDp": return new int[]{8, 32};

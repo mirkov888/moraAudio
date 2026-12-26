@@ -100,7 +100,54 @@ public class FrostedMonetTest {
                 < FrostedMonet.tintAlphaTop(2));
         assertTrue(FrostedMonet.tintAlphaTop(2, m) <= 160);
         assertTrue(FrostedMonet.grainAlpha(2, m) <= 12);
-        assertEquals(0, FrostedMonet.clampStyle(7));
+        assertEquals(2, FrostedMonet.clampStyle(7));
         assertEquals(1, FrostedMonet.clampStyle(1));
+        assertEquals(0, FrostedMonet.clampStyle(0));
+    }
+
+    @Test public void material3SolidOpaqueTanpaGlass() {
+        int m3 = FrostedMonet.STYLE_MATERIAL3;
+        // Solid opaque: alpha penuh, tanpa scrim/grain/
+        // highlight kaca, intensitas tidak mengubahnya.
+        for (int i = 0; i <= 2; i++) {
+            assertEquals(255, FrostedMonet.tintAlphaTop(i, m3));
+            assertEquals(255,
+                    FrostedMonet.tintAlphaBottom(i, m3));
+            assertEquals(0, FrostedMonet.scrimAlpha(i, m3));
+            assertEquals(0, FrostedMonet.grainAlpha(i, m3));
+            assertEquals(0,
+                    FrostedMonet.topHighlightAlpha(i, m3));
+        }
+        assertEquals(2, CoreLogic.clampBackupInt(
+                "glassStyle", 9));
+        assertEquals(0, CoreLogic.clampBackupInt(
+                "glassStyle", -3));
+        boolean style = false;
+        boolean marker = false;
+        for (String[] spec : CoreLogic.BACKUP_KEYS) {
+            if ("glassStyle".equals(spec[0])) {
+                style = true;
+                assertEquals("2", spec[2]);
+            }
+            if ("glassStyleV24".equals(spec[0])) {
+                marker = true;
+                assertEquals("b", spec[1]);
+                assertEquals("false", spec[2]);
+            }
+        }
+        assertTrue(style);
+        assertTrue(marker);
+    }
+
+    @Test public void kontrasMaterial3Otomatis() {
+        // Surface terang -> teks gelap; surface gelap ->
+        // teks terang; aksen lemah dibalik seperlunya.
+        assertEquals(0xFF111418, FrostedMonet
+                .ensureContrast(0xFFFFFFFF, 0xFFF2F4F7, 7.0));
+        assertEquals(0xFFFFFFFF, FrostedMonet
+                .ensureContrast(0xFF111418, 0xFF17191D, 7.0));
+        assertTrue(FrostedMonet.contrast(
+                FrostedMonet.ensureContrast(0xFFBFD7EA,
+                        0xFFF2F4F7, 3.0), 0xFFF2F4F7) >= 3.0);
     }
 }
