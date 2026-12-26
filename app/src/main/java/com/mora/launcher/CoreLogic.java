@@ -610,6 +610,10 @@ final class CoreLogic {
             {"tiltPages", "b", "false"},
             {"glassStyle", "i", "2"},
             {"glassStyleV24", "b", "false"},
+            // v2.5: penanda pilihan gaya eksplisit sesudah
+            // migrasi Material 3 solid; backup lama tanpa
+            // kunci ini dimigrasi sekali ke Material 3.
+            {"glassStyleV25", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

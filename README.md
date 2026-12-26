@@ -1,3 +1,46 @@
+## v2.5
+- Perbaikan screenshot user "kok malah gini?": v2.4
+  masih bisa tertinggal state Monet transparan/mati,
+  jadi menu Beranda/cuaca/media/dock tembus wallpaper
+  sementara permukaan alphaScale besar terlihat solid
+  cokelat. Migrasi sekali glassStyleV25 memaksa
+  Material 3 biasa solid menyala untuk instalasi yang
+  belum memilih gaya sesudah v2.5; pilihan eksplisit
+  sesudahnya (picker Gaya glass/toggle) dihormati.
+  Alpha permukaan Material 3 dikunci opaque 100%
+  walau pemanggil lama memberi alphaScale 0,95/1,6.
+- Bahasa komponen Material 3 Expressive design kit
+  (acuan gambar user): permukaan tonal ungu/pink
+  dynamic berani harmonis, tombol pill filled tonal
+  ikon+label, segmented gaya, progress media
+  bergelombang, play squircle organik, chip cuaca
+  pill tonal, menu item pill tonal bertumpuk, FAB/+
+  squircle, kartu sudut besar, surface
+  container tonal bertingkat (container-low kartu/
+  dock, container cuaca/media/search/Fennec,
+  container-high menu/dialog/folder/Settings/
+  Statistik), sudut membulat konsisten, search pill,
+  menu item 48dp+ ikon+label, chip dan tombol filled
+  tonal primary container, divider outline variant,
+  state layer sentuh, elevation halus, tipografi
+  SF Pro tetap. Warna dynamic Monet wallpaper,
+  terang/gelap sistem, satu keluarga tonal.
+- Media dan dock wajib solid sama keluarga cuaca/
+  search. Ikon Fennec asli tidak lagi ditimpa tint
+  aksen Material 3 (sebelumnya berubah lingkaran
+  pink polos); tint hanya glyph search placeholder.
+  Ikon search home/drawer tetap glyph aksen.
+- Permukaan custom yang tertinggal diarahkan ke
+  helper yang sama: pill halaman kosong, chip folder,
+  zona drag, undo, tile/chip/badge menu Beranda,
+  tombol clear cache, tile profil Settings, chip
+  kategori beranda, latar halaman Settings. Drawer
+  hitam pekat + search kecil, Kartu Pastel solid,
+  menu simple 5 baris, hapus halaman kosong, smooth
+  tetap. Pref glassStyleV25 ikut backup Java+Rust,
+  backup lama restore lalu migrasi Material 3.
+  Belum diuji di HP.
+
 ## v2.4
 - Koreksi user "bukan monet transparant
   monet/material 3 biasa": permukaan default

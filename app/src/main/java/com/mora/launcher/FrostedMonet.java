@@ -108,20 +108,25 @@ final class FrostedMonet {
     }
 
     /**
-     * Migrasi default v2.4 sekali jalan: instalasi lama
-     * (termasuk backup lama tanpa penanda ini) langsung
-     * Material 3 biasa menyala, bukan Monet transparan.
-     * Pilihan gaya yang sengaja dibuat sesudah v2.4
-     * dihormati karena penanda sudah tertulis; picker
-     * Settings menulis penanda yang sama saat memilih.
+     * Migrasi default v2.5 sekali jalan. Screenshot user
+     * v2.4 membuktikan state lama masih bisa tertinggal
+     * Monet transparan/mati: menu Beranda, cuaca, media,
+     * dan dock tembus wallpaper, sementara permukaan
+     * alphaScale besar terlihat solid cokelat. Karena itu
+     * instalasi yang belum memilih gaya SESUDAH v2.5
+     * dipaksa sekali ke Material 3 biasa solid menyala,
+     * apa pun penanda v2.4/gaya lama. Picker Settings dan
+     * toggle Material 3/glass menulis glassStyleV25 saat
+     * user sengaja memilih, dan pilihan itu dihormati.
      */
     static int resolveStyle(SharedPreferences prefs) {
         try {
-            if (!prefs.getBoolean("glassStyleV24", false)) {
+            if (!prefs.getBoolean("glassStyleV25", false)) {
                 prefs.edit()
                         .putInt("glassStyle", STYLE_MATERIAL3)
                         .putBoolean("frostedMonet", true)
                         .putBoolean("glassStyleV24", true)
+                        .putBoolean("glassStyleV25", true)
                         .apply();
                 return STYLE_MATERIAL3;
             }
@@ -130,11 +135,26 @@ final class FrostedMonet {
                 STYLE_MATERIAL3));
     }
 
+    /** Alpha permukaan akhir. Material 3 biasa selalu
+     *  opaque 100% walau pemanggil lama memberi alphaScale
+     *  0,95/1,6; gaya transparan/frosted tetap diskala. */
+    static int surfaceAlpha(int alpha, float alphaScale,
+            int style) {
+        if (clampStyle(style) == STYLE_MATERIAL3) return 255;
+        return Math.max(0, Math.min(255,
+                Math.round(alpha * alphaScale)));
+    }
+
     static final class Palette {
         final int tintTop, tintBottom, border;
         final int text, subText, accent, accent2;
         /** Teks/ikon di atas aksen primary (tombol play). */
         final int onAccent;
+        /** Komponen Material 3 design kit: filled tonal
+         *  button/chip memakai primary container, teksnya
+         *  on-primary-container, divider outline variant. */
+        final int primaryContainer, onPrimaryContainer;
+        final int outlineVariant;
         final boolean dynamic;
         final int style;
 
@@ -158,6 +178,12 @@ final class FrostedMonet {
             this.onAccent = contrast(0xFFFFFFFF, accent)
                     >= contrast(0xFF111418, accent)
                     ? 0xFFFFFFFF : 0xFF111418;
+            this.primaryContainer = withAlpha(blend(
+                    tintBottom, accent, 0.58f), 255);
+            this.onPrimaryContainer = ensureContrast(text,
+                    primaryContainer, 4.5);
+            this.outlineVariant = withAlpha(blend(
+                    border, tintBottom, 0.45f), 255);
             this.dynamic = dynamic;
             this.style = clampStyle(style);
         }
@@ -389,11 +415,14 @@ final class FrostedMonet {
             int o300 = sysColor(r, "system_neutral2_300");
             int o600 = sysColor(r, "system_neutral2_600");
             if (dark) {
+                // Material 3 Expressive: tonal ungu/pink
+                // dynamic berani tapi harmonis, bukan
+                // cokelat datar. Tetap solid opaque.
                 surfaceTop = blend(n800 != 0 ? n800 : 0xFF23262B,
-                        a1_800 != 0 ? a1_800 : 0xFF2A3040, 0.22f);
+                        a1_800 != 0 ? a1_800 : 0xFF2A3040, 0.42f);
                 surfaceBottom = blend(n900 != 0 ? n900
                         : 0xFF17191D,
-                        a1_900 != 0 ? a1_900 : 0xFF1D2230, 0.18f);
+                        a1_900 != 0 ? a1_900 : 0xFF1D2230, 0.34f);
                 text = n100 != 0 ? n100 : 0xFFF2F4F7;
                 sub = n300 != 0 ? n300 : 0xFFC7CCD4;
                 accent = a1_200 != 0 ? a1_200 : 0xFFBFD7EA;
@@ -401,10 +430,10 @@ final class FrostedMonet {
                 outline = o600 != 0 ? o600 : 0xFF5B6470;
             } else {
                 surfaceTop = blend(n50 != 0 ? n50 : 0xFFF7F8FA,
-                        a1_50 != 0 ? a1_50 : 0xFFF3EAF2, 0.35f);
+                        a1_50 != 0 ? a1_50 : 0xFFF3EAF2, 0.58f);
                 surfaceBottom = blend(n100 != 0 ? n100
                         : 0xFFEEF0F3,
-                        a1_100 != 0 ? a1_100 : 0xFFEADCE8, 0.28f);
+                        a1_100 != 0 ? a1_100 : 0xFFEADCE8, 0.48f);
                 text = n900 != 0 ? n900 : 0xFF1B1D21;
                 sub = n700 != 0 ? n700 : 0xFF4A4F57;
                 accent = a1_600 != 0 ? a1_600 : 0xFF8A3B63;
@@ -811,9 +840,9 @@ final class FrostedMonet {
                 tintShaderBottom = b.bottom;
                 tintShader = new LinearGradient(0, b.top,
                         0, b.bottom,
-                        withAlpha(palette.tintTop, scaled(
+                        withAlpha(materialColor(true), scaled(
                                 tintAlphaTop(intensity, palette.style))),
-                        withAlpha(palette.tintBottom, scaled(
+                        withAlpha(materialColor(false), scaled(
                                 tintAlphaBottom(intensity, palette.style))),
                         Shader.TileMode.CLAMP);
             }
@@ -869,8 +898,27 @@ final class FrostedMonet {
         }
 
         private int scaled(int alpha) {
-            return Math.max(0, Math.min(255,
-                    Math.round(alpha * alphaScale)));
+            return surfaceAlpha(alpha, alphaScale,
+                    palette.style);
+        }
+
+        /** Tingkat tonal Material 3 dari peran permukaan:
+         *  alphaScale lama dipakai sebagai petunjuk peran,
+         *  bukan transparansi. Menu/dialog/popup (1,6)
+         *  container-high, kartu (1) container, dock/
+         *  permukaan rendah (<1) container-low. Semua
+         *  tetap opaque dan satu keluarga dynamic color. */
+        private int materialColor(boolean top) {
+            int base = top ? palette.tintTop
+                    : palette.tintBottom;
+            if (palette.style != STYLE_MATERIAL3) return base;
+            if (alphaScale >= 1.5f) {
+                return blend(base, palette.accent, top ? 0.10f : 0.14f);
+            }
+            if (alphaScale < 0.98f) {
+                return blend(base, palette.text, top ? 0.04f : 0.07f);
+            }
+            return base;
         }
     }
 

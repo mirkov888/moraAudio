@@ -1976,15 +1976,19 @@ final class DrawerController {
             int count = catCounts[tab];
             if (count == 0) continue;
             final int target = tab;
+            FrostedMonet.Palette chipPalette =
+                    host.frostedPalette();
             TextView chip = host.text(glyphs[tab] + " " + DRAWER_TABS[tab]
-                    + " " + count, 14, Color.WHITE, false);
+                    + " " + count, 14,
+                    chipPalette != null ? chipPalette.text
+                            : Color.WHITE, false);
             chip.setShadowLayer(0, 0, 0, 0);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(host.dp(16), host.dp(9), host.dp(16), host.dp(9));
             chip.setMinHeight(host.dp(44));
-            GradientDrawable bg = solidBg(
-                    Color.argb(90, 10, 30, 36), 999);
-            bg.setStroke(host.dp(1), host.accentColor());
+            GradientDrawable bg = host.surfaceBg(
+                    Color.rgb(10, 30, 36), 999,
+                    host.accentColor());
             chip.setBackground(bg);
             chip.setContentDescription("Kategori " + DRAWER_TABS[tab]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

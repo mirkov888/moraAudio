@@ -124,6 +124,7 @@ public class FrostedMonetTest {
                 "glassStyle", -3));
         boolean style = false;
         boolean marker = false;
+        boolean marker25 = false;
         for (String[] spec : CoreLogic.BACKUP_KEYS) {
             if ("glassStyle".equals(spec[0])) {
                 style = true;
@@ -134,9 +135,23 @@ public class FrostedMonetTest {
                 assertEquals("b", spec[1]);
                 assertEquals("false", spec[2]);
             }
+            if ("glassStyleV25".equals(spec[0])) {
+                marker25 = true;
+                assertEquals("b", spec[1]);
+                assertEquals("false", spec[2]);
+            }
         }
         assertTrue(style);
         assertTrue(marker);
+        assertTrue(marker25);
+        // v2.5: alphaScale lama tidak boleh membuat
+        // Material 3 tembus wallpaper lagi.
+        assertEquals(255, FrostedMonet.surfaceAlpha(
+                255, 0.95f, m3));
+        assertEquals(255, FrostedMonet.surfaceAlpha(
+                148, 1.6f, m3));
+        assertTrue(FrostedMonet.surfaceAlpha(148, 1f,
+                FrostedMonet.STYLE_MONET) < 255);
     }
 
     @Test public void kontrasMaterial3Otomatis() {

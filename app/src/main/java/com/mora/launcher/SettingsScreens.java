@@ -407,12 +407,23 @@ final class SettingsScreens {
                     t.setMinHeight(host.dp(48));
                     GradientDrawable bg = new GradientDrawable();
                     bg.setCornerRadius(host.dp(14));
+                    FrostedMonet.Palette tilePalette =
+                            host.frostedPalette();
+                    boolean material = tilePalette != null
+                            && tilePalette.style
+                            == FrostedMonet.STYLE_MATERIAL3;
                     bg.setColor(i == selected
                             ? host.accentColor()
-                            : (host.frostedPalette() != null
-                                    ? FrostedMonet.withAlpha(
-                                            cardText(), 28)
-                                    : Color.rgb(40, 48, 46)));
+                            : material
+                                    ? tilePalette.primaryContainer
+                                    : (tilePalette != null
+                                            ? FrostedMonet.withAlpha(
+                                                    cardText(), 28)
+                                            : Color.rgb(40, 48, 46)));
+                    if (material && i != selected) {
+                        t.setTextColor(
+                                tilePalette.onPrimaryContainer);
+                    }
                     t.setBackground(bg);
                     t.setEnabled(!profileBusy);
                     t.setAlpha(profileBusy ? 0.5f : 1f);
@@ -564,7 +575,11 @@ final class SettingsScreens {
                                 + "3 biasa solid warna wallpaper. "
                                 + "Drawer hitam pekat",
                         "frostedMonet", true,
-                        host::onFrostedMonetToggled);
+                        () -> {
+                            host.prefs().edit().putBoolean(
+                                    "glassStyleV25", true).apply();
+                            host.onFrostedMonetToggled();
+                        });
                 valueRow(card, "Gaya font",
                         fontStyleLabel()
                                 + " \u00b7 SF Pro dari kamu, "
@@ -1759,7 +1774,8 @@ final class SettingsScreens {
                         "\u25cb", "\u2014"}, which -> {
                     android.content.SharedPreferences.Editor e =
                             host.prefs().edit()
-                                    .putBoolean("glassStyleV24", true);
+                                    .putBoolean("glassStyleV24", true)
+                                    .putBoolean("glassStyleV25", true);
                     if (which == 3) {
                         e.putBoolean("frostedMonet", false);
                     } else {

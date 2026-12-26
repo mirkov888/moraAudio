@@ -100,9 +100,61 @@ final class GlanceMediaCard {
     private ImageView coverView;
     private TextView titleView, artistView;
     private ControlButton prevBtn, playBtn, nextBtn;
-    private LinearLayout progressBar;
+    private WavyProgressView progressBar;
     private View progressFill, progressSpacer;
     private GradientDrawable progressFillBg;
+
+    /** Progress media Material 3 Expressive: garis
+     *  bergelombang tonal, bukan bar datar. Digambar
+     *  hanya saat fraksi berubah (tick 500ms), tanpa
+     *  alokasi per frame. */
+    private final class WavyProgressView extends View {
+        private final Paint wavePaint = new Paint(
+                Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path wavePath =
+                new android.graphics.Path();
+        private float fraction = 0f;
+        WavyProgressView(android.content.Context c) {
+            super(c);
+            wavePaint.setStyle(Paint.Style.STROKE);
+            wavePaint.setStrokeCap(Paint.Cap.ROUND);
+        }
+        void setFraction(float f) {
+            float next = Math.max(0f, Math.min(1f, f));
+            if (Math.abs(next - fraction) > 0.001f) {
+                fraction = next;
+                invalidate();
+            }
+        }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cy = h / 2f;
+            float amp = Math.min(host.dp(3), h * 0.32f);
+            float wavelength = host.dp(18);
+            FrostedMonet.Palette p = host.frostedPalette();
+            wavePaint.setStrokeWidth(host.dp(3));
+            wavePaint.setColor(p != null
+                    ? FrostedMonet.withAlpha(p.text, 70)
+                    : Color.argb(70, 255, 255, 255));
+            c.drawLine(0, cy, w, cy, wavePaint);
+            float end = w * fraction;
+            if (end <= 0) return;
+            wavePath.reset();
+            for (float x = 0; x <= end; x += 2f) {
+                float y = cy + (float) Math.sin(
+                        x / wavelength * Math.PI * 2.0) * amp;
+                if (x == 0) wavePath.moveTo(x, y);
+                else wavePath.lineTo(x, y);
+            }
+            wavePaint.setColor(host.mediaAccentColor());
+            c.drawPath(wavePath, wavePaint);
+            wavePaint.setStyle(Paint.Style.FILL);
+            c.drawCircle(end, cy, host.dp(3), wavePaint);
+            wavePaint.setStyle(Paint.Style.STROKE);
+        }
+    }
     // Ekspansi v1.86: kontrol tambahan, hanya tampil saat
     // kartu diketuk; ketuk lagi menciutkan.
     private LinearLayout extraRow;
@@ -300,25 +352,12 @@ final class GlanceMediaCard {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        progressBar = new LinearLayout(a);
-        progressBar.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable barBg = new GradientDrawable();
-        barBg.setColor(Color.argb(70, 0, 0, 0));
-        barBg.setCornerRadius(host.dp(999));
-        progressBar.setBackground(barBg);
-        progressFill = new View(a);
-        progressFillBg = new GradientDrawable();
-        progressFillBg.setColor(host.mediaAccentColor());
-        progressFillBg.setCornerRadius(host.dp(999));
-        progressFill.setBackground(progressFillBg);
-        progressBar.addView(progressFill, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
-        progressSpacer = new View(a);
-        progressBar.addView(progressSpacer,
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        progressBar = new WavyProgressView(a);
+        progressFill = null;
+        progressSpacer = null;
+        progressFillBg = null;
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, host.dp(4));
+                ViewGroup.LayoutParams.MATCH_PARENT, host.dp(12));
         barLp.topMargin = host.dp(10);
         root.addView(progressBar, barLp);
 
@@ -500,12 +539,24 @@ final class GlanceMediaCard {
             int iconColor = activeIcon ? host.mediaAccentColor()
                     : fp != null ? fp.text : Color.WHITE;
             if (kind == 1) {
-                // Putar/jeda: lingkaran aksen kecil saja.
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(host.mediaAccentColor());
-                c.drawCircle(cx, cy, r - host.dp(2), paint);
+                // Putar/jeda Material 3 Expressive: filled
+                // tonal squircle organik, bukan lingkaran
+                // aksen polos.
                 FrostedMonet.Palette mp = host.frostedPalette();
-                paint.setColor(mp != null ? mp.onAccent
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(mp != null
+                        && mp.style == FrostedMonet.STYLE_MATERIAL3
+                        ? mp.primaryContainer
+                        : host.mediaAccentColor());
+                float inset = host.dp(2);
+                c.drawRoundRect(inset, inset,
+                        getWidth() - inset,
+                        getHeight() - inset,
+                        r * 0.72f, r * 0.72f, paint);
+                paint.setColor(mp != null
+                        && mp.style == FrostedMonet.STYLE_MATERIAL3
+                        ? mp.onPrimaryContainer
+                        : mp != null ? mp.onAccent
                         : Color.WHITE);
                 if (playingIcon) {
                     float bw = 4.5f * u, bh = 14f * u, gap = 3.5f * u;
@@ -1351,20 +1402,11 @@ final class GlanceMediaCard {
     }
 
     private void updateProgress() {
-        if (progressFill == null) return;
+        if (progressBar == null) return;
         long pos = currentPositionMs(basePositionMs, playbackSpeed,
                 SystemClock.elapsedRealtime() - baseElapsedMs, playing);
         float frac = progressFraction(pos, durationMs);
-        LinearLayout.LayoutParams fillLp =
-                (LinearLayout.LayoutParams) progressFill
-                        .getLayoutParams();
-        LinearLayout.LayoutParams spacerLp =
-                (LinearLayout.LayoutParams) progressSpacer
-                        .getLayoutParams();
-        fillLp.weight = frac;
-        spacerLp.weight = 1f - frac;
-        progressFill.setLayoutParams(fillLp);
-        progressSpacer.setLayoutParams(spacerLp);
+        progressBar.setFraction(frac);
         if (expanded && seekBar != null && !seekDragging) {
             seekBar.setProgress(Math.round(frac * 1000f));
             seekPosView.setText(formatTime(Math.max(0L, pos)));

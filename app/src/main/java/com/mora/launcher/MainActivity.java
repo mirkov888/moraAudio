@@ -286,6 +286,9 @@ public class MainActivity extends Activity
     private String openFolderId = null;
     private LinearLayout webSearchBar;
     private ImageView webSearchIcon;
+    // v2.5: ikon Fennec asli tidak boleh ditimpa tint
+    // aksen Material 3 sesudah bitmap terpasang.
+    private boolean fennecIconLoaded = false;
     private FrameLayout homeCanvas;
     private View dragView;
     private AppEntry dragEntry;
@@ -1522,7 +1525,20 @@ public class MainActivity extends Activity
         if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
         return frostedPalette.accent;
     }
+    private boolean material3On() {
+        return frostedOn()
+                && glassStyle() == FrostedMonet.STYLE_MATERIAL3;
+    }
+    private FrostedMonet.Palette materialPalette() {
+        if (!material3On()) return null;
+        if (frostedPalette == null) {
+            frostedPalette = FrostedMonet.from(this, glassStyle());
+        }
+        return frostedPalette;
+    }
     private int frostedDivider() {
+        FrostedMonet.Palette mp = materialPalette();
+        if (mp != null) return mp.outlineVariant;
         if (!frostedOn()) return Color.argb(36, 255, 255, 255);
         // Divider mengikuti luminansi teks permukaan:
         // surface terang = garis gelap, gelap = garis putih.
@@ -1676,7 +1692,7 @@ public class MainActivity extends Activity
         webSearchBar.setContentDescription("Cari di Fennec");
         webSearchIcon = new ImageView(this);
         webSearchIcon.setImageResource(android.R.drawable.ic_menu_search);
-        webSearchIcon.setColorFilter(frostedTitle());
+        webSearchIcon.clearColorFilter();
         webSearchBar.addView(webSearchIcon, new LinearLayout.LayoutParams(dpInternal(30), dpInternal(30)));
         TextView webLabel = makeText("Cari di Fennec", 15, frostedSub(), false);
         webLabel.setShadowLayer(0, 0, 0, 0);
@@ -2380,7 +2396,15 @@ public class MainActivity extends Activity
                     Color.argb(238, 26, 31, 33), 999, 0));
             webSearchBar.setElevation(on ? dpInternal(2.5f) : 0f);
             if (webSearchIcon != null) {
-                webSearchIcon.setColorFilter(frostedTitle());
+                // Ikon browser asli tampil apa adanya;
+                // tint aksen hanya untuk glyph search
+                // placeholder sebelum ikon Fennec siap.
+                if (fennecIconLoaded) {
+                    webSearchIcon.clearColorFilter();
+                } else {
+                    webSearchIcon.setColorFilter(frostedTitle());
+                }
+                updateFennecIcon();
             }
             if (webSearchBar.getChildCount() > 1
                     && webSearchBar.getChildAt(1)
@@ -2453,14 +2477,19 @@ public class MainActivity extends Activity
         slp.topMargin = dpInternal(6);
         card.addView(clearCacheStatus, slp);
 
+        FrostedMonet.Palette cachePalette = materialPalette();
         clearCacheButton = makeText("Clear cache semua aplikasi", 15,
-                Color.WHITE, true);
+                cachePalette != null
+                        ? cachePalette.onPrimaryContainer
+                        : Color.WHITE, true);
         clearCacheButton.setShadowLayer(0, 0, 0, 0);
         clearCacheButton.setGravity(Gravity.CENTER);
         clearCacheButton.setMinHeight(dpInternal(52));
         GradientDrawable buttonBg = new GradientDrawable();
-        buttonBg.setColor(currentAccentColor());
-        buttonBg.setCornerRadius(dpInternal(16));
+        buttonBg.setColor(cachePalette != null
+                ? cachePalette.primaryContainer
+                : currentAccentColor());
+        buttonBg.setCornerRadius(dpInternal(999));
         clearCacheButton.setBackground(buttonBg);
         clearCacheButton.setOnClickListener(v -> confirmClearCache());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -3065,8 +3094,10 @@ public class MainActivity extends Activity
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 GradientDrawable cardBg = new GradientDrawable();
+                // Kartu Pastel identitas tetap, sudut
+                // besar selaras Material 3 Expressive.
                 cardBg.setColor(Color.rgb(220, 239, 247));
-                cardBg.setCornerRadius(dpInternal(28));
+                cardBg.setCornerRadius(dpInternal(32));
                 card.setBackground(cardBg);
                 card.setPadding(dpInternal(18), dpInternal(15), dpInternal(18), dpInternal(15));
                 clockView = clockText(48, Color.rgb(18, 43, 66), bold);
@@ -3626,8 +3657,10 @@ public class MainActivity extends Activity
                     : Color.argb(alpha, 19, 47, 53));
         }
         if (settingsScreens.page() != null) {
-            settingsScreens.page().setBackgroundColor(
-                    Color.argb(alpha, 13, 21, 18));
+            FrostedMonet.Palette mp = materialPalette();
+            settingsScreens.page().setBackgroundColor(mp != null
+                    ? mp.tintBottom
+                    : Color.argb(alpha, 13, 21, 18));
         }
     }
 
@@ -4600,6 +4633,7 @@ public class MainActivity extends Activity
                 // memasang ikon asli saat siap.
                 Bitmap bmp = iconFor(e);
                 if (bmp != null) {
+                    fennecIconLoaded = true;
                     webSearchIcon.clearColorFilter();
                     webSearchIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     webSearchIcon.setImageBitmap(bmp);
@@ -5125,8 +5159,10 @@ public class MainActivity extends Activity
                     plusPaint.setStyle(Paint.Style.STROKE);
                     plusPaint.setStrokeWidth(dpInternal(2));
                     plusPaint.setStrokeCap(Paint.Cap.ROUND);
-                    plusPaint.setColor(
-                            Color.argb(220, 255, 255, 255));
+                    FrostedMonet.Palette pp = materialPalette();
+                    plusPaint.setColor(pp != null
+                            ? pp.onPrimaryContainer
+                            : Color.argb(220, 255, 255, 255));
                     float cx = getWidth() / 2f;
                     float cy = getHeight() / 2f;
                     float arm = dpInternal(5);
@@ -5136,6 +5172,13 @@ public class MainActivity extends Activity
                             plusPaint);
                 }
             };
+            FrostedMonet.Palette plusPalette = materialPalette();
+            if (plusPalette != null) {
+                GradientDrawable plusBg = new GradientDrawable();
+                plusBg.setColor(plusPalette.primaryContainer);
+                plusBg.setCornerRadius(dpInternal(9));
+                plus.setBackground(plusBg);
+            }
             plus.setContentDescription("Tambah halaman beranda");
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                     dpInternal(28), dpInternal(24));
@@ -6422,11 +6465,15 @@ public class MainActivity extends Activity
     }
 
     private TextView folderActionChip(String label, Runnable action) {
-        TextView chip = makeText(label, 13, Color.WHITE, true);
+        FrostedMonet.Palette mp = materialPalette();
+        TextView chip = makeText(label, 13,
+                mp != null ? mp.onPrimaryContainer : Color.WHITE,
+                true);
         chip.setShadowLayer(0, 0, 0, 0);
         chip.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(70, 255, 255, 255));
+        bg.setColor(mp != null ? mp.primaryContainer
+                : Color.argb(70, 255, 255, 255));
         bg.setCornerRadius(dpInternal(999));
         chip.setBackground(bg);
         chip.setMinHeight(dpInternal(48));
@@ -6761,14 +6808,13 @@ public class MainActivity extends Activity
                     dpInternal(28), dpInternal(16));
             TextView emptyTitle = makeText("Halaman "
                     + (homePage + 1) + " kosong", 15,
-                    Color.WHITE, true);
+                    frostedText(), true);
+            emptyTitle.setShadowLayer(0, 0, 0, 0);
             emptyTitle.setGravity(Gravity.CENTER);
             emptyTitle.setPadding(dpInternal(16), dpInternal(7),
                     dpInternal(16), dpInternal(7));
-            GradientDrawable titlePill = new GradientDrawable();
-            titlePill.setCornerRadius(dpInternal(999));
-            titlePill.setColor(Color.argb(105, 12, 20, 26));
-            emptyTitle.setBackground(titlePill);
+            emptyTitle.setBackground(surfaceBg(
+                    Color.rgb(24, 42, 46), 999));
             LinearLayout.LayoutParams titleLp =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -6791,14 +6837,13 @@ public class MainActivity extends Activity
             emptyCard.addView(empty, emptyLp);
             TextView tapHint = makeText(
                     "Ketuk untuk daftar aplikasi", 13,
-                    Color.WHITE, true);
+                    frostedText(), true);
+            tapHint.setShadowLayer(0, 0, 0, 0);
             tapHint.setGravity(Gravity.CENTER);
             tapHint.setPadding(dpInternal(16), dpInternal(8),
                     dpInternal(16), dpInternal(8));
-            GradientDrawable tapPill = new GradientDrawable();
-            tapPill.setCornerRadius(dpInternal(999));
-            tapPill.setColor(Color.argb(105, 12, 20, 26));
-            tapHint.setBackground(tapPill);
+            tapHint.setBackground(surfaceBg(
+                    Color.rgb(24, 42, 46), 999));
             LinearLayout.LayoutParams tapLp =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -6814,7 +6859,7 @@ public class MainActivity extends Activity
                 del.setMinHeight(dpInternal(44));
                 GradientDrawable delBg = new GradientDrawable();
                 delBg.setCornerRadius(dpInternal(999));
-                delBg.setColor(Color.argb(150, 176, 62, 52));
+                delBg.setColor(Color.rgb(176, 62, 52));
                 del.setBackground(delBg);
                 del.setPadding(dpInternal(18), dpInternal(9),
                         dpInternal(18), dpInternal(9));
@@ -7061,9 +7106,14 @@ public class MainActivity extends Activity
 
     private void styleDragZone(TextView zone, boolean hot, boolean danger) {
         GradientDrawable bg = new GradientDrawable();
+        FrostedMonet.Palette mp = materialPalette();
         bg.setColor(hot ? (danger ? Color.rgb(198, 40, 40)
                 : Color.rgb(0, 121, 107))
+                : mp != null ? mp.primaryContainer
                 : Color.argb(225, 43, 47, 49));
+        zone.setTextColor(hot ? Color.WHITE
+                : mp != null ? mp.onPrimaryContainer
+                : frostedText());
         bg.setCornerRadius(dpInternal(999));
         bg.setStroke(dpInternal(1), Color.argb(hot ? 200 : 90, 255, 255, 255));
         zone.setBackground(bg);
@@ -10594,16 +10644,14 @@ public class MainActivity extends Activity
         undoBar.setOrientation(LinearLayout.HORIZONTAL);
         undoBar.setGravity(Gravity.CENTER_VERTICAL);
         undoBar.setPadding(dpInternal(18), dpInternal(12), dpInternal(10), dpInternal(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(232, 238, 238));
-        bg.setCornerRadius(dpInternal(999));
-        undoBar.setBackground(bg);
+        undoBar.setBackground(surfaceBg(
+                Color.rgb(232, 238, 238), 999));
         undoBar.setElevation(dpInternal(8));
-        TextView msg = makeText("Item removed", 14, Color.rgb(30, 40, 42), false);
+        TextView msg = makeText("Item removed", 14, frostedText(), false);
         msg.setShadowLayer(0, 0, 0, 0);
         undoBar.addView(msg, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView undo = makeText("Undo", 14, Color.rgb(0, 105, 92), true);
+        TextView undo = makeText("Undo", 14, frostedTitle(), true);
         undo.setShadowLayer(0, 0, 0, 0);
         undo.setPadding(dpInternal(14), dpInternal(6), dpInternal(14), dpInternal(6));
         undo.setOnClickListener(v -> {
@@ -11067,8 +11115,11 @@ public class MainActivity extends Activity
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
             tile.setPadding(dpInternal(4), dpInternal(10), dpInternal(4), dpInternal(8));
-            tile.setBackground(menuRipple(frostedOn() ? FrostedMonet.withAlpha(frostedText(), 26) : Color.argb(30, 255, 255, 255),
-                    16));
+            FrostedMonet.Palette tilePalette = materialPalette();
+            tile.setBackground(menuRipple(tilePalette != null
+                    ? tilePalette.primaryContainer
+                    : frostedOn() ? FrostedMonet.withAlpha(frostedText(), 26)
+                    : Color.argb(30, 255, 255, 255), 16));
             tile.setContentDescription(tileLabels[i]);
             TextView ic = makeText(tileIcons[i], 20, currentAccentColor(), true);
             ic.setShadowLayer(0, 0, 0, 0);
@@ -11189,15 +11240,20 @@ public class MainActivity extends Activity
         chip.setText(locked ? "⚿ Terkunci" : "⚿ Kunci");
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dpInternal(999));
+        FrostedMonet.Palette chipPalette = materialPalette();
         bg.setColor(locked ? currentAccentColor()
-                : FrostedMonet.withAlpha(frostedText(), 28));
+                : chipPalette != null
+                        ? chipPalette.primaryContainer
+                        : FrostedMonet.withAlpha(frostedText(), 28));
         chip.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(
                         FrostedMonet.withAlpha(frostedText(), 60)),
                 bg, null));
         FrostedMonet.Palette lp = frostedPalette();
         chip.setTextColor(locked && lp != null ? lp.onAccent
-                : frostedText());
+                : chipPalette != null
+                        ? chipPalette.onPrimaryContainer
+                        : frostedText());
     }
 
     private RippleDrawable menuRipple(int color, float radiusDp) {
@@ -11216,15 +11272,21 @@ public class MainActivity extends Activity
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dpInternal(8), 0, dpInternal(8), 0);
-        row.setBackground(menuRipple(Color.TRANSPARENT, 14));
+        FrostedMonet.Palette rowPalette = materialPalette();
+        row.setBackground(menuRipple(rowPalette != null
+                ? rowPalette.primaryContainer
+                : Color.TRANSPARENT, 999));
         row.setContentDescription(label);
         TextView badge = makeText(icon, 15, currentAccentColor(), true);
         badge.setShadowLayer(0, 0, 0, 0);
         badge.setGravity(Gravity.CENTER);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setShape(GradientDrawable.OVAL);
-        badgeBg.setColor(FrostedMonet.withAlpha(
-                currentAccentColor(), 34));
+        FrostedMonet.Palette badgePalette = materialPalette();
+        badgeBg.setColor(badgePalette != null
+                ? badgePalette.primaryContainer
+                : FrostedMonet.withAlpha(
+                        currentAccentColor(), 34));
         badge.setBackground(badgeBg);
         row.addView(badge, new LinearLayout.LayoutParams(dpInternal(34), dpInternal(34)));
         TextView lb = makeText(label, 15, frostedText(), false);
@@ -11260,7 +11322,7 @@ public class MainActivity extends Activity
         row.setOnClickListener(click);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(52));
-        rowLp.topMargin = dpInternal(2);
+        rowLp.topMargin = dpInternal(6);
         row.setLayoutParams(rowLp);
         return row;
     }
