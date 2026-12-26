@@ -608,6 +608,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("glassStyle", 'i'),
     ("glassStyleV24", 'b'),
     ("glassStyleV25", 'b'),
+    ("glassStyleV28", 'b'),
     ("materialTheme", 'i'),
 ];
 

@@ -614,9 +614,10 @@ final class CoreLogic {
             // migrasi Material 3 solid; backup lama tanpa
             // kunci ini dimigrasi sekali ke Material 3.
             {"glassStyleV25", "b", "false"},
+            {"glassStyleV28", "b", "false"},
             // v2.7 tema Material 3: 0 Sistem/1 Terang/
             // 2 Gelap (default). Backup lama = Gelap.
-            {"materialTheme", "i", "2"},
+            {"materialTheme", "i", "1"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

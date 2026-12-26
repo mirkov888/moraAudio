@@ -577,7 +577,9 @@ final class SettingsScreens {
                         "frostedMonet", true,
                         () -> {
                             host.prefs().edit().putBoolean(
-                                    "glassStyleV25", true).apply();
+                                    "glassStyleV25", true)
+                                    .putBoolean(
+                                    "glassStyleV28", true).apply();
                             host.onFrostedMonetToggled();
                         });
                 valueRow(card, "Gaya font",
@@ -593,9 +595,13 @@ final class SettingsScreens {
                         this::chooseGlassStyle);
                 valueRow(card, "Tema Material 3",
                         materialThemeLabel()
-                                + " \u00b7 Gelap default, "
+                                + " \u00b7 Terang seperti jam default, "
                                 + "Sistem, atau Terang",
                         this::chooseMaterialTheme);
+                valueRow(card, "Diagnostik warna",
+                        colorDiagSummary()
+                                + " \u00b7 ketuk untuk salin",
+                        this::copyColorDiag);
                 valueRow(card, "Intensitas glass",
                         frostedIntensityLabel()
                                 + " · hanya gaya transparan/"
@@ -1780,7 +1786,8 @@ final class SettingsScreens {
                     android.content.SharedPreferences.Editor e =
                             host.prefs().edit()
                                     .putBoolean("glassStyleV24", true)
-                                    .putBoolean("glassStyleV25", true);
+                                    .putBoolean("glassStyleV25", true)
+                                    .putBoolean("glassStyleV28", true);
                     if (which == 3) {
                         e.putBoolean("frostedMonet", false);
                     } else {
@@ -1805,7 +1812,7 @@ final class SettingsScreens {
     String materialThemeLabel() {
         switch (FrostedMonet.clampTheme(host.prefs()
                 .getInt("materialTheme",
-                        FrostedMonet.THEME_DARK))) {
+                        FrostedMonet.THEME_LIGHT))) {
             case FrostedMonet.THEME_SYSTEM:
                 return "Sistem";
             case FrostedMonet.THEME_LIGHT:
@@ -1819,25 +1826,56 @@ final class SettingsScreens {
         String[] names = {"Sistem", "Terang", "Gelap"};
         int current = FrostedMonet.clampTheme(host.prefs()
                 .getInt("materialTheme",
-                        FrostedMonet.THEME_DARK));
+                        FrostedMonet.THEME_LIGHT));
         for (int i = 0; i < names.length; i++) {
             if (i == current) names[i] += "  \u2713";
         }
         host.prettyMenu("Tema Material 3",
-                "Gelap default launcher. Sistem mengikuti "
+                "Terang seperti Kartu Pastel jam default. Sistem mengikuti "
                         + "mode gelap Android, tidak pasti "
                         + "tetap gelap. Terang skema terang "
                         + "Material 3 resmi",
                 names, new String[]{"\u25d0", "\u25cb",
                         "\u25cf"}, which -> {
                     host.prefs().edit().putInt(
-                            "materialTheme", which).apply();
+                            "materialTheme", which)
+                            .putBoolean("glassStyleV28", true)
+                            .apply();
                     host.onGlassStyleChanged();
                     if (settingsOpen && "home".equals(
                             settingsCategory)) {
                         showSettingsCategory("home");
                     }
                 });
+    }
+
+    String colorDiagSummary() {
+        FrostedMonet.Palette fp = host.frostedPalette();
+        if (fp == null) return "mati";
+        return fp.source + " " + FrostedMonet.hex(
+                fp.surfaceContainer) + "/"
+                + FrostedMonet.hex(fp.text);
+    }
+
+    void copyColorDiag() {
+        String diag = FrostedMonet.diagnostic(
+                host.frostedPalette(),
+                FrostedMonet.resolveStyle(host.prefs()),
+                FrostedMonet.clampTheme(host.prefs().getInt(
+                        "materialTheme",
+                        FrostedMonet.THEME_LIGHT)),
+                host.pref("frostedMonet", true));
+        android.content.ClipboardManager cm =
+                (android.content.ClipboardManager) host
+                        .activity().getSystemService(
+                                Activity.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(android.content.ClipData
+                    .newPlainText(
+                            "Mora Launcher diagnostik warna",
+                            diag));
+            host.toast("Diagnostik warna disalin");
+        }
     }
 
     void chooseWallpaperBlur() {

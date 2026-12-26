@@ -1757,6 +1757,7 @@ public class MainActivity extends Activity
     private boolean perfMeterBuilt = false;
     private boolean statsFrostedBuilt = false;
     private int statsGlassStyleBuilt = -1;
+    private int statsThemeBuilt = -1;
     private TextView perfMeterText = null;
 
     private StatCard makeStatCard(LinearLayout parent, String title) {
@@ -1848,6 +1849,9 @@ public class MainActivity extends Activity
     private void buildStatsPage(FrameLayout root) {
         statsFrostedBuilt = frostedOn();
         statsGlassStyleBuilt = glassStyle();
+        statsThemeBuilt = FrostedMonet.clampTheme(
+                prefs.getInt("materialTheme",
+                        FrostedMonet.THEME_LIGHT));
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable statsBg = new GradientDrawable();
@@ -1892,6 +1896,7 @@ public class MainActivity extends Activity
         perfMeterBuilt = prefInternal("perfMeter", false);
         if (perfMeterBuilt) buildPerfMeterCard(statsContent);
         buildClearCacheCard(statsContent);
+        buildColorDiagCard(statsContent);
 
         TextView foot = makeText(Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + " · geser kiri dari beranda untuk membuka halaman ini",
@@ -1962,7 +1967,11 @@ public class MainActivity extends Activity
                 && statsFrostedBuilt
                 == frostedOn()
                 && statsGlassStyleBuilt
-                == glassStyle()) return;
+                == glassStyle()
+                && statsThemeBuilt
+                == FrostedMonet.clampTheme(prefs.getInt(
+                        "materialTheme",
+                        FrostedMonet.THEME_LIGHT))) return;
         handler.removeCallbacks(statsRunnable);
         statsAnimGen++;
         statsOpen = false;
@@ -2502,6 +2511,62 @@ public class MainActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(52));
         blp.topMargin = dpInternal(14);
         card.addView(clearCacheButton, blp);
+    }
+
+    /** v2.8 diagnostik warna: gaya/tema/sumber/hex
+     *  palet aktif + salin, supaya verdict berbasis data. */
+    private void buildColorDiagCard(LinearLayout parent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(surfaceBg(Color.rgb(22, 52, 58), 24,
+                Color.argb(45, 255, 255, 255)));
+        card.setPadding(dpInternal(18), dpInternal(16),
+                dpInternal(18), dpInternal(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dpInternal(12);
+        parent.addView(card, lp);
+        TextView title = makeText("DIAGNOSTIK WARNA", 12,
+                frostedTitle(), true);
+        title.setShadowLayer(0, 0, 0, 0);
+        title.setLetterSpacing(0.12f);
+        card.addView(title);
+        String diag = FrostedMonet.diagnostic(
+                frostedOn() ? FrostedMonet.from(this,
+                        glassStyle(), prefs) : null,
+                glassStyle(),
+                FrostedMonet.clampTheme(prefs.getInt(
+                        "materialTheme",
+                        FrostedMonet.THEME_LIGHT)),
+                frostedOn());
+        TextView body = makeText(diag, 13, frostedText(),
+                false);
+        body.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dpInternal(8);
+        card.addView(body, blp);
+        TextView copy = perfMeterButton(
+                "Salin diagnostik warna");
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dpInternal(48));
+        clp.topMargin = dpInternal(12);
+        copy.setOnClickListener(v -> {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData
+                        .newPlainText(
+                                "Mora Launcher diagnostik warna",
+                                diag));
+                toast("Diagnostik warna disalin");
+            }
+        });
+        card.addView(copy, clp);
     }
 
     private void confirmClearCache() {
@@ -12386,7 +12451,10 @@ public class MainActivity extends Activity
         // Wallpaper/tema sistem bisa berubah saat background:
         // palet Monet dibaca ulang hanya bila toggle menyala.
         if (frostedOn()) {
-            applyFrostedMonetCards();
+            // v2.8: cache palet/drawable lama dibuang,
+            // kartu home dibuat ulang tiap resume.
+            frostedPalette = null;
+            applyFrostedMonetCards(true);
         }
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.

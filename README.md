@@ -1,3 +1,38 @@
+## v2.8
+- Koreksi user "material 3 itu kayak jam itu lo":
+  acuan Material 3 adalah Kartu Pastel jam biru muda
+  solid, teks navy gelap, chip pastel. Default tema
+  Material 3 Terang seperti jam, bukan tonal gelap.
+  Semua permukaan cuaca/media/search/dock/Fennec/
+  menu/folder/Settings/Statistik surface terang tonal
+  dynamic Monet pastel, teks gelap kontras penuh,
+  chip primary/secondary/tertiary container
+  berpasangan. Putih polos washed dan teks pink
+  pudar tetap salah.
+- Validasi palet sebelum dipakai: surface/container
+  terang berwarna (bukan putih washed), teks gelap
+  kontras >=7, sekunder/container >=4,5. Dynamic
+  gagal = baseline Material 3 light resmi utuh
+  (surface #FEF7FF, container #F3EDF7, containerHigh
+  #ECE6F0, onSurface #1D1B20, onSurfaceVariant
+  #49454F, primary #6750A4, primaryContainer
+  #EADDFF, secondaryContainer #E8DEF8,
+  tertiaryContainer #FFD8E4). Skema Gelap/Sistem
+  tetap pilihan, validasi gelap yang sama.
+- Migrasi paksa sekali glassStyleV28 ke Material 3
+  Terang, cache palet/drawable lama dibuang, kartu
+  home dibuat ulang saat resume. Pilihan eksplisit
+  sesudah v2.8 dihormati. Pref glassStyleV28 ikut
+  backup Java+Rust.
+- Diagnostik warna di Settings > Home screen dan
+  kartu Statistik: gaya, tema, sumber
+  dynamic/baseline, hex surface/container/onSurface/
+  primaryContainer/tertiaryContainer, kontras, tombol
+  Salin diagnostik warna.
+- Drawer hitam, menu simple, SF Pro, Kartu Pastel,
+  hapus halaman kosong, media hilang saat tidak
+  putar musik tetap. Belum diuji di HP.
+
 ## v2.7
 - Perbaikan Material 3 dari riset resmi sesudah
   screenshot v2.6 masih putih washed teks pudar

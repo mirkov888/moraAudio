@@ -122,12 +122,19 @@ final class FrostedMonet {
      */
     static int resolveStyle(SharedPreferences prefs) {
         try {
-            if (!prefs.getBoolean("glassStyleV25", false)) {
+            // v2.8 migrasi paksa sekali: screenshot v2.7
+            // masih putih washed teks pink pudar. Instalasi
+            // yang belum memilih sesudah v2.8 dipaksa
+            // Material 3 Terang seperti Kartu Pastel jam; picker/toggle sesudah v2.8
+            // menulis glassStyleV28 dan dihormati.
+            if (!prefs.getBoolean("glassStyleV28", false)) {
                 prefs.edit()
                         .putInt("glassStyle", STYLE_MATERIAL3)
                         .putBoolean("frostedMonet", true)
+                        .putInt("materialTheme", THEME_LIGHT)
                         .putBoolean("glassStyleV24", true)
                         .putBoolean("glassStyleV25", true)
+                        .putBoolean("glassStyleV28", true)
                         .apply();
                 return STYLE_MATERIAL3;
             }
@@ -156,6 +163,7 @@ final class FrostedMonet {
          *  on-primary-container, divider outline variant. */
         final int primaryContainer, onPrimaryContainer;
         final int secondaryContainer, onSecondaryContainer;
+        final int tertiaryContainer, onTertiaryContainer;
         final int surface, surfaceLowest, surfaceLow;
         final int surfaceContainer, surfaceHigh;
         final int surfaceHighest, outline;
@@ -163,6 +171,9 @@ final class FrostedMonet {
         final boolean dark;
         final boolean dynamic;
         final int style;
+        /** Sumber palet untuk diagnostik: dynamic valid,
+         *  baseline resmi, atau gaya lama. */
+        final String source;
 
         Palette(int tintTop, int tintBottom, int border,
                 int text, int subText, int accent, int accent2,
@@ -196,6 +207,9 @@ final class FrostedMonet {
             this.secondaryContainer = this.primaryContainer;
             this.onSecondaryContainer =
                     this.onPrimaryContainer;
+            this.tertiaryContainer = this.primaryContainer;
+            this.onTertiaryContainer =
+                    this.onPrimaryContainer;
             this.surface = this.tintBottom;
             this.surfaceLowest = this.tintBottom;
             this.surfaceLow = this.tintBottom;
@@ -208,10 +222,17 @@ final class FrostedMonet {
             this.dark = luminance(this.tintBottom) < 0.18;
             this.dynamic = dynamic;
             this.style = clampStyle(style);
+            this.source = dynamic ? "dynamic" : "baseline";
         }
 
         /** Palet Material 3 dari peran resmi, tanpa blend. */
         Palette(int[] roles, boolean dark, boolean dynamic) {
+            this(roles, dark, dynamic,
+                    dynamic ? "dynamic" : "baseline");
+        }
+
+        Palette(int[] roles, boolean dark, boolean dynamic,
+                String source) {
             this.surface = withAlpha(roles[R_SURFACE], 255);
             this.surfaceLowest = withAlpha(
                     roles[R_SURFACE_LOWEST], 255);
@@ -240,6 +261,10 @@ final class FrostedMonet {
                     roles[R_SECONDARY_CONTAINER], 255);
             this.onSecondaryContainer = withAlpha(
                     roles[R_ON_SECONDARY_CONTAINER], 255);
+            this.tertiaryContainer = withAlpha(
+                    roles[R_TERTIARY_CONTAINER], 255);
+            this.onTertiaryContainer = withAlpha(
+                    roles[R_ON_TERTIARY_CONTAINER], 255);
             this.outline = withAlpha(roles[R_OUTLINE], 255);
             this.outlineVariant = withAlpha(
                     roles[R_OUTLINE_VARIANT], 255);
@@ -247,6 +272,7 @@ final class FrostedMonet {
             this.dark = dark;
             this.dynamic = dynamic;
             this.style = STYLE_MATERIAL3;
+            this.source = source;
         }
     }
 
@@ -269,15 +295,17 @@ final class FrostedMonet {
     static final int R_SURFACE_CONTAINER = 15;
     static final int R_SURFACE_HIGH = 16;
     static final int R_SURFACE_HIGHEST = 17;
-    static final int ROLE_COUNT = 18;
+    static final int R_TERTIARY_CONTAINER = 18;
+    static final int R_ON_TERTIARY_CONTAINER = 19;
+    static final int ROLE_COUNT = 20;
 
     /** Tema Material 3: 0 Sistem, 1 Terang, 2 Gelap. */
     static final int THEME_SYSTEM = 0;
     static final int THEME_LIGHT = 1;
     static final int THEME_DARK = 2;
     static int clampTheme(int v) {
-        return v == THEME_SYSTEM || v == THEME_LIGHT
-                ? v : THEME_DARK;
+        return v == THEME_SYSTEM || v == THEME_DARK
+                ? v : THEME_LIGHT;
     }
 
     /**
@@ -317,7 +345,9 @@ final class FrostedMonet {
                     "system_surface_container_low" + s,
                     "system_surface_container" + s,
                     "system_surface_container_high" + s,
-                    "system_surface_container_highest" + s};
+                    "system_surface_container_highest" + s,
+                    "system_tertiary_container" + s,
+                    "system_on_tertiary_container" + s};
         }
         if (dark) {
             return new String[]{
@@ -329,7 +359,8 @@ final class FrostedMonet {
                     "system_neutral2_200", "system_neutral2_400",
                     "system_neutral2_700", "system_neutral1_1000",
                     "system_neutral1_900", "system_neutral1_900",
-                    "system_neutral1_800", "system_neutral1_800"};
+                    "system_neutral1_800", "system_neutral1_800",
+                    "system_accent3_700", "system_accent3_100"};
         }
         return new String[]{
                 "system_accent1_600", "system_accent1_0",
@@ -340,7 +371,8 @@ final class FrostedMonet {
                 "system_neutral2_700", "system_neutral2_500",
                 "system_neutral2_200", "system_neutral1_0",
                 "system_neutral1_50", "system_neutral1_50",
-                "system_neutral1_100", "system_neutral1_100"};
+                "system_neutral1_100", "system_neutral1_100",
+                "system_accent3_100", "system_accent3_900"};
     }
 
     /** Baseline Material 3 bila dynamic tidak tersedia. */
@@ -350,9 +382,10 @@ final class FrostedMonet {
                     0xFFD0BCFF, 0xFF381E72, 0xFF4F378B,
                     0xFFEADDFF, 0xFFCCC2DC, 0xFF332D41,
                     0xFF4A4458, 0xFFE8DEF8, 0xFF141218,
-                    0xFFE6E0E9, 0xFFCAC4D0, 0xFF938F99,
+                    0xFFE6E1E5, 0xFFCAC4D0, 0xFF938F99,
                     0xFF49454F, 0xFF0F0D13, 0xFF1D1B20,
-                    0xFF211F26, 0xFF2B2930, 0xFF36343B};
+                    0xFF211F26, 0xFF2B2930, 0xFF36343B,
+                    0xFF633B48, 0xFFFFD8E4};
         }
         return new int[]{
                 0xFF6750A4, 0xFFFFFFFF, 0xFFEADDFF,
@@ -360,7 +393,8 @@ final class FrostedMonet {
                 0xFFE8DEF8, 0xFF1D192B, 0xFFFEF7FF,
                 0xFF1D1B20, 0xFF49454F, 0xFF79747E,
                 0xFFCAC4D0, 0xFFFFFFFF, 0xFFF7F2FA,
-                0xFFF3EDF7, 0xFFECE6F0, 0xFFE6E0E9};
+                0xFFF3EDF7, 0xFFECE6F0, 0xFFE6E0E9,
+                0xFFFFD8E4, 0xFF31111D};
     }
 
     private FrostedMonet() { }
@@ -575,9 +609,9 @@ final class FrostedMonet {
      */
     static boolean isDark(Context ctx,
             SharedPreferences prefs) {
-        int theme = prefs == null ? THEME_DARK
+        int theme = prefs == null ? THEME_LIGHT
                 : clampTheme(prefs.getInt("materialTheme",
-                        THEME_DARK));
+                        THEME_LIGHT));
         if (theme == THEME_DARK) return true;
         if (theme == THEME_LIGHT) return false;
         int night = ctx.getResources().getConfiguration()
@@ -618,6 +652,108 @@ final class FrostedMonet {
      * skema terang terbaca, sehingga pasangan peran
      * tidak lagi cocok.
      */
+    /**
+     * Validasi hasil dynamic sebelum dipakai. Screenshot
+     * device membuktikan dynamic bisa menghasilkan
+     * surface putih + teks pink pudar walau nama peran
+     * benar, jadi pasangan peran wajib lolos gelap/
+     * terang + kontras. Gagal = baseline resmi utuh,
+     * bukan campuran dynamic/baseline per peran.
+     */
+    static boolean validMaterialRoles(int[] roles,
+            boolean dark) {
+        if (roles == null || roles.length < ROLE_COUNT) {
+            return false;
+        }
+        int[] surfaces = {R_SURFACE, R_SURFACE_LOW,
+                R_SURFACE_CONTAINER, R_SURFACE_HIGH,
+                R_SURFACE_HIGHEST};
+        for (int idx : surfaces) {
+            double lum = luminance(roles[idx]);
+            if (dark && lum > 0.10) return false;
+            // Terang seperti Kartu Pastel jam: container
+            // terang berwarna, bukan putih washed. Surface
+            // dasar baseline resmi memang sangat terang.
+            if (!dark && (lum < 0.45
+                    || (idx != R_SURFACE && lum > 0.92))) {
+                return false;
+            }
+        }
+        double textLum = luminance(roles[R_ON_SURFACE]);
+        if (dark && textLum < 0.45) return false;
+        if (!dark && textLum > 0.10) return false;
+        if (contrast(roles[R_ON_SURFACE],
+                roles[R_SURFACE_CONTAINER]) < 7.0) {
+            return false;
+        }
+        if (contrast(roles[R_ON_SURFACE_VARIANT],
+                roles[R_SURFACE_CONTAINER]) < 4.5) {
+            return false;
+        }
+        if (contrast(roles[R_ON_PRIMARY_CONTAINER],
+                roles[R_PRIMARY_CONTAINER]) < 4.5) {
+            return false;
+        }
+        if (contrast(roles[R_ON_SECONDARY_CONTAINER],
+                roles[R_SECONDARY_CONTAINER]) < 4.5) {
+            return false;
+        }
+        if (contrast(roles[R_ON_TERTIARY_CONTAINER],
+                roles[R_TERTIARY_CONTAINER]) < 4.5) {
+            return false;
+        }
+        if (!dark) {
+            int c = roles[R_SURFACE_CONTAINER];
+            int chroma = Math.max(red(c),
+                    Math.max(green(c), blue(c)))
+                    - Math.min(red(c),
+                    Math.min(green(c), blue(c)));
+            // Putih/abu washed tanpa tint pastel ditolak.
+            if (chroma < 8) return false;
+        }
+        return true;
+    }
+
+    static String hex(int color) {
+        return String.format("#%06X", color & 0xFFFFFF);
+    }
+
+    static String diagnostic(Palette p, int style,
+            int theme, boolean frostedOn) {
+        String styleName = !frostedOn ? "Mati (lama)"
+                : style == STYLE_MATERIAL3 ? "Material 3"
+                : style == STYLE_FROSTED
+                ? "Frosted putih" : "Monet transparan";
+        String themeName = theme == THEME_SYSTEM
+                ? "Sistem" : theme == THEME_LIGHT
+                ? "Terang" : "Gelap";
+        if (p == null) {
+            return "Mora Launcher diagnostik warna\n"
+                    + "gaya=" + styleName
+                    + " tema=" + themeName
+                    + " sumber=mati";
+        }
+        return "Mora Launcher diagnostik warna\n"
+                + "gaya=" + styleName
+                + " tema=" + themeName
+                + " sumber=" + p.source
+                + " dark=" + p.dark + "\n"
+                + "surface=" + hex(p.surface)
+                + " container=" + hex(p.surfaceContainer)
+                + " onSurface=" + hex(p.text)
+                + " onSurfaceVariant=" + hex(p.subText)
+                + "\nprimary=" + hex(p.accent)
+                + " primaryContainer="
+                + hex(p.primaryContainer)
+                + " onPrimaryContainer="
+                + hex(p.onPrimaryContainer)
+                + " tertiaryContainer="
+                + hex(p.tertiaryContainer)
+                + "\nkontras teks/container="
+                + String.format("%.2f", contrast(p.text,
+                        p.surfaceContainer));
+    }
+
     private static Palette materialPalette(Context ctx,
             SharedPreferences prefs) {
         boolean dark = isDark(ctx, prefs);
@@ -652,7 +788,15 @@ final class FrostedMonet {
                 dynamic = found > 0;
             } catch (Exception ignored) { }
         }
-        return new Palette(roles, dark, dynamic);
+        if (dynamic && !validMaterialRoles(roles, dark)) {
+            // Dynamic device tidak valid (surface terang/
+            // teks pudar di skema gelap): buang seluruh
+            // hasil dynamic, pakai baseline resmi utuh.
+            return new Palette(materialFallbackRoles(dark),
+                    dark, false, "baseline");
+        }
+        return new Palette(roles, dark, dynamic,
+                dynamic ? "dynamic" : "baseline");
     }
 
     private static int sysColor(Resources r, String name) {

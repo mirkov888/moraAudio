@@ -234,7 +234,7 @@ public class FrostedMonetTest {
         assertTrue(FrostedMonet.contrast(lp.subText,
                 lp.surfaceContainer) >= 4.5);
         // Tema default Gelap, clamp aman, backup ikut.
-        assertEquals(FrostedMonet.THEME_DARK,
+        assertEquals(FrostedMonet.THEME_LIGHT,
                 FrostedMonet.clampTheme(9));
         assertEquals(FrostedMonet.THEME_SYSTEM,
                 FrostedMonet.clampTheme(0));
@@ -243,11 +243,57 @@ public class FrostedMonetTest {
             if ("materialTheme".equals(spec[0])) {
                 theme = true;
                 assertEquals("i", spec[1]);
-                assertEquals("2", spec[2]);
+                assertEquals("1", spec[2]);
             }
         }
         assertTrue(theme);
         assertEquals(2, CoreLogic.clampBackupInt(
                 "materialTheme", 9));
+        // v2.8 validasi palet: putih washed + teks pink
+        // pudar ditolak, baseline terang/gelap lolos.
+        int[] washed = FrostedMonet
+                .materialFallbackRoles(false);
+        washed[FrostedMonet.R_SURFACE] = 0xFFFFFFFF;
+        washed[FrostedMonet.R_SURFACE_LOW] = 0xFFFFFFFF;
+        washed[FrostedMonet.R_SURFACE_CONTAINER] =
+                0xFFFFFFFF;
+        washed[FrostedMonet.R_SURFACE_HIGH] = 0xFFFFFFFF;
+        washed[FrostedMonet.R_SURFACE_HIGHEST] =
+                0xFFFFFFFF;
+        washed[FrostedMonet.R_ON_SURFACE] = 0xFFF2B8C6;
+        washed[FrostedMonet.R_ON_SURFACE_VARIANT] =
+                0xFFF2B8C6;
+        assertTrue(!FrostedMonet.validMaterialRoles(
+                washed, false));
+        assertTrue(FrostedMonet.validMaterialRoles(
+                FrostedMonet.materialFallbackRoles(false),
+                false));
+        assertTrue(FrostedMonet.validMaterialRoles(
+                FrostedMonet.materialFallbackRoles(true),
+                true));
+        int[] darkWashed = FrostedMonet
+                .materialFallbackRoles(true);
+        darkWashed[FrostedMonet.R_SURFACE_CONTAINER] =
+                0xFFFFFFFF;
+        assertTrue(!FrostedMonet.validMaterialRoles(
+                darkWashed, true));
+        // Baseline terang resmi persis.
+        int[] lb = FrostedMonet.materialFallbackRoles(false);
+        assertEquals(0xFFFEF7FF,
+                lb[FrostedMonet.R_SURFACE]);
+        assertEquals(0xFFF3EDF7,
+                lb[FrostedMonet.R_SURFACE_CONTAINER]);
+        assertEquals(0xFF1D1B20,
+                lb[FrostedMonet.R_ON_SURFACE]);
+        assertEquals(0xFFFFD8E4,
+                lb[FrostedMonet.R_TERTIARY_CONTAINER]);
+        boolean marker28 = false;
+        for (String[] spec : CoreLogic.BACKUP_KEYS) {
+            if ("glassStyleV28".equals(spec[0])) {
+                marker28 = true;
+                assertEquals("false", spec[2]);
+            }
+        }
+        assertTrue(marker28);
     }
 }
