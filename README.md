@@ -1,3 +1,52 @@
+## v2.2
+- Perbagus frosted dari screenshot v2.1 ("perbagus"):
+  backdrop blur lebih kuat lagi (downscale 1/16,
+  empat lintasan box blur, desaturasi + cahaya
+  diangkat lebih tinggi) dan tint/scrim putih susu
+  lebih pekat merata, wallpaper hanya gradasi warna
+  samar, wajah/mata/daun tidak terbaca menembus
+  kartu media/dock/search. Grain kaca es jauh lebih
+  halus dan rapat: tile 256 amplitudo rendah, bukan
+  bintik kasar abu v2.1. Border lebih tipis lembut,
+  bayangan kartu sangat halus, subText digelapkan
+  (artis media, placeholder search, label Fennec
+  kontras jelas; placeholder search memakai warna
+  teks utama).
+- Halaman kosong tanpa kartu frosted raksasa:
+  petunjuk ringkas pill kecil (judul halaman, hint
+  pin/folder/widget, pill ketuk daftar aplikasi,
+  tombol hapus halaman bila terakhir), area kosong
+  tetap wallpaper bersih. Ketuk tetap membuka daftar
+  aplikasi, tekan lama area kosong tetap menu
+  folder/widget.
+- Tipografi menyeluruh ("tulisan/font juga jelek",
+  lalu user upload font "pakai font ini"): font
+  utama SF Pro Regular dari user di-embed sebagai
+  asset fonts/Regular.ttf hanya di APK ini (APK
+  naik sekitar 1,4 MB, font tidak didistribusikan
+  terpisah). Hanya Regular, hierarki memakai
+  ukuran, letter spacing, fake bold Android untuk
+  judul/jam/angka, tidak ada weight lain. Gagal
+  memuat asset = fallback font sistem, tidak crash.
+  Hierarki MoraType berlaku Kartu Pastel, cuaca,
+  media, search, label ikon home/dock/drawer,
+  All apps, menu/popup/folder, Settings, Statistik,
+  halaman kosong; angka tabular bila didukung.
+  Pilihan Settings > Home screen > Gaya font:
+  SF Pro (default), Sistem, Lama. Pref fontStyle
+  ikut backup Java+Rust (clamp 0..2), backup lama
+  restore ke SF Pro. Judul lagu/label panjang tetap
+  ellipsis satu baris.
+- Drawer kembali HITAM PEKAT #000000 default
+  (koreksi user "balikin ke hitam pekat"); teal
+  lama tetap pilihan Settings > App drawer >
+  matikan Latar drawer hitam. Search pill solid
+  abu gelap terbaca, ikon/All apps sama.
+- Kartu Pastel solid, Statistik hitam
+  kartu frosted putih tetap. Smooth 120fps: blur/
+  grain ter-cache, tidak alokasi per draw.
+  Belum diuji di HP.
+
 ## v2.1
 - Drawer dikembalikan seperti screenshot kanan user
   (drawer lama): latar hijau gelap teal pekat merata

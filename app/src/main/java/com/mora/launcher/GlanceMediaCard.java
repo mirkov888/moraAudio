@@ -702,7 +702,7 @@ final class GlanceMediaCard {
         FrostedMonet.Palette p = host.frostedPalette();
         if (p != null) {
             root.setBackground(host.glass(90, 20));
-            root.setElevation(host.dp(6));
+            root.setElevation(host.dp(2.5f));
             if (accessRow != null) accessRow.setTextColor(p.text);
             if (titleView != null) titleView.setTextColor(p.text);
             if (artistView != null) {

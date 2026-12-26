@@ -76,7 +76,17 @@ import android.view.View;
  * milky+grain. Karena permukaan terang, teks/ikon di
  * atasnya gelap kontras (palette.text/subText gelap,
  * aksen Monet lebih pekat untuk play/progress).
- * Drawer tidak ikut: tetap teal solid drawer lama.
+ * Drawer tidak ikut: tetap solid, hitam pekat default v2.2.
+ *
+ * v2.2 perbagus dari screenshot v2.1 ("perbagus"):
+ * blur backdrop lebih kuat lagi (1/16 + empat
+ * lintasan) dan tint/scrim putih susu lebih pekat
+ * merata, wallpaper hanya gradasi warna samar,
+ * wajah/mata/daun tidak terbaca menembus kartu;
+ * grain tile 256 amplitudo rendah rapat halus;
+ * border lebih tipis lembut, bayangan sangat halus;
+ * subText digelapkan supaya artis media, placeholder
+ * search, label Fennec kontras jelas.
  */
 final class FrostedMonet {
 
@@ -113,17 +123,17 @@ final class FrostedMonet {
      *  makin bening seperti v1.99. */
     static int tintAlphaTop(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 150;
-            case 1: return 176;
-            default: return 202;
+            case 0: return 182;
+            case 1: return 206;
+            default: return 228;
         }
     }
 
     static int tintAlphaBottom(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 142;
-            case 1: return 168;
-            default: return 194;
+            case 0: return 174;
+            case 1: return 198;
+            default: return 220;
         }
     }
 
@@ -132,27 +142,27 @@ final class FrostedMonet {
      *  segelap apa pun. */
     static int scrimAlpha(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 34;
-            case 1: return 48;
-            default: return 62;
+            case 0: return 56;
+            case 1: return 72;
+            default: return 88;
         }
     }
 
     /** Alpha overlay grain kaca es per intensitas. */
     static int grainAlpha(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 70;
-            case 1: return 105;
-            default: return 140;
+            case 0: return 42;
+            case 1: return 58;
+            default: return 74;
         }
     }
 
     /** Highlight hanya garis lurus 1px tepi atas. */
     static int topHighlightAlpha(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 90;
-            case 1: return 110;
-            default: return 130;
+            case 0: return 48;
+            case 1: return 62;
+            default: return 76;
         }
     }
 
@@ -181,9 +191,9 @@ final class FrostedMonet {
                     int text = n900 != 0 ? n900 : 0xFF1B1D21;
                     int sub = n700 != 0 ? n700 : 0xFF4A4F57;
                     return new Palette(top, bottom,
-                            withAlpha(0xFFFFFFFF, 190),
-                            withAlpha(text, 248),
-                            withAlpha(sub, 238),
+                            withAlpha(0xFFFFFFFF, 118),
+                            withAlpha(text, 255),
+                            withAlpha(blend(sub, 0xFF000000, 0.28f), 255),
                             a1_600 != 0 ? a1_600 : 0xFF3E5C76,
                             a2_600 != 0 ? a2_600
                                     : (a1_600 != 0 ? a1_600
@@ -197,9 +207,9 @@ final class FrostedMonet {
         return new Palette(
                 blend(0xFFF9A8D4, 0xFFFFFFFF, 0.82f),
                 blend(0xFFBFE3DD, 0xFFFFFFFF, 0.78f),
-                withAlpha(0xFFFFFFFF, 190),
-                withAlpha(0xFF241A22, 248),
-                withAlpha(0xFF5A4A56, 238),
+                withAlpha(0xFFFFFFFF, 118),
+                withAlpha(0xFF1E141C, 255),
+                withAlpha(0xFF3E323B, 255),
                 0xFFC2437E, 0xFF0E7C66, false);
     }
 
@@ -260,8 +270,8 @@ final class FrostedMonet {
                     .getDisplayMetrics();
             int sw = Math.max(1, dm.widthPixels);
             int sh = Math.max(1, dm.heightPixels);
-            int bw = Math.max(36, sw / 10);
-            int bh = Math.max(36, sh / 10);
+            int bw = Math.max(24, sw / 16);
+            int bh = Math.max(24, sh / 16);
             Bitmap small = Bitmap.createBitmap(bw, bh,
                     Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(small);
@@ -279,11 +289,11 @@ final class FrostedMonet {
             // diangkat, backdrop jadi susu samar bukan
             // wallpaper gelap tajam di balik kaca.
             ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(0.82f);
+            cm.setSaturation(0.52f);
             ColorMatrix lift = new ColorMatrix(new float[]{
-                    0.62f, 0, 0, 0, 108f,
-                    0, 0.62f, 0, 0, 108f,
-                    0, 0, 0.62f, 0, 108f,
+                    0.40f, 0, 0, 0, 152f,
+                    0, 0.40f, 0, 0, 152f,
+                    0, 0, 0.40f, 0, 152f,
                     0, 0, 0, 1f, 0});
             lift.postConcat(cm);
             sat.setColorFilter(new ColorMatrixColorFilter(lift));
@@ -293,9 +303,10 @@ final class FrostedMonet {
             // v2.0 blur milky kuat: tiga lintasan radius
             // besar di bitmap 1/10, bentuk wajah/detail
             // hilang tinggal warna samar.
-            boxBlur(small, 12);
-            boxBlur(small, 12);
-            boxBlur(small, 12);
+            boxBlur(small, 14);
+            boxBlur(small, 14);
+            boxBlur(small, 14);
+            boxBlur(small, 14);
             backdropCache = small;
             backdropKey = key;
             return small;
@@ -380,26 +391,26 @@ final class FrostedMonet {
      */
     static synchronized Bitmap grainTile() {
         if (grainTileCache != null) return grainTileCache;
-        int n = 128;
+        // v2.2 grain jauh lebih halus dan rapat seperti
+        // tekstur kaca es acuan: tile 256, amplitudo
+        // rendah, hampir semua speckle putih sangat
+        // tipis, abu hanya sentuhan sangat lembut.
+        // Bukan bintik kasar abu seperti v2.1.
+        int n = 256;
         Bitmap bmp = Bitmap.createBitmap(n, n,
                 Bitmap.Config.ARGB_8888);
         int[] px = new int[n * n];
         long seed = 0x4D4F524146524F53L; // "MORAFROS"
         for (int i = 0; i < px.length; i++) {
-            // LCG deterministik: tile sama tiap proses.
             seed = seed * 6364136223846793005L
                     + 1442695040888963407L;
-            int v = (int) (seed >>> 33) & 0xFF;
-            // Sebagian besar transparan, speckle putih
-            // terang dan abu lembut bergantian halus.
-            if (v < 92) {
-                px[i] = (v << 24) | 0x00FFFFFF;
-            } else if (v < 150) {
-                px[i] = (((v - 92) * 2) << 24) | 0x00C9D2D8;
-            } else if (v < 178) {
-                px[i] = (((v - 150) * 3) << 24) | 0x008A949C;
+            int v = (int) (seed >>> 40) & 0x3F; // 0..63
+            if (v < 34) {
+                px[i] = ((18 + v) << 24) | 0x00FFFFFF;
+            } else if (v < 52) {
+                px[i] = ((8 + (v - 34)) << 24) | 0x00E8EEF2;
             } else {
-                px[i] = 0;
+                px[i] = ((4 + (v - 52)) << 24) | 0x00B9C4CC;
             }
         }
         bmp.setPixels(px, 0, n, 0, 0, n, n);
@@ -428,7 +439,7 @@ final class FrostedMonet {
             int screenW, int screenH) {
         v.setBackground(drawable(p, radiusPx, strokePx, 1f,
                 intensity, backdrop, screenW, screenH));
-        v.setElevation(strokePx * 6f);
+        v.setElevation(strokePx * 2.5f);
     }
 
     /**

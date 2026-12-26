@@ -54,6 +54,20 @@ public class FrostedMonetTest {
                 "frostedIntensity", 9));
         assertEquals(0, CoreLogic.clampBackupInt(
                 "frostedIntensity", -3));
+        // v2.2 gaya font ikut backup, clamp 0..1.
+        boolean font = false;
+        for (String[] spec : CoreLogic.BACKUP_KEYS) {
+            if ("fontStyle".equals(spec[0])) {
+                font = true;
+                assertEquals("i", spec[1]);
+                assertEquals("0", spec[2]);
+            }
+        }
+        assertTrue(font);
+        assertEquals(2, CoreLogic.clampBackupInt("fontStyle", 9));
+        assertEquals(0, MoraType.clampStyle(7));
+        assertEquals(1, MoraType.clampStyle(1));
+        assertEquals(2, MoraType.clampStyle(2));
     }
 
     @Test public void intensitasKuatPalingMilky() {
@@ -63,8 +77,8 @@ public class FrostedMonetTest {
                 > FrostedMonet.tintAlphaTop(1));
         assertTrue(FrostedMonet.tintAlphaTop(1)
                 > FrostedMonet.tintAlphaTop(0));
-        assertTrue(FrostedMonet.tintAlphaTop(2) >= 185);
-        assertTrue(FrostedMonet.tintAlphaBottom(2) >= 175);
+        assertTrue(FrostedMonet.tintAlphaTop(2) >= 220);
+        assertTrue(FrostedMonet.tintAlphaBottom(2) >= 212);
         assertTrue(FrostedMonet.scrimAlpha(2)
                 > FrostedMonet.scrimAlpha(0));
         // Grain kaca es makin kuat bersama intensitas.
@@ -73,7 +87,9 @@ public class FrostedMonetTest {
         assertTrue(FrostedMonet.grainAlpha(1)
                 > FrostedMonet.grainAlpha(0));
         // Highlight hanya garis tepi tipis, alpha kecil.
-        assertTrue(FrostedMonet.topHighlightAlpha(2) <= 140);
+        assertTrue(FrostedMonet.topHighlightAlpha(2) <= 90);
+        // v2.2 grain amplitudo rendah, tidak kasar.
+        assertTrue(FrostedMonet.grainAlpha(2) <= 80);
         assertEquals(2, FrostedMonet.clampIntensity(7));
         assertEquals(0, FrostedMonet.clampIntensity(-1));
     }

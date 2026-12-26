@@ -1484,13 +1484,23 @@ public class MainActivity extends Activity
                 : Color.argb(28, 255, 255, 255);
     }
 
+    /** v2.2 gaya font: 0 SF Pro user (default),
+     *  1 Sistem Bersih, 2 Lama. Pref ikut backup. */
+    int fontStyle() {
+        MoraType.init(this);
+        return MoraType.clampStyle(prefs.getInt("fontStyle", 0));
+    }
+
     private TextView makeText(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
         t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        t.setShadowLayer(dpInternal(2), 0, dpInternal(1), Color.argb(160, 0, 0, 0));
+        MoraType.apply(t, sp, bold, fontStyle());
+        // v2.2 bayangan teks lebih lembut, tidak kotor
+        // di atas frosted putih.
+        t.setShadowLayer(dpInternal(1.5f), 0, dpInternal(0.7f),
+                Color.argb(110, 0, 0, 0));
         return t;
     }
 
@@ -1692,12 +1702,14 @@ public class MainActivity extends Activity
 
         TextView t = makeText(title, 12, frostedTitle(), true);
         t.setShadowLayer(0, 0, 0, 0);
-        t.setLetterSpacing(0.12f);
+        MoraType.label(t, fontStyle());
+        if (fontStyle() == MoraType.OLD) t.setLetterSpacing(0.12f);
         card.addView(t);
 
         StatCard sc = new StatCard();
         sc.value = makeText("-", 30, frostedText(), true);
         sc.value.setShadowLayer(0, 0, 0, 0);
+        MoraType.tabular(sc.value, fontStyle());
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2239,6 +2251,17 @@ public class MainActivity extends Activity
         applyFrostedMonetCards(true);
     }
 
+    /** v2.2 gaya font berubah: bangun ulang jam, kartu,
+     *  dock, canvas, Statistik supaya tipografi baru
+     *  langsung terlihat tanpa restart launcher. */
+    @Override public void onFontStyleChanged() {
+        appliedClockStyle = -1;
+        applyClockStyle();
+        applyFrostedMonetCards(true);
+        refreshDockViews();
+        invalidateStatsPageIfToggleChanged();
+    }
+
     /**
      * v1.98: frosted Monet hanya untuk kartu cuaca/status,
      * kartu media, dan bar Cari aplikasi. Dipanggil saat
@@ -2257,7 +2280,7 @@ public class MainActivity extends Activity
             if (on) {
                 glanceView.setBackground(
                         frostedBg(dpInternal(20), 1f));
-                glanceView.setElevation(dpInternal(6));
+                glanceView.setElevation(dpInternal(2.5f));
                 glanceView.setTextColor(frostedPalette.text);
             } else {
                 glanceView.setBackground(glassInternal(90, 20));
@@ -2270,9 +2293,9 @@ public class MainActivity extends Activity
             if (on) {
                 homeSearchPill.setBackground(
                         frostedBg(dpInternal(28), 1f));
-                homeSearchPill.setElevation(dpInternal(6));
+                homeSearchPill.setElevation(dpInternal(2.5f));
                 homeSearchPill.setTextColor(
-                        frostedPalette.subText);
+                        frostedPalette.text);
                 homeSearchPill.setText("\u2315  Cari aplikasi\u2026");
             } else {
                 homeSearchPill.setBackground(
@@ -2289,12 +2312,12 @@ public class MainActivity extends Activity
         // Dock + bar Fennec: permukaan glass beranda lain.
         if (dockRow != null) {
             dockRow.setBackground(glassInternal(120, 30));
-            dockRow.setElevation(on ? dpInternal(5) : 0f);
+            dockRow.setElevation(on ? dpInternal(2.5f) : 0f);
         }
         if (webSearchBar != null) {
             webSearchBar.setBackground(surfaceBg(
                     Color.argb(238, 26, 31, 33), 999, 0));
-            webSearchBar.setElevation(on ? dpInternal(5) : 0f);
+            webSearchBar.setElevation(on ? dpInternal(2.5f) : 0f);
             if (webSearchIcon != null) {
                 webSearchIcon.setColorFilter(frostedTitle());
             }
@@ -2302,7 +2325,7 @@ public class MainActivity extends Activity
                     && webSearchBar.getChildAt(1)
                             instanceof TextView) {
                 ((TextView) webSearchBar.getChildAt(1))
-                        .setTextColor(frostedSub());
+                        .setTextColor(frostedText());
             }
         }
         if (drawerController != null) {
@@ -2642,7 +2665,20 @@ public class MainActivity extends Activity
 
     private TextView clockText(float sp, int color, Typeface typeface) {
         TextView t = makeText("", sp, color, false);
-        t.setTypeface(typeface);
+        // v2.2 Sistem Bersih: jam/tanggal/chip memakai
+        // semibold/medium sistem + angka tabular, kecuali
+        // style jam yang memang serif/mono/outline khas.
+        if (fontStyle() != MoraType.OLD
+                && typeface != Typeface.SERIF
+                && typeface != Typeface.MONOSPACE) {
+            // SF Pro hanya Regular: jam/tanggal fake
+            // bold, chip Regular; Sistem: semibold/medium.
+            MoraType.apply(t, sp, sp >= 15, fontStyle());
+            t.setLetterSpacing(sp >= 28 ? -0.02f : 0f);
+            MoraType.tabular(t, fontStyle());
+        } else {
+            t.setTypeface(typeface);
+        }
         t.setIncludeFontPadding(false);
         return t;
     }
@@ -3510,7 +3546,7 @@ public class MainActivity extends Activity
         // lama default, hitam pekat hanya bila toggle
         // Latar drawer hitam sengaja dinyalakan. Blur
         // wallpaper tidak menembus drawer.
-        boolean drawerBlack = prefInternal("drawerBlackBg", false);
+        boolean drawerBlack = prefInternal("drawerBlackBg", true);
         int drawerColor = drawerBlack ? Color.BLACK
                 : Color.rgb(19, 47, 53);
         if (drawerController.drawerBackground() != null) {
@@ -6552,69 +6588,105 @@ public class MainActivity extends Activity
         int totalItems = pinned.size() + pageFolders.size()
                 + pageShortcuts.size();
         if (totalItems == 0 && pageWidgets.isEmpty() && homePage > 0) {
+            // v2.2 halaman kosong: TANPA kartu frosted
+            // raksasa. Petunjuk ringkas pill kecil saja,
+            // area kosong tetap wallpaper bersih. Ketuk
+            // tetap buka daftar aplikasi, tekan lama area
+            // kosong tetap menu folder/widget (dispatch
+            // sentuhan beranda tidak berubah).
             LinearLayout emptyCard = new LinearLayout(this);
             emptyCard.setOrientation(LinearLayout.VERTICAL);
             emptyCard.setGravity(Gravity.CENTER);
-            emptyCard.setBackground(glassInternal(80, 24));
-            emptyCard.setPadding(dpInternal(22), dpInternal(24),
-                    dpInternal(22), dpInternal(24));
-            TextView empty = makeText("Halaman " + (homePage + 1)
-                    + " kosong\n\n"
-                    + "Tekan lama aplikasi lalu Pin ke halaman "
-                    + (homePage + 1) + ",\n"
-                    + "atau tekan lama area kosong untuk folder/widget baru.\n\n"
-                    + "Ketuk di sini untuk membuka daftar aplikasi.",
-                    15, frostedText(), false);
+            emptyCard.setPadding(dpInternal(28), dpInternal(16),
+                    dpInternal(28), dpInternal(16));
+            TextView emptyTitle = makeText("Halaman "
+                    + (homePage + 1) + " kosong", 15,
+                    Color.WHITE, true);
+            emptyTitle.setGravity(Gravity.CENTER);
+            emptyTitle.setPadding(dpInternal(16), dpInternal(7),
+                    dpInternal(16), dpInternal(7));
+            GradientDrawable titlePill = new GradientDrawable();
+            titlePill.setCornerRadius(dpInternal(999));
+            titlePill.setColor(Color.argb(105, 12, 20, 26));
+            emptyTitle.setBackground(titlePill);
+            LinearLayout.LayoutParams titleLp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            titleLp.gravity = Gravity.CENTER_HORIZONTAL;
+            emptyCard.addView(emptyTitle, titleLp);
+            TextView empty = makeText("Tekan lama aplikasi lalu "
+                    + "Pin ke halaman ini, atau tekan lama "
+                    + "area kosong untuk folder/widget baru.",
+                    13, Color.argb(235, 255, 255, 255), false);
             empty.setGravity(Gravity.CENTER);
-            emptyCard.addView(empty, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            // Cara mengurangi halaman kosong langsung dari sini
-            // (v1.69): hanya halaman terakhir yang bisa dihapus.
+            LinearLayout.LayoutParams emptyLp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            emptyLp.gravity = Gravity.CENTER_HORIZONTAL;
+            emptyLp.topMargin = dpInternal(12);
+            emptyLp.leftMargin = dpInternal(18);
+            emptyLp.rightMargin = dpInternal(18);
+            emptyCard.addView(empty, emptyLp);
+            TextView tapHint = makeText(
+                    "Ketuk untuk daftar aplikasi", 13,
+                    Color.WHITE, true);
+            tapHint.setGravity(Gravity.CENTER);
+            tapHint.setPadding(dpInternal(16), dpInternal(8),
+                    dpInternal(16), dpInternal(8));
+            GradientDrawable tapPill = new GradientDrawable();
+            tapPill.setCornerRadius(dpInternal(999));
+            tapPill.setColor(Color.argb(105, 12, 20, 26));
+            tapHint.setBackground(tapPill);
+            LinearLayout.LayoutParams tapLp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            tapLp.gravity = Gravity.CENTER_HORIZONTAL;
+            tapLp.topMargin = dpInternal(14);
+            emptyCard.addView(tapHint, tapLp);
             if (homePage == homePagesInternal() - 1
                     && homePagesInternal() > 2) {
-                TextView del = makeText("Hapus halaman ini", 15,
+                TextView del = makeText("Hapus halaman ini", 14,
                         Color.WHITE, true);
                 del.setShadowLayer(0, 0, 0, 0);
                 del.setGravity(Gravity.CENTER);
-                del.setMinHeight(dpInternal(48));
+                del.setMinHeight(dpInternal(44));
                 GradientDrawable delBg = new GradientDrawable();
                 delBg.setCornerRadius(dpInternal(999));
-                delBg.setColor(Color.argb(90, 176, 62, 52));
+                delBg.setColor(Color.argb(150, 176, 62, 52));
                 del.setBackground(delBg);
-                del.setPadding(dpInternal(20), dpInternal(10),
-                        dpInternal(20), dpInternal(10));
+                del.setPadding(dpInternal(18), dpInternal(9),
+                        dpInternal(18), dpInternal(9));
                 LinearLayout.LayoutParams delLp =
                         new LinearLayout.LayoutParams(
                                 ViewGroup.LayoutParams.WRAP_CONTENT,
                                 ViewGroup.LayoutParams.WRAP_CONTENT);
                 delLp.gravity = Gravity.CENTER_HORIZONTAL;
-                delLp.topMargin = dpInternal(18);
+                delLp.topMargin = dpInternal(14);
                 del.setLayoutParams(delLp);
                 del.setOnClickListener(v -> removeLastEmptyPage());
                 emptyCard.addView(del);
             } else if (homePagesInternal() > 2) {
                 TextView hint = makeText(
-                        "Hapus halaman kosong: tekan lama titik "
-                        + "halaman di bawah",
-                        13, frostedSub(), false);
-                hint.setShadowLayer(0, 0, 0, 0);
+                        "Hapus halaman: tekan lama titik halaman",
+                        12, Color.argb(220, 255, 255, 255), false);
                 hint.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams hintLp =
                         new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
                                 ViewGroup.LayoutParams.WRAP_CONTENT);
-                hintLp.topMargin = dpInternal(14);
+                hintLp.gravity = Gravity.CENTER_HORIZONTAL;
+                hintLp.topMargin = dpInternal(12);
                 emptyCard.addView(hint, hintLp);
             }
             emptyCard.setOnClickListener(
                     v -> drawerController.openDrawer(false));
             FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+                    ViewGroup.LayoutParams.MATCH_PARENT);
             elp.gravity = Gravity.CENTER;
-            elp.leftMargin = dpInternal(12);
-            elp.rightMargin = dpInternal(12);
             homeCanvas.addView(emptyCard, elp);
             snapAnimate = false;
             return;
@@ -7931,7 +8003,8 @@ public class MainActivity extends Activity
 
         private void computeDrawMetrics() {
             if (badgeCount > 0) {
-                dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                dotPaint.setTypeface(MoraType.labelTypeface(fontStyle(), true));
+                dotPaint.setFakeBoldText(fontStyle() == MoraType.SF);
                 badgeTextW = dotPaint.measureText(badgeLabel);
                 badgeH = dpInternal(badgeStyle == 1 ? 14 : 20);
                 badgeW = Math.max(badgeH, badgeTextW + dp10);
@@ -7940,7 +8013,8 @@ public class MainActivity extends Activity
             }
             if (showDrawerLabel && entry != null
                     && entry.label != null && getWidth() > 0) {
-                dotPaint.setTypeface(Typeface.DEFAULT);
+                dotPaint.setTypeface(MoraType.labelTypeface(fontStyle(), false));
+                dotPaint.setFakeBoldText(false);
                 drawLabelWidth = getWidth();
                 float maxW = Math.max(dpInternal(40),
                         getWidth() - dp6);

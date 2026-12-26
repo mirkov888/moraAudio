@@ -580,12 +580,13 @@ final class CoreLogic {
             // v1.97: alat ukur frame, default mati. Hanya
             // toggle ikut backup; data ukur lokal di RAM.
             {"perfMeter", "b", "false"},
-            // v2.1: latar app drawer hijau gelap teal lama
-            // default lagi (screenshot kanan user); hitam
-            // pekat hanya bila toggle sengaja dinyalakan.
-            // Backup lama tanpa kunci ini = teal; backup
-            // yang eksplisit true tetap hitam.
-            {"drawerBlackBg", "b", "false"},
+            // v2.2: latar app drawer HITAM PEKAT default
+            // lagi (koreksi user "balikin ke hitam
+            // pekat"); teal lama hanya bila toggle
+            // sengaja dimatikan sesudah v2.2. Backup
+            // lama tanpa kunci ini = hitam; backup
+            // eksplisit false tetap teal.
+            {"drawerBlackBg", "b", "true"},
             // v1.99: glass frosted Monet default NYALA
             // (permintaan eksplisit user; kunci hanya
             // ditulis saat toggle disentuh, jadi yang
@@ -598,6 +599,10 @@ final class CoreLogic {
             // v1.98: latar Statistik hitam pekat, default
             // nyala sesuai permintaan user.
             {"statsBlackBg", "b", "true"},
+            // v2.2 gaya font 0 SF Pro user (default) /
+            // 1 Sistem / 2 Lama. Backup lama tanpa
+            // kunci ini = SF Pro.
+            {"fontStyle", "i", "0"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -614,6 +619,7 @@ final class CoreLogic {
             case "wallpaperBlurRadius": return new int[]{0, 100};
             case "drawerScrubberSide": return new int[]{0, 1};
             case "frostedIntensity": return new int[]{0, 2};
+            case "fontStyle": return new int[]{0, 2};
             case "homePages": return new int[]{2, 8};
             case "folderStyle": return new int[]{0, 1};
             case "edgeZoneDp": return new int[]{8, 32};

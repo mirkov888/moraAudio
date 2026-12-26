@@ -117,6 +117,7 @@ final class SettingsScreens {
         void onPerfMeterToggled();
         void onDrawerBlackBgToggled();
         void onFrostedMonetToggled();
+        void onFontStyleChanged();
         void onStatsBlackBgToggled();
         GradientDrawable surfaceBg(int color, float radiusDp,
                 int strokeColor);
@@ -549,9 +550,14 @@ final class SettingsScreens {
                                 + "dock, folder, menu, "
                                 + "Settings/Statistik; tint putih "
                                 + "Monet dari wallpaper, teks "
-                                + "gelap. Drawer tetap teal solid",
+                                + "gelap. Drawer tetap solid hitam pekat",
                         "frostedMonet", true,
                         host::onFrostedMonetToggled);
+                valueRow(card, "Gaya font",
+                        fontStyleLabel()
+                                + " \u00b7 SF Pro dari kamu, "
+                                + "Sistem, atau Lama",
+                        this::chooseFontStyle);
                 valueRow(card, "Intensitas frosted",
                         frostedIntensityLabel()
                                 + " · makin kuat makin milky "
@@ -789,9 +795,9 @@ final class SettingsScreens {
                                     showSettingsCategory("drawer");
                                 }));
                 toggleRow(card, "Latar drawer hitam",
-                        "Hitam pekat; mati = hijau gelap teal "
-                                + "drawer lama (default)",
-                        "drawerBlackBg", false,
+                        "Hitam pekat (default); mati = hijau "
+                                + "gelap teal drawer lama",
+                        "drawerBlackBg", true,
                         host::onDrawerBlackBgToggled);
                 toggleRow(card, "Baris saran", "4 ikon di atas All apps",
                         "suggestions", true, null);
@@ -1630,6 +1636,37 @@ final class SettingsScreens {
                     if (settingsOpen && ("home".equals(settingsCategory)
                             || "glance".equals(settingsCategory))) {
                         showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    String fontStyleLabel() {
+        switch (MoraType.clampStyle(host.prefs()
+                .getInt("fontStyle", 0))) {
+            case MoraType.SYSTEM: return "Sistem";
+            case MoraType.OLD: return "Lama";
+            default: return "SF Pro";
+        }
+    }
+
+    void chooseFontStyle() {
+        String[] names = {"SF Pro", "Sistem", "Lama"};
+        int current = MoraType.clampStyle(host.prefs()
+                .getInt("fontStyle", 0));
+        for (int i = 0; i < names.length; i++) {
+            if (i == current) names[i] += "  \u2713";
+        }
+        host.prettyMenu("Gaya font",
+                "SF Pro = font dari kamu (Regular, "
+                        + "judul fake bold). Sistem = font "
+                        + "sistem Android. Lama = sebelum v2.2",
+                names, new String[]{"Aa", "Aa", "Aa"}, which -> {
+                    host.prefs().edit().putInt(
+                            "fontStyle", which).apply();
+                    host.onFontStyleChanged();
+                    if (settingsOpen && "home".equals(
+                            settingsCategory)) {
+                        showSettingsCategory("home");
                     }
                 });
     }

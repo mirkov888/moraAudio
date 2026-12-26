@@ -394,7 +394,7 @@ final class DrawerController {
         // v2.1: latar drawer hijau gelap teal tema lama
         // default lagi (screenshot kanan user); hitam
         // pekat hanya bila toggle sengaja dinyalakan.
-        drawerBg.setColor(host.pref("drawerBlackBg", false)
+        drawerBg.setColor(host.pref("drawerBlackBg", true)
                 ? Color.BLACK : Color.rgb(19, 47, 53));
         drawerBg.setCornerRadii(new float[]{host.dp(28), host.dp(28), host.dp(28), host.dp(28), 0, 0, 0, 0});
         drawer.setBackground(drawerBg);
@@ -478,7 +478,7 @@ final class DrawerController {
         drawerContent.setOrientation(LinearLayout.VERTICAL);
         drawerContent.setPadding(0, host.dp(18), 0, host.dp(4));
         drawerHeaderBgRef = new GradientDrawable();
-        drawerHeaderBgRef.setColor(host.pref("drawerBlackBg", false)
+        drawerHeaderBgRef.setColor(host.pref("drawerBlackBg", true)
                 ? Color.BLACK : Color.rgb(19, 47, 53));
         drawerContent.setBackground(drawerHeaderBgRef);
         drawerContent.addOnLayoutChangeListener(

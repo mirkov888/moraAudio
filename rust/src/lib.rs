@@ -602,6 +602,7 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("frostedMonet", 'b'),
     ("frostedIntensity", 'i'),
     ("statsBlackBg", 'b'),
+    ("fontStyle", 'i'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -617,6 +618,7 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "wallpaperBlurRadius" => Some((0, 100)),
         "drawerScrubberSide" => Some((0, 1)),
         "frostedIntensity" => Some((0, 2)),
+        "fontStyle" => Some((0, 2)),
         "homePages" => Some((2, 8)),
         "folderStyle" => Some((0, 1)),
         "edgeZoneDp" => Some((8, 32)),
@@ -1794,6 +1796,12 @@ mod tests {
         assert!(validate_backup(
             "# Mora Launcher backup\nfrostedIntensity=b:true\n")
             .starts_with("ERR:"));
+        let out = validate_backup(
+            "# Mora Launcher backup\nfontStyle=i:0\n");
+        assert!(out.contains("fontStyle=i:0"), "{}", out);
+        let out = validate_backup(
+            "# Mora Launcher backup\nfontStyle=i:9\n");
+        assert!(out.contains("fontStyle=i:2"), "{}", out);
         let out = validate_backup(
             "# Mora Launcher backup\nstatsBlackBg=b:false\n");
         assert!(out.contains("statsBlackBg=b:false"), "{}", out);
