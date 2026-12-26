@@ -154,45 +154,100 @@ public class FrostedMonetTest {
                 FrostedMonet.STYLE_MONET) < 255);
     }
 
-    @Test public void surfaceGelapTidakPutihWashed() {
-        // v2.6 screenshot user: surface putih + teks abu
-        // pudar. Surface gelap dipaksa tonal rendah walau
-        // warna dynamic awal putih, teks turun dari
-        // surface akhir dengan kontras penuh.
-        int dark = FrostedMonet.tonalSurface(0xFFFFFFFF, true);
-        assertTrue(FrostedMonet.luminance(dark) <= 0.085);
-        assertEquals(0xFFFFFFFF,
-                FrostedMonet.onSurface(dark));
-        assertTrue(FrostedMonet.contrast(
-                FrostedMonet.onSurface(dark), dark) >= 7.0);
-        assertTrue(FrostedMonet.contrast(
-                FrostedMonet.onSurfaceVariant(dark), dark)
-                >= 4.5);
-        int light = FrostedMonet.tonalSurface(0xFF000000,
-                false);
-        assertTrue(FrostedMonet.luminance(light) >= 0.52);
-        assertTrue(FrostedMonet.contrast(
-                FrostedMonet.onSurface(light), light) >= 7.0);
-        assertTrue(FrostedMonet.contrast(
-                FrostedMonet.onSurfaceVariant(light), light)
-                >= 4.5);
-        // Warna tonal berwarna dipertahankan hue-nya,
-        // hanya digelapkan seperlunya.
-        int purple = FrostedMonet.tonalSurface(0xFFB388FF,
-                true);
-        assertTrue(FrostedMonet.blue(purple)
-                > FrostedMonet.green(purple));
+    @Test public void pemetaanPeranResmiDarkLight() {
+        // Android 14+ peran eksplisit *_dark/*_light.
+        String[] dark14 = FrostedMonet.materialRoleNames(
+                true, true);
+        assertEquals("system_primary_dark",
+                dark14[FrostedMonet.R_PRIMARY]);
+        assertEquals("system_primary_container_dark",
+                dark14[FrostedMonet.R_PRIMARY_CONTAINER]);
+        assertEquals("system_surface_container_dark",
+                dark14[FrostedMonet.R_SURFACE_CONTAINER]);
+        assertEquals("system_surface_container_highest_dark",
+                dark14[FrostedMonet.R_SURFACE_HIGHEST]);
+        String[] light14 = FrostedMonet.materialRoleNames(
+                false, true);
+        assertEquals("system_surface_light",
+                light14[FrostedMonet.R_SURFACE]);
+        assertEquals("system_on_surface_light",
+                light14[FrostedMonet.R_ON_SURFACE]);
+        // Android 12-13 indeks Material You AOSP.
+        String[] dark = FrostedMonet.materialRoleNames(
+                true, false);
+        assertEquals("system_accent1_200",
+                dark[FrostedMonet.R_PRIMARY]);
+        assertEquals("system_accent1_800",
+                dark[FrostedMonet.R_ON_PRIMARY]);
+        assertEquals("system_accent1_700",
+                dark[FrostedMonet.R_PRIMARY_CONTAINER]);
+        assertEquals("system_accent1_100",
+                dark[FrostedMonet.R_ON_PRIMARY_CONTAINER]);
+        assertEquals("system_accent2_200",
+                dark[FrostedMonet.R_SECONDARY]);
+        assertEquals("system_neutral1_900",
+                dark[FrostedMonet.R_SURFACE]);
+        assertEquals("system_neutral1_100",
+                dark[FrostedMonet.R_ON_SURFACE]);
+        assertEquals("system_neutral1_1000",
+                dark[FrostedMonet.R_SURFACE_LOWEST]);
+        String[] light = FrostedMonet.materialRoleNames(
+                false, false);
+        assertEquals("system_accent1_600",
+                light[FrostedMonet.R_PRIMARY]);
+        assertEquals("system_accent1_100",
+                light[FrostedMonet.R_PRIMARY_CONTAINER]);
+        assertEquals("system_accent1_900",
+                light[FrostedMonet.R_ON_PRIMARY_CONTAINER]);
+        assertEquals("system_neutral1_10",
+                light[FrostedMonet.R_SURFACE]);
+        assertEquals("system_neutral1_900",
+                light[FrostedMonet.R_ON_SURFACE]);
+        assertEquals(FrostedMonet.ROLE_COUNT, dark.length);
+        assertEquals(FrostedMonet.ROLE_COUNT, light.length);
     }
 
-    @Test public void kontrasMaterial3Otomatis() {
-        // Surface terang -> teks gelap; surface gelap ->
-        // teks terang; aksen lemah dibalik seperlunya.
-        assertEquals(0xFF111418, FrostedMonet
-                .ensureContrast(0xFFFFFFFF, 0xFFF2F4F7, 7.0));
-        assertEquals(0xFFFFFFFF, FrostedMonet
-                .ensureContrast(0xFF111418, 0xFF17191D, 7.0));
+    @Test public void fallbackPeranKontrasBerpasangan() {
+        int[] dark = FrostedMonet.materialFallbackRoles(true);
+        FrostedMonet.Palette dp = new FrostedMonet.Palette(
+                dark, true, false);
+        assertTrue(dp.dark);
+        assertTrue(FrostedMonet.luminance(
+                dp.surfaceContainer) < 0.05);
+        assertTrue(FrostedMonet.contrast(dp.text,
+                dp.surfaceContainer) >= 7.0);
+        assertTrue(FrostedMonet.contrast(dp.subText,
+                dp.surfaceContainer) >= 4.5);
         assertTrue(FrostedMonet.contrast(
-                FrostedMonet.ensureContrast(0xFFBFD7EA,
-                        0xFFF2F4F7, 3.0), 0xFFF2F4F7) >= 3.0);
+                dp.onPrimaryContainer,
+                dp.primaryContainer) >= 4.5);
+        assertTrue(FrostedMonet.contrast(
+                dp.onSecondaryContainer,
+                dp.secondaryContainer) >= 4.5);
+        assertEquals(255, dp.surfaceContainer >>> 24);
+        int[] light = FrostedMonet.materialFallbackRoles(
+                false);
+        FrostedMonet.Palette lp = new FrostedMonet.Palette(
+                light, false, false);
+        assertTrue(FrostedMonet.contrast(lp.text,
+                lp.surfaceContainer) >= 7.0);
+        assertTrue(FrostedMonet.contrast(lp.subText,
+                lp.surfaceContainer) >= 4.5);
+        // Tema default Gelap, clamp aman, backup ikut.
+        assertEquals(FrostedMonet.THEME_DARK,
+                FrostedMonet.clampTheme(9));
+        assertEquals(FrostedMonet.THEME_SYSTEM,
+                FrostedMonet.clampTheme(0));
+        boolean theme = false;
+        for (String[] spec : CoreLogic.BACKUP_KEYS) {
+            if ("materialTheme".equals(spec[0])) {
+                theme = true;
+                assertEquals("i", spec[1]);
+                assertEquals("2", spec[2]);
+            }
+        }
+        assertTrue(theme);
+        assertEquals(2, CoreLogic.clampBackupInt(
+                "materialTheme", 9));
     }
 }

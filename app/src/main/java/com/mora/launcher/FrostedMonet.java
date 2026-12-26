@@ -155,7 +155,12 @@ final class FrostedMonet {
          *  button/chip memakai primary container, teksnya
          *  on-primary-container, divider outline variant. */
         final int primaryContainer, onPrimaryContainer;
+        final int secondaryContainer, onSecondaryContainer;
+        final int surface, surfaceLowest, surfaceLow;
+        final int surfaceContainer, surfaceHigh;
+        final int surfaceHighest, outline;
         final int outlineVariant;
+        final boolean dark;
         final boolean dynamic;
         final int style;
 
@@ -184,13 +189,178 @@ final class FrostedMonet {
                     ? 0xFFFFFFFF : 0xFF111418;
             this.primaryContainer = withAlpha(blend(
                     this.tintBottom, this.accent, 0.58f), 255);
-            this.onPrimaryContainer = ensureContrast(this.text,
-                    primaryContainer, 4.5);
+            this.onPrimaryContainer = contrast(
+                    0xFFFFFFFF, primaryContainer)
+                    >= contrast(0xFF111418, primaryContainer)
+                    ? 0xFFFFFFFF : 0xFF111418;
+            this.secondaryContainer = this.primaryContainer;
+            this.onSecondaryContainer =
+                    this.onPrimaryContainer;
+            this.surface = this.tintBottom;
+            this.surfaceLowest = this.tintBottom;
+            this.surfaceLow = this.tintBottom;
+            this.surfaceContainer = this.tintBottom;
+            this.surfaceHigh = this.tintTop;
+            this.surfaceHighest = this.tintTop;
+            this.outline = withAlpha(border, 255);
             this.outlineVariant = withAlpha(blend(
                     border, tintBottom, 0.45f), 255);
+            this.dark = luminance(this.tintBottom) < 0.18;
             this.dynamic = dynamic;
             this.style = clampStyle(style);
         }
+
+        /** Palet Material 3 dari peran resmi, tanpa blend. */
+        Palette(int[] roles, boolean dark, boolean dynamic) {
+            this.surface = withAlpha(roles[R_SURFACE], 255);
+            this.surfaceLowest = withAlpha(
+                    roles[R_SURFACE_LOWEST], 255);
+            this.surfaceLow = withAlpha(
+                    roles[R_SURFACE_LOW], 255);
+            this.surfaceContainer = withAlpha(
+                    roles[R_SURFACE_CONTAINER], 255);
+            this.surfaceHigh = withAlpha(
+                    roles[R_SURFACE_HIGH], 255);
+            this.surfaceHighest = withAlpha(
+                    roles[R_SURFACE_HIGHEST], 255);
+            this.tintTop = this.surfaceHigh;
+            this.tintBottom = this.surfaceContainer;
+            this.text = withAlpha(roles[R_ON_SURFACE], 255);
+            this.subText = withAlpha(
+                    roles[R_ON_SURFACE_VARIANT], 255);
+            this.accent = withAlpha(roles[R_PRIMARY], 255);
+            this.onAccent = withAlpha(
+                    roles[R_ON_PRIMARY], 255);
+            this.accent2 = withAlpha(roles[R_SECONDARY], 255);
+            this.primaryContainer = withAlpha(
+                    roles[R_PRIMARY_CONTAINER], 255);
+            this.onPrimaryContainer = withAlpha(
+                    roles[R_ON_PRIMARY_CONTAINER], 255);
+            this.secondaryContainer = withAlpha(
+                    roles[R_SECONDARY_CONTAINER], 255);
+            this.onSecondaryContainer = withAlpha(
+                    roles[R_ON_SECONDARY_CONTAINER], 255);
+            this.outline = withAlpha(roles[R_OUTLINE], 255);
+            this.outlineVariant = withAlpha(
+                    roles[R_OUTLINE_VARIANT], 255);
+            this.border = this.outlineVariant;
+            this.dark = dark;
+            this.dynamic = dynamic;
+            this.style = STYLE_MATERIAL3;
+        }
+    }
+
+    // Indeks peran Material 3 (urutan array peran).
+    static final int R_PRIMARY = 0;
+    static final int R_ON_PRIMARY = 1;
+    static final int R_PRIMARY_CONTAINER = 2;
+    static final int R_ON_PRIMARY_CONTAINER = 3;
+    static final int R_SECONDARY = 4;
+    static final int R_ON_SECONDARY = 5;
+    static final int R_SECONDARY_CONTAINER = 6;
+    static final int R_ON_SECONDARY_CONTAINER = 7;
+    static final int R_SURFACE = 8;
+    static final int R_ON_SURFACE = 9;
+    static final int R_ON_SURFACE_VARIANT = 10;
+    static final int R_OUTLINE = 11;
+    static final int R_OUTLINE_VARIANT = 12;
+    static final int R_SURFACE_LOWEST = 13;
+    static final int R_SURFACE_LOW = 14;
+    static final int R_SURFACE_CONTAINER = 15;
+    static final int R_SURFACE_HIGH = 16;
+    static final int R_SURFACE_HIGHEST = 17;
+    static final int ROLE_COUNT = 18;
+
+    /** Tema Material 3: 0 Sistem, 1 Terang, 2 Gelap. */
+    static final int THEME_SYSTEM = 0;
+    static final int THEME_LIGHT = 1;
+    static final int THEME_DARK = 2;
+    static int clampTheme(int v) {
+        return v == THEME_SYSTEM || v == THEME_LIGHT
+                ? v : THEME_DARK;
+    }
+
+    /**
+     * Nama resource peran resmi. Android 14+ memakai
+     * peran eksplisit system_*_dark/*_light. Android
+     * 12-13 memakai indeks Material You AOSP:
+     * dark Primary=accent1_200, OnPrimary=accent1_800,
+     * PrimaryContainer=accent1_700,
+     * OnPrimaryContainer=accent1_100,
+     * Secondary=accent2_200, Surface=neutral1_900,
+     * OnSurface=neutral1_100; light Primary=accent1_600,
+     * PrimaryContainer=accent1_100,
+     * OnPrimaryContainer=accent1_900,
+     * Surface=neutral1_10, OnSurface=neutral1_900.
+     * Container bertingkat dari neutral1 gelap/terang
+     * yang benar, bukan indeks terang di skema gelap.
+     */
+    static String[] materialRoleNames(boolean dark,
+            boolean android14) {
+        if (android14) {
+            String s = dark ? "_dark" : "_light";
+            return new String[]{
+                    "system_primary" + s,
+                    "system_on_primary" + s,
+                    "system_primary_container" + s,
+                    "system_on_primary_container" + s,
+                    "system_secondary" + s,
+                    "system_on_secondary" + s,
+                    "system_secondary_container" + s,
+                    "system_on_secondary_container" + s,
+                    "system_surface" + s,
+                    "system_on_surface" + s,
+                    "system_on_surface_variant" + s,
+                    "system_outline" + s,
+                    "system_outline_variant" + s,
+                    "system_surface_container_lowest" + s,
+                    "system_surface_container_low" + s,
+                    "system_surface_container" + s,
+                    "system_surface_container_high" + s,
+                    "system_surface_container_highest" + s};
+        }
+        if (dark) {
+            return new String[]{
+                    "system_accent1_200", "system_accent1_800",
+                    "system_accent1_700", "system_accent1_100",
+                    "system_accent2_200", "system_accent2_800",
+                    "system_accent2_700", "system_accent2_100",
+                    "system_neutral1_900", "system_neutral1_100",
+                    "system_neutral2_200", "system_neutral2_400",
+                    "system_neutral2_700", "system_neutral1_1000",
+                    "system_neutral1_900", "system_neutral1_900",
+                    "system_neutral1_800", "system_neutral1_800"};
+        }
+        return new String[]{
+                "system_accent1_600", "system_accent1_0",
+                "system_accent1_100", "system_accent1_900",
+                "system_accent2_600", "system_accent2_0",
+                "system_accent2_100", "system_accent2_900",
+                "system_neutral1_10", "system_neutral1_900",
+                "system_neutral2_700", "system_neutral2_500",
+                "system_neutral2_200", "system_neutral1_0",
+                "system_neutral1_50", "system_neutral1_50",
+                "system_neutral1_100", "system_neutral1_100"};
+    }
+
+    /** Baseline Material 3 bila dynamic tidak tersedia. */
+    static int[] materialFallbackRoles(boolean dark) {
+        if (dark) {
+            return new int[]{
+                    0xFFD0BCFF, 0xFF381E72, 0xFF4F378B,
+                    0xFFEADDFF, 0xFFCCC2DC, 0xFF332D41,
+                    0xFF4A4458, 0xFFE8DEF8, 0xFF141218,
+                    0xFFE6E0E9, 0xFFCAC4D0, 0xFF938F99,
+                    0xFF49454F, 0xFF0F0D13, 0xFF1D1B20,
+                    0xFF211F26, 0xFF2B2930, 0xFF36343B};
+        }
+        return new int[]{
+                0xFF6750A4, 0xFFFFFFFF, 0xFFEADDFF,
+                0xFF21005D, 0xFF625B71, 0xFFFFFFFF,
+                0xFFE8DEF8, 0xFF1D192B, 0xFFFEF7FF,
+                0xFF1D1B20, 0xFF49454F, 0xFF79747E,
+                0xFFCAC4D0, 0xFFFFFFFF, 0xFFF7F2FA,
+                0xFFF3EDF7, 0xFFECE6F0, 0xFFE6E0E9};
     }
 
     private FrostedMonet() { }
@@ -305,7 +475,15 @@ final class FrostedMonet {
     }
 
     static Palette from(Context ctx, int style) {
+        return from(ctx, style, null);
+    }
+
+    static Palette from(Context ctx, int style,
+            SharedPreferences prefs) {
         style = clampStyle(style);
+        if (style == STYLE_MATERIAL3) {
+            return materialPalette(ctx, prefs);
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             try {
                 Resources r = ctx.getResources();
@@ -318,9 +496,6 @@ final class FrostedMonet {
                 int a2_100 = sysColor(r, "system_accent2_100");
                 int a2_600 = sysColor(r, "system_accent2_600");
                 if (n50 != 0 && a1_50 != 0) {
-                    if (style == STYLE_MATERIAL3) {
-                        return materialPalette(ctx, r, true);
-                    }
                     if (style == STYLE_MONET) {
                         int a1_200 = sysColor(r, "system_accent1_200");
                         int a1_300 = sysColor(r, "system_accent1_300");
@@ -362,9 +537,6 @@ final class FrostedMonet {
                 }
             } catch (Exception ignored) { }
         }
-        if (style == STYLE_MATERIAL3) {
-            return materialPalette(ctx, null, false);
-        }
         if (style == STYLE_MONET) {
             return new Palette(0xFF35455E, 0xFF24384A,
                     withAlpha(0xFFFFFFFF, 92), 0xFFFFFFFF,
@@ -393,20 +565,28 @@ final class FrostedMonet {
      * surface dan dibalik bila perlu.
      */
     /**
-     * Mode gelap sistem dari beberapa sinyal. v2.5 hanya
-     * membaca uiMode konfigurasi dan hasilnya di HP user
-     * surface jadi putih washed dengan teks pudar, jauh
-     * dari preview tonal gelap. Sinyal: uiMode malam,
-     * UiModeManager MODE_NIGHT_YES; uiMode tidak
-     * terdefinisi + manager otomatis = gelap (estetika
-     * launcher/drawer hitam). Terang hanya bila sistem
-     * eksplisit bukan malam.
+     * Skema gelap Material 3. Default pref Gelap karena
+     * drawer/Statistik launcher hitam dan screenshot
+     * user menunjukkan surface putih washed saat skema
+     * terang terbaca. Pilihan Sistem mengikuti uiMode;
+     * tidak terdefinisi = gelap. Terang hanya pilihan
+     * eksplisit atau sistem eksplisit bukan malam pada
+     * pilihan Sistem.
      */
-    static boolean isDark(Context ctx) {
+    static boolean isDark(Context ctx,
+            SharedPreferences prefs) {
+        int theme = prefs == null ? THEME_DARK
+                : clampTheme(prefs.getInt("materialTheme",
+                        THEME_DARK));
+        if (theme == THEME_DARK) return true;
+        if (theme == THEME_LIGHT) return false;
         int night = ctx.getResources().getConfiguration()
                 .uiMode & Configuration.UI_MODE_NIGHT_MASK;
         if (night == Configuration.UI_MODE_NIGHT_YES) {
             return true;
+        }
+        if (night == Configuration.UI_MODE_NIGHT_NO) {
+            return false;
         }
         try {
             UiModeManager um = (UiModeManager) ctx
@@ -415,153 +595,64 @@ final class FrostedMonet {
                     == UiModeManager.MODE_NIGHT_YES) {
                 return true;
             }
-            if (night == Configuration.UI_MODE_NIGHT_UNDEFINED
-                    && um != null && um.getNightMode()
-                    == UiModeManager.MODE_NIGHT_AUTO) {
-                return true;
+            if (um != null && um.getNightMode()
+                    == UiModeManager.MODE_NIGHT_NO) {
+                return false;
             }
         } catch (Exception ignored) { }
-        return night == Configuration.UI_MODE_NIGHT_UNDEFINED;
+        return true;
+    }
+
+    static boolean isDark(Context ctx) {
+        return isDark(ctx, null);
     }
 
     /**
-     * Paksa surface ke rentang tonal yang benar walau
-     * warna dynamic ROM memberi nilai di luar rentang:
-     * gelap = luminansi rendah berwarna, terang =
-     * luminansi tinggi. Hue dynamic dipertahankan,
-     * hanya digeser ke hitam/putih seperlunya. Ini akar
-     * perbaikan v2.6: surface tidak bisa lagi putih
-     * washed di mode gelap.
+     * Material 3 dari peran resmi saja, tanpa blend atau
+     * luminansi tebakan. Android 14+ membaca peran
+     * system_*_dark/*_light; Android 12-13 membaca
+     * indeks accent/neutral AOSP; peran yang hilang
+     * diganti baseline Material 3 peran yang sama.
+     * Akar putih washed sebelumnya: surface dan teks
+     * diturunkan terpisah dengan blend/luminansi dan
+     * skema terang terbaca, sehingga pasangan peran
+     * tidak lagi cocok.
      */
-    static int tonalSurface(int color, boolean dark) {
-        int c = withAlpha(color, 255);
-        for (int i = 0; i < 12; i++) {
-            double lum = luminance(c);
-            if (dark && lum <= 0.085) break;
-            if (!dark && lum >= 0.52) break;
-            c = blend(c, dark ? 0xFF000000 : 0xFFFFFFFF,
-                    0.28f);
-        }
-        return c;
-    }
-
-    /** Teks utama diturunkan dari luminansi surface
-     *  akhir, bukan warna dynamic terpisah yang bisa
-     *  tidak cocok: kontras selalu >= 7. */
-    static int onSurface(int surface) {
-        return luminance(surface) < 0.18
-                ? 0xFFFFFFFF : 0xFF14100F;
-    }
-
-    /** Teks sekunder: campuran teks/surface yang
-     *  digeser sampai kontras >= 4,5, tidak pudar. */
-    static int onSurfaceVariant(int surface) {
-        int text = onSurface(surface);
-        int c = blend(text, surface, 0.28f);
-        for (int i = 0; i < 10
-                && contrast(c, surface) < 4.5; i++) {
-            c = blend(c, text, 0.35f);
-        }
-        return withAlpha(c, 255);
-    }
-
     private static Palette materialPalette(Context ctx,
-            Resources r, boolean dynamic) {
-        boolean dark = isDark(ctx);
-        int surfaceTop, surfaceBottom, text, sub;
-        int accent, accent2, outline;
-        if (dynamic && r != null) {
-            int n50 = sysColor(r, "system_neutral1_50");
-            int n100 = sysColor(r, "system_neutral1_100");
-            int n300 = sysColor(r, "system_neutral1_300");
-            int n700 = sysColor(r, "system_neutral1_700");
-            int n800 = sysColor(r, "system_neutral1_800");
-            int n900 = sysColor(r, "system_neutral1_900");
-            int a1_50 = sysColor(r, "system_accent1_50");
-            int a1_100 = sysColor(r, "system_accent1_100");
-            int a1_200 = sysColor(r, "system_accent1_200");
-            int a1_600 = sysColor(r, "system_accent1_600");
-            int a1_800 = sysColor(r, "system_accent1_800");
-            int a1_900 = sysColor(r, "system_accent1_900");
-            int a2_100 = sysColor(r, "system_accent2_100");
-            int a2_200 = sysColor(r, "system_accent2_200");
-            int a2_600 = sysColor(r, "system_accent2_600");
-            int a2_800 = sysColor(r, "system_accent2_800");
-            int o300 = sysColor(r, "system_neutral2_300");
-            int o600 = sysColor(r, "system_neutral2_600");
-            if (dark) {
-                // Material 3 Expressive: tonal ungu/pink
-                // dynamic berani tapi harmonis, bukan
-                // cokelat datar. Tetap solid opaque.
-                surfaceTop = blend(n800 != 0 ? n800 : 0xFF23262B,
-                        a1_800 != 0 ? a1_800 : 0xFF2A3040, 0.58f);
-                surfaceBottom = blend(n900 != 0 ? n900
-                        : 0xFF17191D,
-                        a1_900 != 0 ? a1_900 : 0xFF1D2230, 0.50f);
-                text = n100 != 0 ? n100 : 0xFFF2F4F7;
-                sub = n300 != 0 ? n300 : 0xFFC7CCD4;
-                accent = a1_200 != 0 ? a1_200 : 0xFFBFD7EA;
-                accent2 = a2_200 != 0 ? a2_200 : accent;
-                outline = o600 != 0 ? o600 : 0xFF5B6470;
-            } else {
-                surfaceTop = blend(n50 != 0 ? n50 : 0xFFF7F8FA,
-                        a1_50 != 0 ? a1_50 : 0xFFF3EAF2, 0.58f);
-                surfaceBottom = blend(n100 != 0 ? n100
-                        : 0xFFEEF0F3,
-                        a1_100 != 0 ? a1_100 : 0xFFEADCE8, 0.48f);
-                text = n900 != 0 ? n900 : 0xFF1B1D21;
-                sub = n700 != 0 ? n700 : 0xFF4A4F57;
-                accent = a1_600 != 0 ? a1_600 : 0xFF8A3B63;
-                accent2 = a2_600 != 0 ? a2_600 : accent;
-                outline = o300 != 0 ? o300 : 0xFFB9C0C9;
-            }
-            // a2_100/a2_800 dibaca untuk kelengkapan tonal;
-            // aksen kedua tetap shade kontras di atas.
-            if (a2_100 == 0 && a2_800 == 0) accent2 = accent;
-        } else if (dark) {
-            surfaceTop = 0xFF2A2430;
-            surfaceBottom = 0xFF1F1B26;
-            text = 0xFFF6EFF4;
-            sub = 0xFFD8CBD6;
-            accent = 0xFFF2B8C6;
-            accent2 = 0xFFBFE3DD;
-            outline = 0xFF6B5D6E;
-        } else {
-            surfaceTop = blend(0xFFF9A8D4, 0xFFFFFFFF, 0.78f);
-            surfaceBottom = blend(0xFFBFE3DD, 0xFFFFFFFF, 0.72f);
-            text = 0xFF24141F;
-            sub = 0xFF55404E;
-            accent = 0xFFB03A6E;
-            accent2 = 0xFF0E7C66;
-            outline = 0xFFC4A9B8;
+            SharedPreferences prefs) {
+        boolean dark = isDark(ctx, prefs);
+        int[] roles = materialFallbackRoles(dark);
+        boolean dynamic = false;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                Resources r = ctx.getResources();
+                String[] names = materialRoleNames(dark,
+                        Build.VERSION.SDK_INT >= 34);
+                int found = 0;
+                for (int i = 0; i < ROLE_COUNT; i++) {
+                    int c = sysColor(r, names[i]);
+                    if (c != 0) {
+                        roles[i] = withAlpha(c, 255);
+                        found++;
+                    }
+                }
+                // Android 14 ROM tanpa peran eksplisit:
+                // turun ke indeks accent/neutral resmi.
+                if (found == 0
+                        && Build.VERSION.SDK_INT >= 34) {
+                    names = materialRoleNames(dark, false);
+                    for (int i = 0; i < ROLE_COUNT; i++) {
+                        int c = sysColor(r, names[i]);
+                        if (c != 0) {
+                            roles[i] = withAlpha(c, 255);
+                            found++;
+                        }
+                    }
+                }
+                dynamic = found > 0;
+            } catch (Exception ignored) { }
         }
-        // v2.6 akar perbaikan: surface dipaksa tonal
-        // gelap/terang sesuai mode, teks diturunkan dari
-        // surface akhir. Warna dynamic text/sub lama
-        // tidak dipakai lagi karena di HP user pasangan
-        // surface/teks tidak cocok (putih + abu pudar).
-        surfaceTop = tonalSurface(surfaceTop, dark);
-        surfaceBottom = tonalSurface(surfaceBottom, dark);
-        text = onSurface(surfaceBottom);
-        sub = onSurfaceVariant(surfaceBottom);
-        accent = ensureContrast(withAlpha(accent, 255),
-                surfaceBottom, 3.0);
-        accent2 = ensureContrast(withAlpha(accent2, 255),
-                surfaceBottom, 3.0);
-        outline = withAlpha(outline, 255);
-        return new Palette(surfaceTop, surfaceBottom,
-                withAlpha(outline, 255), text, sub,
-                accent, accent2, dynamic, STYLE_MATERIAL3);
-    }
-
-    /** Balik ke hitam/putih bila warna pilihan tidak
-     *  mencapai kontras minimum di atas surface. */
-    static int ensureContrast(int color, int surface,
-            double min) {
-        if (contrast(color, surface) >= min) return color;
-        return contrast(0xFF111418, surface)
-                >= contrast(0xFFFFFFFF, surface)
-                ? 0xFF111418 : 0xFFFFFFFF;
+        return new Palette(roles, dark, dynamic);
     }
 
     private static int sysColor(Resources r, String name) {
@@ -994,16 +1085,19 @@ final class FrostedMonet {
          *  permukaan rendah (<1) container-low. Semua
          *  tetap opaque dan satu keluarga dynamic color. */
         private int materialColor(boolean top) {
-            int base = top ? palette.tintTop
-                    : palette.tintBottom;
-            if (palette.style != STYLE_MATERIAL3) return base;
+            if (palette.style != STYLE_MATERIAL3) {
+                return top ? palette.tintTop
+                        : palette.tintBottom;
+            }
+            // Peran container resmi dari alphaScale lama:
+            // menu/dialog high, kartu container, dock low.
             if (alphaScale >= 1.5f) {
-                return blend(base, palette.accent, top ? 0.10f : 0.14f);
+                return palette.surfaceHigh;
             }
             if (alphaScale < 0.98f) {
-                return blend(base, palette.text, top ? 0.04f : 0.07f);
+                return palette.surfaceLow;
             }
-            return base;
+            return palette.surfaceContainer;
         }
     }
 

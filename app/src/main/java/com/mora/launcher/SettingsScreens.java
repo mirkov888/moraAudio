@@ -591,6 +591,11 @@ final class SettingsScreens {
                                 + "transparan, frosted putih, "
                                 + "atau mati",
                         this::chooseGlassStyle);
+                valueRow(card, "Tema Material 3",
+                        materialThemeLabel()
+                                + " \u00b7 Gelap default, "
+                                + "Sistem, atau Terang",
+                        this::chooseMaterialTheme);
                 valueRow(card, "Intensitas glass",
                         frostedIntensityLabel()
                                 + " · hanya gaya transparan/"
@@ -1789,6 +1794,44 @@ final class SettingsScreens {
                                                 .STYLE_FROSTED);
                     }
                     e.apply();
+                    host.onGlassStyleChanged();
+                    if (settingsOpen && "home".equals(
+                            settingsCategory)) {
+                        showSettingsCategory("home");
+                    }
+                });
+    }
+
+    String materialThemeLabel() {
+        switch (FrostedMonet.clampTheme(host.prefs()
+                .getInt("materialTheme",
+                        FrostedMonet.THEME_DARK))) {
+            case FrostedMonet.THEME_SYSTEM:
+                return "Sistem";
+            case FrostedMonet.THEME_LIGHT:
+                return "Terang";
+            default:
+                return "Gelap";
+        }
+    }
+
+    void chooseMaterialTheme() {
+        String[] names = {"Sistem", "Terang", "Gelap"};
+        int current = FrostedMonet.clampTheme(host.prefs()
+                .getInt("materialTheme",
+                        FrostedMonet.THEME_DARK));
+        for (int i = 0; i < names.length; i++) {
+            if (i == current) names[i] += "  \u2713";
+        }
+        host.prettyMenu("Tema Material 3",
+                "Gelap default launcher. Sistem mengikuti "
+                        + "mode gelap Android, tidak pasti "
+                        + "tetap gelap. Terang skema terang "
+                        + "Material 3 resmi",
+                names, new String[]{"\u25d0", "\u25cb",
+                        "\u25cf"}, which -> {
+                    host.prefs().edit().putInt(
+                            "materialTheme", which).apply();
                     host.onGlassStyleChanged();
                     if (settingsOpen && "home".equals(
                             settingsCategory)) {

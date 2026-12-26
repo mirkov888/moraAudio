@@ -614,6 +614,9 @@ final class CoreLogic {
             // migrasi Material 3 solid; backup lama tanpa
             // kunci ini dimigrasi sekali ke Material 3.
             {"glassStyleV25", "b", "false"},
+            // v2.7 tema Material 3: 0 Sistem/1 Terang/
+            // 2 Gelap (default). Backup lama = Gelap.
+            {"materialTheme", "i", "2"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -632,6 +635,7 @@ final class CoreLogic {
             case "frostedIntensity": return new int[]{0, 2};
             case "fontStyle": return new int[]{0, 2};
             case "glassStyle": return new int[]{0, 2};
+            case "materialTheme": return new int[]{0, 2};
             case "homePages": return new int[]{1, 8};
             case "folderStyle": return new int[]{0, 1};
             case "edgeZoneDp": return new int[]{8, 32};

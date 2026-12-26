@@ -1428,7 +1428,7 @@ public class MainActivity extends Activity
         // mati = persis warna lama.
         if (frostedOn()) {
             if (frostedPalette == null) {
-                frostedPalette = FrostedMonet.from(this, glassStyle());
+                frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
             }
             // v2.0 kartu home milky terbaca: skala alpha
             // tidak lagi turun sampai bening.
@@ -1449,7 +1449,7 @@ public class MainActivity extends Activity
     private GradientDrawable frostedBg(float radiusPx,
             float alphaScale) {
         if (frostedPalette == null) {
-            frostedPalette = FrostedMonet.from(this, glassStyle());
+            frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
         }
         android.util.DisplayMetrics dm = getResources()
                 .getDisplayMetrics();
@@ -1483,7 +1483,7 @@ public class MainActivity extends Activity
             float radiusPx, int strokeColor) {
         if (frostedOn()) {
             if (frostedPalette == null) {
-                frostedPalette = FrostedMonet.from(this, glassStyle());
+                frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
             }
             // v2.0 popup/menu/folder jauh lebih opaque:
             // teks belakang tidak terbaca menembus.
@@ -1518,17 +1518,17 @@ public class MainActivity extends Activity
     }
     private int frostedText() {
         if (!frostedOn()) return Color.WHITE;
-        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
         return frostedPalette.text;
     }
     private int frostedSub() {
         if (!frostedOn()) return Color.argb(190, 210, 235, 240);
-        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
         return frostedPalette.subText;
     }
     private int frostedTitle() {
         if (!frostedOn()) return Color.rgb(143, 216, 232);
-        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle());
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
         return frostedPalette.accent;
     }
     private boolean material3On() {
@@ -1538,7 +1538,7 @@ public class MainActivity extends Activity
     private FrostedMonet.Palette materialPalette() {
         if (!material3On()) return null;
         if (frostedPalette == null) {
-            frostedPalette = FrostedMonet.from(this, glassStyle());
+            frostedPalette = FrostedMonet.from(this, glassStyle(), prefs);
         }
         return frostedPalette;
     }
@@ -2358,7 +2358,7 @@ public class MainActivity extends Activity
 
     private void applyFrostedMonetCards(boolean rebuild) {
         boolean on = frostedOn();
-        frostedPalette = on ? FrostedMonet.from(this, glassStyle()) : null;
+        frostedPalette = on ? FrostedMonet.from(this, glassStyle(), prefs) : null;
         if (glanceView != null) {
             if (on) {
                 glanceView.setBackground(
@@ -8041,7 +8041,7 @@ public class MainActivity extends Activity
                 Drawable icon = activityIconDrawable(e);
                 if (icon instanceof AdaptiveIconDrawable) {
                     FrostedMonet.Palette p =
-                            FrostedMonet.from(this, glassStyle());
+                            FrostedMonet.from(this, glassStyle(), prefs);
                     Bitmap themed = MonoIcons.renderThemed(
                             ((AdaptiveIconDrawable) icon).getMonochrome(),
                             p.tintTop, p.accent);

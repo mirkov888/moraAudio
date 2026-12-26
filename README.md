@@ -1,3 +1,39 @@
+## v2.7
+- Perbaikan Material 3 dari riset resmi sesudah
+  screenshot v2.6 masih putih washed teks pudar
+  ("sama aja gak ada beda, mending kamu belajar deh
+  cari tentang apa yang kamu mau buat di internet").
+  Pendekatan blend/luminansi tebakan v2.5-v2.6 dibuang
+  untuk Material 3. Palet sekarang pemetaan peran
+  resmi: Android 14+ membaca system_*_dark/*_light
+  (primary, primary container, secondary container,
+  surface, on-surface, on-surface-variant, outline,
+  surface container lowest/low/container/high/
+  highest), Android 12-13 membaca indeks Material You
+  AOSP (dark primary accent1_200, on-primary
+  accent1_800, primary container accent1_700,
+  on-primary-container accent1_100, secondary
+  accent2_200, surface neutral1_900, on-surface
+  neutral1_100; light primary accent1_600, primary
+  container accent1_100, on-primary-container
+  accent1_900, surface neutral1_10, on-surface
+  neutral1_900). Peran hilang diganti baseline
+  Material 3 peran yang sama. Chip primary/secondary
+  container berpasangan, progress primary wavy, play
+  primary container squircle, menu container-high,
+  kartu container, dock container-low, semua solid
+  tonal gelap berwarna teks on-surface kontras.
+- Tema Material 3 di Settings > Home screen:
+  Sistem/Terang/Gelap, default Gelap (drawer/
+  Statistik hitam; Sistem tidak terdefinisi tetap
+  gelap). Pref materialTheme ikut backup Java+Rust,
+  backup lama restore ke Gelap, pilihan eksplisit
+  dihormati. Unit test pemetaan peran dark/light,
+  Android 14, fallback, dan kontras pasangan peran.
+- Drawer hitam, menu simple, SF Pro, Kartu Pastel,
+  hapus halaman kosong, media hilang saat tidak
+  putar musik tetap. Belum diuji di HP.
+
 ## v2.6
 - Perbaikan screenshot user "aduh apa ini jelek sekali
   gak sesuai preview": cuaca/search/dock/Fennec jadi
