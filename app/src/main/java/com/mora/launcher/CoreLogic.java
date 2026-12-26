@@ -580,10 +580,12 @@ final class CoreLogic {
             // v1.97: alat ukur frame, default mati. Hanya
             // toggle ikut backup; data ukur lokal di RAM.
             {"perfMeter", "b", "false"},
-            // v1.97: latar app drawer hitam pekat, default
-            // nyala sesuai permintaan user; mati = latar
-            // tema hijau gelap/transparan blur lama.
-            {"drawerBlackBg", "b", "true"},
+            // v2.1: latar app drawer hijau gelap teal lama
+            // default lagi (screenshot kanan user); hitam
+            // pekat hanya bila toggle sengaja dinyalakan.
+            // Backup lama tanpa kunci ini = teal; backup
+            // yang eksplisit true tetap hitam.
+            {"drawerBlackBg", "b", "false"},
             // v1.99: glass frosted Monet default NYALA
             // (permintaan eksplisit user; kunci hanya
             // ditulis saat toggle disentuh, jadi yang

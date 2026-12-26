@@ -60,6 +60,7 @@ final class WidgetController {
         int dp(float v);
         TextView text(String s, float sp, int color, boolean bold);
         GradientDrawable glass(int alpha, float radiusDp);
+        FrostedMonet.Palette frostedPalette();
         void toast(String s);
         /** Paket punya ikon tersembunyi (picker widget). */
         boolean isHiddenPkg(String pkg);
@@ -997,7 +998,9 @@ final class WidgetController {
                 + widgetLabel(info)
                 + ". Tarik handle di tepi bingkai, ketuk di luar "
                 + "bingkai untuk selesai.");
-        TextView label = host.text("", 13, Color.WHITE, false);
+        FrostedMonet.Palette fpw = host.frostedPalette();
+        TextView label = host.text("", 13,
+                fpw != null ? fpw.text : Color.WHITE, false);
         label.setGravity(Gravity.CENTER);
         label.setBackground(host.glass(190, 16));
         label.setPadding(host.dp(12), host.dp(8), host.dp(12),
@@ -1666,7 +1669,8 @@ final class WidgetController {
             TextView placeholder = host.text("Widget tidak tersedia\n"
                     + "Aplikasi widget mungkin dicopot/nonaktif.\n"
                     + "Tekan lama untuk hapus.", 14,
-                    Color.argb(225, 255, 255, 255), false);
+                    host.frostedPalette() != null ? host.frostedPalette().text
+                    : Color.argb(225, 255, 255, 255), false);
             placeholder.setGravity(Gravity.CENTER);
             placeholder.setBackground(host.glass(90, 20));
             placeholder.setPadding(host.dp(16), host.dp(16), host.dp(16), host.dp(16));
@@ -1702,7 +1706,8 @@ final class WidgetController {
                 Log.w("MoraLauncher", "createView widget gagal", e);
                 TextView failed = host.text("Widget gagal dimuat\n"
                         + "Tekan lama untuk hapus.", 14,
-                        Color.argb(225, 255, 255, 255), false);
+                        host.frostedPalette() != null ? host.frostedPalette().text
+                    : Color.argb(225, 255, 255, 255), false);
                 failed.setGravity(Gravity.CENTER);
                 failed.setBackground(host.glass(90, 20));
                 failed.setPadding(host.dp(16), host.dp(16), host.dp(16), host.dp(16));

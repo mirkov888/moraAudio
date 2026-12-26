@@ -38,6 +38,7 @@ final class AdvancedStats {
         int accentColor();
         GradientDrawable surfaceBg(int color, float radiusDp,
                 int strokeColor);
+        FrostedMonet.Palette frostedPalette();
     }
 
     private final Host host;
@@ -81,13 +82,15 @@ final class AdvancedStats {
         lp.topMargin = host.dp(12);
         parent.addView(card, lp);
 
-        TextView t = host.text(title, 12, Color.rgb(143, 216, 232), true);
+        FrostedMonet.Palette fp = host.frostedPalette();
+        TextView t = host.text(title, 12, fp != null ? fp.accent
+                : Color.rgb(143, 216, 232), true);
         t.setShadowLayer(0, 0, 0, 0);
         t.setLetterSpacing(0.12f);
         card.addView(t);
 
         Card sc = new Card();
-        sc.value = host.text("-", 30, Color.WHITE, true);
+        sc.value = host.text("-", 30, fp != null ? fp.text : Color.WHITE, true);
         sc.value.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -95,7 +98,8 @@ final class AdvancedStats {
         vlp.topMargin = host.dp(4);
         card.addView(sc.value, vlp);
 
-        sc.detail = host.text("", 13, Color.argb(190, 210, 235, 240), false);
+        sc.detail = host.text("", 13, fp != null ? fp.subText
+                : Color.argb(190, 210, 235, 240), false);
         sc.detail.setShadowLayer(0, 0, 0, 0);
         card.addView(sc.detail);
 

@@ -223,6 +223,18 @@ public class BubbleService extends Service {
     /** v1.98: panel bubble ikut Glass frosted Monet bila
      *  toggle menyala; mati = warna persis lama. Dibaca
      *  hanya saat permukaan dibuat, bukan per frame. */
+    /** v2.1 kaca es putih: teks panel bubble gelap. */
+    private int panelText() {
+        try {
+            if (getSharedPreferences("mora_launcher",
+                    MODE_PRIVATE).getBoolean(
+                            "frostedMonet", true)) {
+                return FrostedMonet.from(this).text;
+            }
+        } catch (Exception ignored) { }
+        return Color.WHITE;
+    }
+
     private GradientDrawable panelBg(int color, float radiusDp,
             int strokeColor) {
         try {
@@ -1349,7 +1361,7 @@ public class BubbleService extends Service {
             TextView h = new TextView(this);
             h.setText("⠿  " + b.label + "  ·  geser");
             h.setTextSize(13);
-            h.setTextColor(Color.WHITE);
+            h.setTextColor(panelText());
             h.setGravity(Gravity.CENTER);
             h.setSingleLine(true);
             h.setBackground(panelBg(
@@ -1651,7 +1663,7 @@ public class BubbleService extends Service {
             TextView row = new TextView(this);
             row.setText(labels[i]);
             row.setTextSize(15);
-            row.setTextColor(Color.WHITE);
+            row.setTextColor(panelText());
             row.setGravity(Gravity.CENTER);
             row.setPadding(dp(16), dp(10), dp(16), dp(10));
             row.setOnClickListener(v -> {
@@ -1783,6 +1795,7 @@ public class BubbleService extends Service {
         plusBg.setColor(Color.rgb(255, 92, 138));
         plusBg.setStroke(dp(2), Color.WHITE);
         plusBtn.setBackground(plusBg);
+        plusBtn.setTextColor(Color.WHITE);
         plusBtn.setTypeface(
                 android.graphics.Typeface.DEFAULT_BOLD);
         plusBtn.setTextSize(24);
@@ -1837,11 +1850,11 @@ public class BubbleService extends Service {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(20);
-        t.setTextColor(Color.WHITE);
+        t.setTextColor(panelText());
         t.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.argb(45, 255, 255, 255));
+        bg.setColor(Color.argb(45, 20, 28, 36));
         t.setBackground(bg);
         t.setContentDescription(desc);
         t.setOnClickListener(click);

@@ -193,12 +193,29 @@ final class DrawerController {
     GridView grid() { return drawerGrid; }
     GradientDrawable drawerBackground() { return drawerBgRef; }
 
-    /** v1.98: search pill drawer ikut frosted; latar drawer
-     *  sendiri tidak diubah (hitam pekat tetap hitam). */
+    /** v2.1: search pill drawer solid abu gelap seperti
+     *  drawer lama (screenshot kanan user), tanpa border
+     *  frosted mencolok, apa pun keadaan Glass frosted
+     *  Monet. Frosted permukaan lain tetap jalan. */
+    /** v2.1: permukaan di dalam drawer solid seperti
+     *  drawer lama, tidak ikut frosted Monet. */
+    private GradientDrawable solidBg(int color, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(host.dp(radiusDp));
+        return g;
+    }
+
+    private GradientDrawable solidSearchBg() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.rgb(43, 47, 49));
+        g.setCornerRadius(host.dp(999));
+        return g;
+    }
+
     void refreshFrosted() {
         if (searchBox != null) {
-            searchBox.setBackground(host.surfaceBg(
-                    Color.rgb(43, 47, 49), 999, 0));
+            searchBox.setBackground(solidSearchBg());
         }
     }
     GradientDrawable drawerHeaderBackground() { return drawerHeaderBgRef; }
@@ -374,9 +391,10 @@ final class DrawerController {
         drawer.setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(36));
         GradientDrawable drawerBg = new GradientDrawable();
         drawerBgRef = drawerBg;
-        // v1.97: latar drawer hitam pekat default (permintaan
-        // user); mati = dark teal tema lama.
-        drawerBg.setColor(host.pref("drawerBlackBg", true)
+        // v2.1: latar drawer hijau gelap teal tema lama
+        // default lagi (screenshot kanan user); hitam
+        // pekat hanya bila toggle sengaja dinyalakan.
+        drawerBg.setColor(host.pref("drawerBlackBg", false)
                 ? Color.BLACK : Color.rgb(19, 47, 53));
         drawerBg.setCornerRadii(new float[]{host.dp(28), host.dp(28), host.dp(28), host.dp(28), 0, 0, 0, 0});
         drawer.setBackground(drawerBg);
@@ -401,8 +419,7 @@ final class DrawerController {
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
-        searchBox.setBackground(host.surfaceBg(
-                Color.rgb(43, 47, 49), 999, 0));
+        searchBox.setBackground(solidSearchBg());
         searchBox.setPadding(host.dp(62), host.dp(14), host.dp(22), host.dp(14));
         searchBox.setSingleLine(true);
         searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
@@ -461,7 +478,7 @@ final class DrawerController {
         drawerContent.setOrientation(LinearLayout.VERTICAL);
         drawerContent.setPadding(0, host.dp(18), 0, host.dp(4));
         drawerHeaderBgRef = new GradientDrawable();
-        drawerHeaderBgRef.setColor(host.pref("drawerBlackBg", true)
+        drawerHeaderBgRef.setColor(host.pref("drawerBlackBg", false)
                 ? Color.BLACK : Color.rgb(19, 47, 53));
         drawerContent.setBackground(drawerHeaderBgRef);
         drawerContent.addOnLayoutChangeListener(
@@ -984,10 +1001,8 @@ final class DrawerController {
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            FrostedMonet.Palette fp = host.frostedPalette();
-            bgPaint.setColor(fp != null
-                    ? FrostedMonet.withAlpha(fp.tintBottom, 150)
-                    : Color.argb(110, 10, 30, 36));
+            // v2.1: strip scrubber drawer solid lama.
+            bgPaint.setColor(Color.argb(110, 10, 30, 36));
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
@@ -1159,8 +1174,8 @@ final class DrawerController {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(14), host.dp(11), host.dp(14), host.dp(11));
-        row.setBackground(host.surfaceBg(
-                Color.argb(120, 10, 30, 36), 16, 0));
+        row.setBackground(solidBg(
+                Color.argb(120, 10, 30, 36), 16));
         TextView icon = host.text(exact ? "⌕" : "↗", 17,
                 Color.rgb(143, 216, 232), true);
         icon.setShadowLayer(0, 0, 0, 0);
@@ -1256,8 +1271,8 @@ final class DrawerController {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(host.dp(14), host.dp(4),
                     host.dp(6), host.dp(4));
-            row.setBackground(host.surfaceBg(
-                    Color.argb(120, 10, 30, 36), 16, 0));
+            row.setBackground(solidBg(
+                    Color.argb(120, 10, 30, 36), 16));
             TextView icon = host.text("\u21ba", 16,
                     Color.rgb(143, 216, 232), true);
             icon.setShadowLayer(0, 0, 0, 0);
@@ -1371,8 +1386,8 @@ final class DrawerController {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(10));
-        row.setBackground(host.surfaceBg(
-                Color.argb(120, 10, 30, 36), 16, 0));
+        row.setBackground(solidBg(
+                Color.argb(120, 10, 30, 36), 16));
         TextView icon = host.text(glyph, 16, Color.rgb(143, 216, 232), true);
         icon.setShadowLayer(0, 0, 0, 0);
         icon.setGravity(Gravity.CENTER);
@@ -1966,8 +1981,8 @@ final class DrawerController {
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(host.dp(16), host.dp(9), host.dp(16), host.dp(9));
             chip.setMinHeight(host.dp(44));
-            GradientDrawable bg = host.surfaceBg(
-                    Color.argb(90, 10, 30, 36), 999, 0);
+            GradientDrawable bg = solidBg(
+                    Color.argb(90, 10, 30, 36), 999);
             bg.setStroke(host.dp(1), host.accentColor());
             chip.setBackground(bg);
             chip.setContentDescription("Kategori " + DRAWER_TABS[tab]);

@@ -1459,6 +1459,31 @@ public class MainActivity extends Activity
         return g;
     }
 
+    /** v2.1 kaca es putih: teks di permukaan frosted
+     *  gelap kontras; toggle mati = putih persis lama. */
+    private boolean frostedOn() {
+        return prefInternal("frostedMonet", true);
+    }
+    private int frostedText() {
+        if (!frostedOn()) return Color.WHITE;
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this);
+        return frostedPalette.text;
+    }
+    private int frostedSub() {
+        if (!frostedOn()) return Color.argb(190, 210, 235, 240);
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this);
+        return frostedPalette.subText;
+    }
+    private int frostedTitle() {
+        if (!frostedOn()) return Color.rgb(143, 216, 232);
+        if (frostedPalette == null) frostedPalette = FrostedMonet.from(this);
+        return frostedPalette.accent;
+    }
+    private int frostedDivider() {
+        return frostedOn() ? Color.argb(36, 20, 28, 36)
+                : Color.argb(28, 255, 255, 255);
+    }
+
     private TextView makeText(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -1593,9 +1618,9 @@ public class MainActivity extends Activity
         webSearchBar.setContentDescription("Cari di Fennec");
         webSearchIcon = new ImageView(this);
         webSearchIcon.setImageResource(android.R.drawable.ic_menu_search);
-        webSearchIcon.setColorFilter(Color.rgb(143, 216, 232));
+        webSearchIcon.setColorFilter(frostedTitle());
         webSearchBar.addView(webSearchIcon, new LinearLayout.LayoutParams(dpInternal(30), dpInternal(30)));
-        TextView webLabel = makeText("Cari di Fennec", 15, Color.argb(200, 255, 255, 255), false);
+        TextView webLabel = makeText("Cari di Fennec", 15, frostedSub(), false);
         webLabel.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams webLabelLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1665,13 +1690,13 @@ public class MainActivity extends Activity
         lp.topMargin = dpInternal(12);
         parent.addView(card, lp);
 
-        TextView t = makeText(title, 12, Color.rgb(143, 216, 232), true);
+        TextView t = makeText(title, 12, frostedTitle(), true);
         t.setShadowLayer(0, 0, 0, 0);
         t.setLetterSpacing(0.12f);
         card.addView(t);
 
         StatCard sc = new StatCard();
-        sc.value = makeText("-", 30, Color.WHITE, true);
+        sc.value = makeText("-", 30, frostedText(), true);
         sc.value.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1679,7 +1704,7 @@ public class MainActivity extends Activity
         vlp.topMargin = dpInternal(4);
         card.addView(sc.value, vlp);
 
-        sc.detail = makeText("", 13, Color.argb(190, 210, 235, 240), false);
+        sc.detail = makeText("", 13, frostedSub(), false);
         sc.detail.setShadowLayer(0, 0, 0, 0);
         card.addView(sc.detail);
 
@@ -2130,13 +2155,13 @@ public class MainActivity extends Activity
         lp.topMargin = dpInternal(12);
         parent.addView(card, lp);
         TextView title = makeText("PERFORMA FRAME", 12,
-                Color.rgb(143, 216, 232), true);
+                frostedTitle(), true);
         title.setShadowLayer(0, 0, 0, 0);
         title.setLetterSpacing(0.12f);
         card.addView(title);
         perfMeterText = makeText(perfMeter == null
                 ? "Belum ada frame terukur." : perfMeter.summary(),
-                14, Color.WHITE, false);
+                14, frostedText(), false);
         perfMeterText.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2270,6 +2295,15 @@ public class MainActivity extends Activity
             webSearchBar.setBackground(surfaceBg(
                     Color.argb(238, 26, 31, 33), 999, 0));
             webSearchBar.setElevation(on ? dpInternal(5) : 0f);
+            if (webSearchIcon != null) {
+                webSearchIcon.setColorFilter(frostedTitle());
+            }
+            if (webSearchBar.getChildCount() > 1
+                    && webSearchBar.getChildAt(1)
+                            instanceof TextView) {
+                ((TextView) webSearchBar.getChildAt(1))
+                        .setTextColor(frostedSub());
+            }
         }
         if (drawerController != null) {
             drawerController.refreshFrosted();
@@ -2319,14 +2353,14 @@ public class MainActivity extends Activity
         lp.topMargin = dpInternal(12);
         parent.addView(card, lp);
 
-        TextView title = makeText("CACHE", 12, Color.rgb(143, 216, 232), true);
+        TextView title = makeText("CACHE", 12, frostedTitle(), true);
         title.setShadowLayer(0, 0, 0, 0);
         title.setLetterSpacing(0.12f);
         card.addView(title);
 
         clearCacheStatus = makeText(
                 "Cache semua aplikasi · root KazeSU · data/login aman",
-                13, Color.argb(190, 210, 235, 240), false);
+                13, frostedSub(), false);
         clearCacheStatus.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3471,11 +3505,14 @@ public class MainActivity extends Activity
     private void updateSurfaceTranslucency() {
         int alpha = wallpaperBlurMode() != 0 && isCrossBlurEnabled()
                 ? 232 : 255;
-        // v1.97: drawer hitam pekat selalu opaque, blur tidak
-        // mengembalikan hijau gelap di atas hitam.
-        boolean drawerBlack = prefInternal("drawerBlackBg", true);
+        // v2.1: drawer selalu opaque merata seperti
+        // screenshot kanan user: hijau gelap teal tema
+        // lama default, hitam pekat hanya bila toggle
+        // Latar drawer hitam sengaja dinyalakan. Blur
+        // wallpaper tidak menembus drawer.
+        boolean drawerBlack = prefInternal("drawerBlackBg", false);
         int drawerColor = drawerBlack ? Color.BLACK
-                : Color.argb(alpha, 19, 47, 53);
+                : Color.rgb(19, 47, 53);
         if (drawerController.drawerBackground() != null) {
             drawerController.drawerBackground().setColor(drawerColor);
         }
@@ -3504,13 +3541,11 @@ public class MainActivity extends Activity
         // pertama animasi/drag: perubahan radius blur memaksa
         // compositor kerja besar tepat saat drawer layout+animasi
         // mulai = frame spike >33ms di Adreno 618.
-        boolean drawerSurface = !prefInternal("drawerBlackBg", true)
-                && drawerController.isOpen()
-                && !drawerController.isDragging()
-                && !drawerController.isSettling();
+        // v2.1: drawer opaque (teal/hitam), bukan permukaan
+        // blur; blur hanya untuk statistik/settings/menu.
         boolean statsSurface = (statsOpen || statsDragging)
                 && !prefInternal("statsBlackBg", true);
-        boolean surfaceOpen = drawerSurface || statsSurface
+        boolean surfaceOpen = statsSurface
                 || settingsScreens.isOpen() || homeMenuOpen
                 || appMenuOpen || folderOpen;
         int radius = mode == 0 ? 0
@@ -5328,7 +5363,7 @@ public class MainActivity extends Activity
         int menuW = dpInternal(252);
         TextView head = makeText(folder.name + "  \u00b7  "
                 + visibleFolderCount(folder) + " aplikasi",
-                15, Color.WHITE, true);
+                15, frostedText(), true);
         head.setShadowLayer(0, 0, 0, 0);
         head.setMaxLines(1);
         head.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -5340,7 +5375,7 @@ public class MainActivity extends Activity
         for (int i = 0; i < items.length; i++) {
             final int which = i;
             View div = new View(this);
-            div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+            div.setBackgroundColor(frostedDivider());
             LinearLayout.LayoutParams divLp =
                     new LinearLayout.LayoutParams(menuW - dpInternal(36), 1);
             divLp.leftMargin = dpInternal(18);
@@ -5351,14 +5386,14 @@ public class MainActivity extends Activity
             row.setPadding(dpInternal(18), 0, dpInternal(18), 0);
             boolean danger = which == items.length - 1;
             TextView ic = makeText(icons[i], 15,
-                    danger ? Color.rgb(255, 138, 128)
-                            : Color.argb(230, 255, 255, 255), false);
+                    danger ? Color.rgb(198, 40, 40)
+                            : frostedSub(), false);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
             row.addView(ic, new LinearLayout.LayoutParams(
                     dpInternal(26), ViewGroup.LayoutParams.WRAP_CONTENT));
             TextView label = makeText(items[i], 15,
-                    danger ? Color.rgb(255, 138, 128) : Color.WHITE, false);
+                    danger ? Color.rgb(198, 40, 40) : frostedText(), false);
             label.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -6226,7 +6261,7 @@ public class MainActivity extends Activity
         card.setElevation(dpInternal(14));
         card.setOnClickListener(v -> { });
 
-        TextView title = makeText(folder.name, 21, Color.WHITE, true);
+        TextView title = makeText(folder.name, 21, frostedText(), true);
         title.setShadowLayer(0, 0, 0, 0);
         card.addView(title);
         Set<String> hidden = csvSetInternal("hidden");
@@ -6238,7 +6273,7 @@ public class MainActivity extends Activity
                 + (folder.page + 1)
                 + (csvSetInternal("dock").contains("folder_" + folder.id)
                         ? " · di dock" : ""), 12,
-                Color.argb(190, 210, 235, 240), false);
+                frostedSub(), false);
         sub.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -6255,7 +6290,7 @@ public class MainActivity extends Activity
         if (inside.isEmpty()) {
             TextView empty = makeText("Folder kosong.\nKetuk Tambah untuk "
                     + "memilih aplikasi.", 14,
-                    Color.argb(205, 255, 255, 255), false);
+                    frostedSub(), false);
             empty.setShadowLayer(0, 0, 0, 0);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(0, dpInternal(28), 0, dpInternal(28));
@@ -6529,7 +6564,7 @@ public class MainActivity extends Activity
                     + (homePage + 1) + ",\n"
                     + "atau tekan lama area kosong untuk folder/widget baru.\n\n"
                     + "Ketuk di sini untuk membuka daftar aplikasi.",
-                    15, Color.argb(225, 255, 255, 255), false);
+                    15, frostedText(), false);
             empty.setGravity(Gravity.CENTER);
             emptyCard.addView(empty, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -6562,7 +6597,7 @@ public class MainActivity extends Activity
                 TextView hint = makeText(
                         "Hapus halaman kosong: tekan lama titik "
                         + "halaman di bawah",
-                        13, Color.argb(190, 255, 255, 255), false);
+                        13, frostedSub(), false);
                 hint.setShadowLayer(0, 0, 0, 0);
                 hint.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams hintLp =
@@ -6784,7 +6819,7 @@ public class MainActivity extends Activity
     }
 
     private TextView dragZone(String label) {
-        TextView t = makeText(label, 14, Color.WHITE, true);
+        TextView t = makeText(label, 14, frostedText(), true);
         t.setShadowLayer(0, 0, 0, 0);
         t.setGravity(Gravity.CENTER);
         t.setBackground(surfaceBg(Color.argb(225, 43, 47, 49),
@@ -8224,6 +8259,8 @@ public class MainActivity extends Activity
             h.dot.setVisibility(View.GONE);
         }
         if (withLabel && showLabelsInternal()) {
+            h.label.setTextColor(folderOpen && frostedOn()
+                    ? frostedText() : Color.WHITE);
             h.label.setText(e.label);
             h.label.setVisibility(View.VISIBLE);
         } else {
@@ -8317,11 +8354,11 @@ public class MainActivity extends Activity
                 Color.argb(60, 255, 255, 255)));
         card.setPadding(dpInternal(20), dpInternal(18), dpInternal(20), dpInternal(12));
 
-        TextView t = makeText(title, 19, Color.WHITE, true);
+        TextView t = makeText(title, 19, frostedText(), true);
         t.setShadowLayer(0, 0, 0, 0);
         card.addView(t);
         if (subtitle != null) {
-            TextView sub = makeText(subtitle, 12, Color.argb(190, 210, 235, 240), false);
+            TextView sub = makeText(subtitle, 12, frostedSub(), false);
             sub.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -8339,23 +8376,23 @@ public class MainActivity extends Activity
             row.setPadding(dpInternal(6), dpInternal(11), dpInternal(6), dpInternal(11));
 
             TextView badge = makeText(icons != null && i < icons.length ? icons[i] : "•",
-                    15, Color.rgb(143, 216, 232), true);
+                    15, frostedTitle(), true);
             badge.setShadowLayer(0, 0, 0, 0);
             badge.setGravity(Gravity.CENTER);
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setShape(GradientDrawable.OVAL);
-            badgeBg.setColor(Color.argb(70, 143, 216, 232));
+            badgeBg.setColor(frostedOn() ? Color.argb(46, 20, 60, 80) : Color.argb(70, 143, 216, 232));
             badge.setBackground(badgeBg);
             row.addView(badge, new LinearLayout.LayoutParams(dpInternal(38), dpInternal(38)));
 
-            TextView label = makeText(items[i], 16, Color.WHITE, false);
+            TextView label = makeText(items[i], 16, frostedText(), false);
             label.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             labelLp.leftMargin = dpInternal(14);
             row.addView(label, labelLp);
 
-            TextView chevron = makeText("›", 20, Color.argb(160, 255, 255, 255), false);
+            TextView chevron = makeText("›", 20, frostedSub(), false);
             chevron.setShadowLayer(0, 0, 0, 0);
             row.addView(chevron);
 
@@ -8366,7 +8403,7 @@ public class MainActivity extends Activity
             card.addView(row);
             if (i < items.length - 1) {
                 View divider = new View(this);
-                divider.setBackgroundColor(Color.argb(28, 255, 255, 255));
+                divider.setBackgroundColor(frostedDivider());
                 LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(1));
                 divLp.leftMargin = dpInternal(58);
@@ -8447,7 +8484,7 @@ public class MainActivity extends Activity
             // Jujur: shortcut hanya tersedia untuk launcher bawaan.
             TextView note = makeText(
                     "Shortcut tidak tersedia · Mora bukan launcher bawaan",
-                    13, Color.argb(200, 255, 255, 255), false);
+                    13, frostedSub(), false);
             note.setShadowLayer(0, 0, 0, 0);
             note.setGravity(Gravity.CENTER_VERTICAL);
             note.setPadding(dpInternal(16), 0, dpInternal(16), 0);
@@ -8475,7 +8512,7 @@ public class MainActivity extends Activity
             srow.addView(sic, new LinearLayout.LayoutParams(
                     dpInternal(26), dpInternal(26)));
             TextView slabel = makeText(labelCs.toString(), 15,
-                    Color.WHITE, false);
+                    frostedText(), false);
             slabel.setShadowLayer(0, 0, 0, 0);
             slabel.setMaxLines(1);
             slabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -8491,7 +8528,7 @@ public class MainActivity extends Activity
             boolean alreadyPinned = findPinnedShortcut(
                     fsc.getPackage(), fsc.getId()) != null;
             TextView pinBtn = makeText(alreadyPinned ? "✓" : "＋", 17,
-                    Color.argb(230, 255, 255, 255), true);
+                    frostedSub(), true);
             pinBtn.setShadowLayer(0, 0, 0, 0);
             pinBtn.setGravity(Gravity.CENTER);
             pinBtn.setContentDescription(alreadyPinned
@@ -8517,7 +8554,7 @@ public class MainActivity extends Activity
             });
             if (shortcutRows > 0) {
                 View div = new View(this);
-                div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+                div.setBackgroundColor(frostedDivider());
                 LinearLayout.LayoutParams divLp =
                         new LinearLayout.LayoutParams(menuW - dpInternal(32), 1);
                 divLp.leftMargin = dpInternal(16);
@@ -8539,12 +8576,12 @@ public class MainActivity extends Activity
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dpInternal(16), 0, dpInternal(16), 0);
             TextView ic = makeText(icons[i], 15,
-                    Color.argb(230, 255, 255, 255), false);
+                    frostedSub(), false);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
             row.addView(ic, new LinearLayout.LayoutParams(dpInternal(26),
                     ViewGroup.LayoutParams.WRAP_CONTENT));
-            TextView label = makeText(items[i], 15, Color.WHITE, false);
+            TextView label = makeText(items[i], 15, frostedText(), false);
             label.setShadowLayer(0, 0, 0, 0);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -8579,7 +8616,7 @@ public class MainActivity extends Activity
             });
             if (i > 0 || shortcutRows > 0) {
                 View div = new View(this);
-                div.setBackgroundColor(Color.argb(26, 255, 255, 255));
+                div.setBackgroundColor(frostedDivider());
                 LinearLayout.LayoutParams divLp =
                         new LinearLayout.LayoutParams(menuW - dpInternal(32), 1);
                 divLp.leftMargin = dpInternal(16);
@@ -10672,17 +10709,17 @@ public class MainActivity extends Activity
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
-        TextView title = makeText("Beranda", 17, Color.WHITE, true);
+        TextView title = makeText("Beranda", 17, frostedText(), true);
         title.setShadowLayer(0, 0, 0, 0);
         titleBox.addView(title);
         TextView sub = makeText("Halaman " + (homePage + 1)
                 + " · " + currentClockStyleName(), 12,
-                Color.argb(170, 255, 255, 255), false);
+                frostedSub(), false);
         sub.setShadowLayer(0, 0, 0, 0);
         titleBox.addView(sub);
         header.addView(titleBox, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView lockChip = makeText("", 12, Color.WHITE, true);
+        final TextView lockChip = makeText("", 12, frostedText(), true);
         lockChip.setShadowLayer(0, 0, 0, 0);
         lockChip.setGravity(Gravity.CENTER);
         lockChip.setPadding(dpInternal(12), dpInternal(8), dpInternal(12), dpInternal(8));
@@ -10713,14 +10750,14 @@ public class MainActivity extends Activity
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
             tile.setPadding(dpInternal(4), dpInternal(10), dpInternal(4), dpInternal(8));
-            tile.setBackground(menuRipple(Color.argb(30, 255, 255, 255),
+            tile.setBackground(menuRipple(frostedOn() ? Color.argb(26, 20, 28, 36) : Color.argb(30, 255, 255, 255),
                     16));
             tile.setContentDescription(tileLabels[i]);
             TextView ic = makeText(tileIcons[i], 20, currentAccentColor(), true);
             ic.setShadowLayer(0, 0, 0, 0);
             ic.setGravity(Gravity.CENTER);
             tile.addView(ic);
-            TextView lb = makeText(tileLabels[i], 11, Color.WHITE, false);
+            TextView lb = makeText(tileLabels[i], 11, frostedText(), false);
             lb.setShadowLayer(0, 0, 0, 0);
             lb.setGravity(Gravity.CENTER);
             lb.setMaxLines(1);
@@ -10858,7 +10895,7 @@ public class MainActivity extends Activity
         badgeBg.setColor(Color.argb(34, 255, 255, 255));
         badge.setBackground(badgeBg);
         row.addView(badge, new LinearLayout.LayoutParams(dpInternal(34), dpInternal(34)));
-        TextView lb = makeText(label, 15, Color.WHITE, false);
+        TextView lb = makeText(label, 15, frostedText(), false);
         lb.setShadowLayer(0, 0, 0, 0);
         lb.setMaxLines(1);
         lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -10868,7 +10905,7 @@ public class MainActivity extends Activity
         row.addView(lb, lbLp);
         if (value != null) {
             TextView val = makeText(value, 12,
-                    Color.argb(165, 255, 255, 255), false);
+                    frostedSub(), false);
             val.setShadowLayer(0, 0, 0, 0);
             val.setMaxLines(1);
             val.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -10880,7 +10917,7 @@ public class MainActivity extends Activity
             valLp.leftMargin = dpInternal(8);
             row.addView(val, valLp);
         }
-        TextView chev = makeText("›", 18, Color.argb(150, 255, 255, 255),
+        TextView chev = makeText("›", 18, frostedSub(),
                 false);
         chev.setShadowLayer(0, 0, 0, 0);
         LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(

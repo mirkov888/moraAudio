@@ -120,6 +120,7 @@ final class SettingsScreens {
         void onStatsBlackBgToggled();
         GradientDrawable surfaceBg(int color, float radiusDp,
                 int strokeColor);
+        FrostedMonet.Palette frostedPalette();
         // Kartu media At a Glance (N1, v1.84).
         void onGlanceMediaToggled();
     }
@@ -186,6 +187,19 @@ final class SettingsScreens {
         return t;
     }
 
+    /** v2.1 kaca es putih: teks di kartu Settings gelap
+     *  kontras; judul halaman di luar kartu tetap putih
+     *  di latar gelap. Toggle mati = warna persis lama. */
+    int cardText() {
+        FrostedMonet.Palette fp = host.frostedPalette();
+        return fp != null ? fp.text : Color.WHITE;
+    }
+    int cardSub() {
+        FrostedMonet.Palette fp = host.frostedPalette();
+        return fp != null ? fp.subText
+                : Color.argb(190, 220, 230, 228);
+    }
+
     LinearLayout settingCard() {
         LinearLayout card = new LinearLayout(host.activity());
         card.setOrientation(LinearLayout.VERTICAL);
@@ -206,14 +220,14 @@ final class SettingsScreens {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, host.dp(14), 0, host.dp(14));
-        TextView ic = sText(icon, 20, Color.argb(220, 255, 255, 255), false);
+        TextView ic = sText(icon, 20, cardSub(), false);
         ic.setGravity(Gravity.CENTER);
         row.addView(ic, new LinearLayout.LayoutParams(host.dp(44),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout texts = new LinearLayout(host.activity());
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(title, 18, Color.WHITE, false));
-        texts.addView(sText(subtitle, 14, Color.argb(190, 220, 230, 228), false));
+        texts.addView(sText(title, 18, cardText(), false));
+        texts.addView(sText(subtitle, 14, cardSub(), false));
         row.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.setOnClickListener(v -> showSettingsCategory(category));
@@ -268,12 +282,12 @@ final class SettingsScreens {
         row.setPadding(0, host.dp(14), 0, host.dp(14));
         LinearLayout texts = new LinearLayout(host.activity());
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(title, 16, Color.WHITE, false));
+        texts.addView(sText(title, 16, cardText(), false));
         if (value != null) texts.addView(sText(value, 13,
-                Color.argb(190, 220, 230, 228), false));
+                cardSub(), false));
         row.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(sText("›", 20, Color.argb(150, 255, 255, 255), false));
+        row.addView(sText("›", 20, cardSub(), false));
         if (action != null) row.setOnClickListener(v -> action.run());
         card.addView(row);
     }
@@ -286,9 +300,9 @@ final class SettingsScreens {
         row.setPadding(0, host.dp(12), 0, host.dp(12));
         LinearLayout texts = new LinearLayout(host.activity());
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(title, 16, Color.WHITE, false));
+        texts.addView(sText(title, 16, cardText(), false));
         if (subtitle != null) texts.addView(sText(subtitle, 13,
-                Color.argb(190, 220, 230, 228), false));
+                cardSub(), false));
         row.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         android.widget.Switch sw = new android.widget.Switch(host.activity());
@@ -384,14 +398,16 @@ final class SettingsScreens {
                     final int tile = i;
                     TextView t = sText(CoreLogic.PROFILE_TILE_NAMES[i],
                             15, i == selected ? Color.rgb(10, 20, 18)
-                                    : Color.WHITE, i == selected);
+                                    : cardText(), i == selected);
                     t.setGravity(Gravity.CENTER);
                     t.setMinHeight(host.dp(48));
                     GradientDrawable bg = new GradientDrawable();
                     bg.setCornerRadius(host.dp(14));
                     bg.setColor(i == selected
                             ? host.accentColor()
-                            : Color.rgb(40, 48, 46));
+                            : (host.frostedPalette() != null
+                                    ? Color.argb(40, 20, 28, 36)
+                                    : Color.rgb(40, 48, 46)));
                     t.setBackground(bg);
                     t.setEnabled(!profileBusy);
                     t.setAlpha(profileBusy ? 0.5f : 1f);
@@ -528,19 +544,18 @@ final class SettingsScreens {
                                 + " · Default tetap tampilan sekarang",
                         this::chooseClockStyle);
                 toggleRow(card, "Glass frosted Monet",
-                        "Semua permukaan glass (kartu cuaca, "
-                                + "media, search, dock, folder, "
-                                + "menu, Settings/Statistik) "
-                                + "frosted mengikuti warna Monet "
-                                + "sistem dari wallpaper "
-                                + "(Android 12+; di bawahnya "
-                                + "pastel Mora)",
+                        "Kaca es putih susu bergrain halus "
+                                + "di kartu cuaca, media, search, "
+                                + "dock, folder, menu, "
+                                + "Settings/Statistik; tint putih "
+                                + "Monet dari wallpaper, teks "
+                                + "gelap. Drawer tetap teal solid",
                         "frostedMonet", true,
                         host::onFrostedMonetToggled);
                 valueRow(card, "Intensitas frosted",
                         frostedIntensityLabel()
-                                + " · makin kuat makin tembus "
-                                + "wallpaper buram",
+                                + " · makin kuat makin milky "
+                                + "dan grain kaca es terasa",
                         this::chooseFrostedIntensity);
                 valueRow(card, "Kolom grid", String.valueOf(host.cols()),
                         () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, host.cols(), v -> {
@@ -718,7 +733,7 @@ final class SettingsScreens {
                                 + "Update hanya saat halaman Statistik "
                                 + "terbuka; node yang tidak bisa dibaca "
                                 + "tampil \"tidak tersedia\".",
-                        13, Color.argb(190, 220, 230, 228), false);
+                        13, cardSub(), false);
                 note.setPadding(0, host.dp(6), 0, host.dp(12));
                 card.addView(note);
                 break;
@@ -774,9 +789,9 @@ final class SettingsScreens {
                                     showSettingsCategory("drawer");
                                 }));
                 toggleRow(card, "Latar drawer hitam",
-                        "Hitam pekat; mati = latar tema hijau "
-                                + "gelap/transparan blur",
-                        "drawerBlackBg", true,
+                        "Hitam pekat; mati = hijau gelap teal "
+                                + "drawer lama (default)",
+                        "drawerBlackBg", false,
                         host::onDrawerBlackBgToggled);
                 toggleRow(card, "Baris saran", "4 ikon di atas All apps",
                         "suggestions", true, null);
@@ -1458,7 +1473,7 @@ final class SettingsScreens {
         row.setPadding(0, host.dp(12), 0, host.dp(12));
         LinearLayout texts = new LinearLayout(host.activity());
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(sText(name.isEmpty() ? id : name, 16, Color.WHITE, false));
+        texts.addView(sText(name.isEmpty() ? id : name, 16, cardText(), false));
         texts.addView(sText(id + (ver.isEmpty() ? "" : " · " + ver)
                         + (remove ? " · akan dihapus saat reboot"
                         : disabled ? " · nonaktif" : " · aktif"),
@@ -1638,8 +1653,8 @@ final class SettingsScreens {
             if (i == current) names[i] += "  \u2713";
         }
         host.prettyMenu("Intensitas frosted",
-                "Kuat = wallpaper buram paling tembus "
-                        + "di permukaan glass",
+                "Kuat = kaca es paling milky, grain "
+                        + "halus paling terasa",
                 names, new String[]{"\u25cb", "\u25d0",
                         "\u25cf"}, which -> {
                     host.prefs().edit().putInt(

@@ -1,3 +1,38 @@
+## v2.1
+- Drawer dikembalikan seperti screenshot kanan user
+  (drawer lama): latar hijau gelap teal pekat merata
+  rgb(19,47,53) default lagi, bukan hitam pekat.
+  Search pill "Search web and more" solid abu gelap
+  rgb(43,47,49) tanpa border frosted mencolok, dan
+  permukaan di dalam drawer (baris saran/riwayat/
+  lokal, chip kategori, strip scrubber) solid warna
+  lama apa pun keadaan Glass frosted Monet. Drawer selalu opaque, blur
+  wallpaper tidak menembusnya. "Latar drawer hitam"
+  tetap ada di Settings > App drawer, default mati:
+  yang belum pernah menyentuh toggle langsung teal
+  sesudah update, yang sengaja menyalakan hitam
+  (termasuk sesudah v2.1) tetap dihormati. Default
+  backup drawerBlackBg=false; backup lama tanpa
+  kunci ini restore ke teal, backup eksplisit true
+  tetap hitam. Statistik hitam, Kartu Pastel solid,
+  dan smooth 120fps v2.0 tidak berubah.
+
+  Frosted mengikuti tekstur kaca es putih gambar
+  user: permukaan putih susu bergrain halus merata,
+  cahaya lembut menyebar, backdrop blur milky terang
+  (desaturasi + diangkat), tint putih Monet sangat
+  muda, overlay grain prosedural dari tile 128x128
+  dibuat sekali, di-cache, diulang BitmapShader
+  REPEAT (tidak dihitung per frame, scroll/animasi
+  120fps tetap ringan). Intensitas mengatur kekuatan
+  milky+grain. Karena permukaan terang, teks/ikon
+  kartu cuaca/media/search/dock/menu/folder/
+  Settings/Statistik frosted jadi gelap kontras,
+  tombol play/progress aksen Monet pekat tetap.
+  Statistik latar hitam dengan kartu frosted putih
+  grain di atasnya bila toggle nyala; toggle mati
+  persis tampilan lama.
+
 ## v2.0
 - Perbaikan frosted jelek v1.99 (user screenshot:
   "jelek aku pengen fosted bukan gini"): garis

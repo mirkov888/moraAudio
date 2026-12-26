@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -59,6 +60,23 @@ import android.view.View;
  * pekat yang tetap terbaca, tanpa meminta izin baru.
  * RenderEffect tidak dipasang ke kartu karena itu
  * memburamkan isi kartu sendiri.
+ *
+ * v2.1 tekstur kaca es putih (gambar tekstur user
+ * 2026-12-26: "bikin frosted nya kayak gini"): permukaan
+ * kaca buram putih susu dengan grain halus merata
+ * seperti permukaan kaca es, cahaya lembut menyebar,
+ * bukan tint gelap polos, bukan bening, bukan garis
+ * elips. Backdrop blur dibuat milky terang
+ * (desaturasi + diangkat cahayanya), tint putih Monet
+ * sangat muda, overlay grain prosedural dari tile
+ * kecil 128x128 yang dibuat sekali, di-cache, dan
+ * diulang (BitmapShader REPEAT) sehingga tidak ada
+ * hitungan noise per frame dan scroll/animasi 120fps
+ * tetap ringan. Intensitas mengatur kekuatan
+ * milky+grain. Karena permukaan terang, teks/ikon di
+ * atasnya gelap kontras (palette.text/subText gelap,
+ * aksen Monet lebih pekat untuk play/progress).
+ * Drawer tidak ikut: tetap teal solid drawer lama.
  */
 final class FrostedMonet {
 
@@ -95,35 +113,46 @@ final class FrostedMonet {
      *  makin bening seperti v1.99. */
     static int tintAlphaTop(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 146;
-            case 1: return 168;
-            default: return 190;
+            case 0: return 150;
+            case 1: return 176;
+            default: return 202;
         }
     }
 
     static int tintAlphaBottom(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 138;
-            case 1: return 160;
-            default: return 182;
+            case 0: return 142;
+            case 1: return 168;
+            default: return 194;
         }
     }
 
-    /** Scrim gelap merata seluruh kartu (kontras teks). */
+    /** Scrim putih susu merata: permukaan terang merata
+     *  seperti kaca es, teks gelap kontras di wallpaper
+     *  segelap apa pun. */
     static int scrimAlpha(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 26;
-            case 1: return 36;
-            default: return 46;
+            case 0: return 34;
+            case 1: return 48;
+            default: return 62;
+        }
+    }
+
+    /** Alpha overlay grain kaca es per intensitas. */
+    static int grainAlpha(int intensity) {
+        switch (clampIntensity(intensity)) {
+            case 0: return 70;
+            case 1: return 105;
+            default: return 140;
         }
     }
 
     /** Highlight hanya garis lurus 1px tepi atas. */
     static int topHighlightAlpha(int intensity) {
         switch (clampIntensity(intensity)) {
-            case 0: return 46;
-            case 1: return 58;
-            default: return 70;
+            case 0: return 90;
+            case 1: return 110;
+            default: return 130;
         }
     }
 
@@ -132,38 +161,46 @@ final class FrostedMonet {
             try {
                 Resources r = ctx.getResources();
                 int n50 = sysColor(r, "system_neutral1_50");
-                int n2_100 = sysColor(r, "system_neutral2_100");
-                int a1_200 = sysColor(r, "system_accent1_200");
-                int a1_300 = sysColor(r, "system_accent1_300");
-                int a2_200 = sysColor(r, "system_accent2_200");
-                if (n50 != 0 && a1_200 != 0) {
-                    // v2.0 tint Monet gelap milky: warna
-                    // wallpaper terasa, teks putih kontras.
-                    int top = blend(blend(a1_200, 0xFF14161C,
-                            0.58f), a2_200 != 0 ? a2_200 : a1_200,
-                            0.14f);
-                    int bottom = blend(a1_300 != 0 ? a1_300
-                            : a1_200, 0xFF0C0E13, 0.66f);
+                int n900 = sysColor(r, "system_neutral1_900");
+                int n700 = sysColor(r, "system_neutral1_700");
+                int a1_50 = sysColor(r, "system_accent1_50");
+                int a1_100 = sysColor(r, "system_accent1_100");
+                int a1_600 = sysColor(r, "system_accent1_600");
+                int a2_100 = sysColor(r, "system_accent2_100");
+                int a2_600 = sysColor(r, "system_accent2_600");
+                if (n50 != 0 && a1_50 != 0) {
+                    // v2.1 kaca es putih susu: tint putih
+                    // Monet sangat muda, teks gelap kontras,
+                    // aksen lebih pekat untuk play/progress
+                    // di atas permukaan terang.
+                    int top = blend(blend(a1_50, 0xFFFFFFFF,
+                            0.55f), a2_100 != 0 ? a2_100 : a1_50,
+                            0.18f);
+                    int bottom = blend(a1_100 != 0 ? a1_100
+                            : a1_50, 0xFFFFFFFF, 0.62f);
+                    int text = n900 != 0 ? n900 : 0xFF1B1D21;
+                    int sub = n700 != 0 ? n700 : 0xFF4A4F57;
                     return new Palette(top, bottom,
-                            withAlpha(blend(a1_200, 0xFFFFFFFF,
-                                    0.45f), 128),
-                            withAlpha(n50, 248),
-                            withAlpha(n2_100 != 0 ? n2_100 : n50,
-                                    232),
-                            a1_200,
-                            a2_200 != 0 ? a2_200 : a1_200,
+                            withAlpha(0xFFFFFFFF, 190),
+                            withAlpha(text, 248),
+                            withAlpha(sub, 238),
+                            a1_600 != 0 ? a1_600 : 0xFF3E5C76,
+                            a2_600 != 0 ? a2_600
+                                    : (a1_600 != 0 ? a1_600
+                                            : 0xFF3E5C76),
                             true);
                 }
             } catch (Exception ignored) { }
         }
-        // Fallback pastel Mora (API <31 / dynamic tidak ada).
+        // Fallback pastel Mora (API <31 / dynamic tidak
+        // ada): tetap kaca es putih susu, teks gelap.
         return new Palette(
-                blend(0xFFF9A8D4, 0xFF14161C, 0.58f),
-                blend(0xFF7C4D8C, 0xFF0C0E13, 0.55f),
-                withAlpha(0xFFFBCFE8, 128),
-                withAlpha(0xFFFFFFFF, 248),
-                withAlpha(0xFFF5E6F5, 232),
-                0xFFF9A8D4, 0xFF6EE7B7, false);
+                blend(0xFFF9A8D4, 0xFFFFFFFF, 0.82f),
+                blend(0xFFBFE3DD, 0xFFFFFFFF, 0.78f),
+                withAlpha(0xFFFFFFFF, 190),
+                withAlpha(0xFF241A22, 248),
+                withAlpha(0xFF5A4A56, 238),
+                0xFFC2437E, 0xFF0E7C66, false);
     }
 
     private static int sysColor(Resources r, String name) {
@@ -238,9 +275,18 @@ final class FrostedMonet {
             d.setBounds((bw - w) / 2, (bh - h) / 2,
                     (bw + w) / 2, (bh + h) / 2);
             Paint sat = new Paint(Paint.FILTER_BITMAP_FLAG);
+            // v2.1 milky terang: desaturasi + cahaya
+            // diangkat, backdrop jadi susu samar bukan
+            // wallpaper gelap tajam di balik kaca.
             ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(1.18f);
-            sat.setColorFilter(new ColorMatrixColorFilter(cm));
+            cm.setSaturation(0.82f);
+            ColorMatrix lift = new ColorMatrix(new float[]{
+                    0.62f, 0, 0, 0, 108f,
+                    0, 0.62f, 0, 0, 108f,
+                    0, 0, 0.62f, 0, 108f,
+                    0, 0, 0, 1f, 0});
+            lift.postConcat(cm);
+            sat.setColorFilter(new ColorMatrixColorFilter(lift));
             c.saveLayer(null, sat);
             d.draw(c);
             c.restore();
@@ -321,6 +367,46 @@ final class FrostedMonet {
         }
     }
 
+    // ---------- Grain kaca es (tile ter-cache) ----------
+
+    private static Bitmap grainTileCache = null;
+
+    /**
+     * Tile grain halus 128x128 dibuat sekali lalu
+     * diulang di semua permukaan frosted. Speckle
+     * deterministik putih/abu sangat tipis seperti
+     * permukaan kaca es pada gambar tekstur user;
+     * tidak dihitung ulang per frame/scroll/animasi.
+     */
+    static synchronized Bitmap grainTile() {
+        if (grainTileCache != null) return grainTileCache;
+        int n = 128;
+        Bitmap bmp = Bitmap.createBitmap(n, n,
+                Bitmap.Config.ARGB_8888);
+        int[] px = new int[n * n];
+        long seed = 0x4D4F524146524F53L; // "MORAFROS"
+        for (int i = 0; i < px.length; i++) {
+            // LCG deterministik: tile sama tiap proses.
+            seed = seed * 6364136223846793005L
+                    + 1442695040888963407L;
+            int v = (int) (seed >>> 33) & 0xFF;
+            // Sebagian besar transparan, speckle putih
+            // terang dan abu lembut bergantian halus.
+            if (v < 92) {
+                px[i] = (v << 24) | 0x00FFFFFF;
+            } else if (v < 150) {
+                px[i] = (((v - 92) * 2) << 24) | 0x00C9D2D8;
+            } else if (v < 178) {
+                px[i] = (((v - 150) * 3) << 24) | 0x008A949C;
+            } else {
+                px[i] = 0;
+            }
+        }
+        bmp.setPixels(px, 0, n, 0, 0, n, n);
+        grainTileCache = bmp;
+        return bmp;
+    }
+
     // ---------- Drawable frosted ----------
 
     /**
@@ -346,10 +432,11 @@ final class FrostedMonet {
     }
 
     /**
-     * Permukaan frosted v2.0: backdrop blur milky di
-     * dalam mask radius (offset posisi kartu di layar),
-     * tint Monet gelap alpha sedang-besar, scrim merata
-     * untuk kontras teks, border tipis netral, highlight
+     * Permukaan frosted v2.1 kaca es putih: backdrop
+     * blur milky terang di dalam mask radius (offset
+     * posisi kartu di layar), tint putih Monet sangat
+     * muda, scrim putih susu merata, grain halus tile
+     * ter-cache, border tipis terang, highlight
      * hanya garis lurus 1px tepi atas. Tidak ada
      * specular elips/arc/kurva di tengah kartu. Extends
      * GradientDrawable supaya pemanggil lama yang memanggil
@@ -373,6 +460,7 @@ final class FrostedMonet {
         private final int[] loc = new int[2];
         // v2.0 smooth: shader tint di-cache, draw animasi
         // tanpa alokasi LinearGradient per frame.
+        private BitmapShader grainShader = null;
         private LinearGradient tintShader = null;
         private int tintShaderTop = Integer.MIN_VALUE;
         private int tintShaderBottom = Integer.MIN_VALUE;
@@ -466,12 +554,26 @@ final class FrostedMonet {
             }
             paint.setShader(tintShader);
             canvas.drawRect(rect, paint);
-            // Scrim gelap merata seluruh kartu: teks
-            // putih terbaca di wallpaper ramai/terang.
+            // Scrim putih susu merata seluruh kartu:
+            // cahaya lembut menyebar seperti kaca es,
+            // teks gelap terbaca di wallpaper apa pun.
             paint.setShader(null);
-            paint.setColor(withAlpha(0xFF06060C,
+            paint.setColor(withAlpha(0xFFFFFFFF,
                     scaled(scrimAlpha(intensity))));
             canvas.drawRect(rect, paint);
+            // Grain halus kaca es dari tile ter-cache
+            // yang diulang; shader dibuat sekali per
+            // drawable, draw hanya fill rect ter-clip.
+            if (grainShader == null) {
+                grainShader = new BitmapShader(grainTile(),
+                        Shader.TileMode.REPEAT,
+                        Shader.TileMode.REPEAT);
+            }
+            paint.setShader(grainShader);
+            paint.setAlpha(scaled(grainAlpha(intensity)));
+            canvas.drawRect(rect, paint);
+            paint.setAlpha(255);
+            paint.setShader(null);
             canvas.restoreToCount(save);
             // Border tipis netral.
             paint.setStyle(Paint.Style.STROKE);

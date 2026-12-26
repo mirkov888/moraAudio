@@ -5,7 +5,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-/** Logika warna frosted Monet v2.0 (murni, tanpa Android). */
+/** Logika warna frosted kaca es putih v2.1 (murni). */
 public class FrostedMonetTest {
 
     @Test public void blendDanAlpha() {
@@ -19,11 +19,14 @@ public class FrostedMonetTest {
                 FrostedMonet.withAlpha(0xFFFF0000, -5));
     }
 
-    @Test public void kontrasTeksDiPermukaanGelap() {
-        int surface = FrostedMonet.blend(0xFF1A1C1E,
-                0xFF5B4A8A, 0.28f);
-        assertTrue(FrostedMonet.contrast(0xFFFFFFFF, surface)
-                > 7.0);
+    @Test public void kontrasTeksGelapDiKacaPutih() {
+        // v2.1 permukaan putih susu: teks gelap kontras.
+        int surface = FrostedMonet.blend(0xFFF4F7F8,
+                0xFFFFFFFF, 0.6f);
+        assertTrue(FrostedMonet.contrast(0xFF1B1D21, surface)
+                > 10.0);
+        assertTrue(FrostedMonet.contrast(0xFF4A4F57, surface)
+                > 6.0);
         assertTrue(FrostedMonet.luminance(0xFFFFFFFF)
                 > FrostedMonet.luminance(0xFF000000));
     }
@@ -64,8 +67,13 @@ public class FrostedMonetTest {
         assertTrue(FrostedMonet.tintAlphaBottom(2) >= 175);
         assertTrue(FrostedMonet.scrimAlpha(2)
                 > FrostedMonet.scrimAlpha(0));
+        // Grain kaca es makin kuat bersama intensitas.
+        assertTrue(FrostedMonet.grainAlpha(2)
+                > FrostedMonet.grainAlpha(1));
+        assertTrue(FrostedMonet.grainAlpha(1)
+                > FrostedMonet.grainAlpha(0));
         // Highlight hanya garis tepi tipis, alpha kecil.
-        assertTrue(FrostedMonet.topHighlightAlpha(2) <= 80);
+        assertTrue(FrostedMonet.topHighlightAlpha(2) <= 140);
         assertEquals(2, FrostedMonet.clampIntensity(7));
         assertEquals(0, FrostedMonet.clampIntensity(-1));
     }
