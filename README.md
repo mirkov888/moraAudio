@@ -1,3 +1,28 @@
+## v1.98
+- Glass frosted Monet (toggle Settings > Home screen >
+  "Glass frosted Monet", default mati; mati = persis
+  v1.97): semua permukaan glass menjadi frosted
+  semi-transparan
+  bergradasi + highlight atas + border tipis, warna
+  mengikuti dynamic color Monet/Material 3 sistem dari
+  wallpaper di Android 12+ (system_accent1/2,
+  system_neutral1/2), dibaca ulang saat resume/toggle/
+  restore. API <31 atau dynamic tidak tersedia = palet
+  pastel Mora. Aksen play/progress/seek media dan ikon
+  search mengikuti aksen Monet saat nyala. Kartu Pastel
+  jam dan drawer hitam tidak diubah; layout/ukuran/
+  posisi permukaan sama. Mencakup kartu cuaca/media/
+  search home, dock, bar Fennec, sel+popup folder, menu
+  aplikasi/folder/beranda/pretty menu, kartu Settings/
+  Statistik, search pill+saran+chip drawer, widget
+  placeholder, panel bubble. Latar halaman Statistik
+  hitam pekat #000000 default (Settings > Statistik >
+  "Latar Statistik hitam", mati = tema lama); kartu
+  Statistik tetap terbaca, frosted Monet di atas hitam
+  bila toggle glass nyala. Pref frostedMonet +
+  statsBlackBg ikut BACKUP_KEYS + whitelist Java + Rust
+  validate_backup + test, backup lama restore.
+
 ## v1.97
 - Audit regresi v1.96 + alat ukur performa frame: hitungan
   buka aplikasi yang sama dua kali dalam jendela tunda 350ms

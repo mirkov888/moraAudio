@@ -599,6 +599,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("usageInsight", 'b'),
     ("perfMeter", 'b'),
     ("drawerBlackBg", 'b'),
+    ("frostedMonet", 'b'),
+    ("statsBlackBg", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1775,6 +1777,15 @@ mod tests {
         let out = validate_backup(
             "# Mora Launcher backup\ndrawerBlackBg=b:false\n");
         assert!(out.contains("drawerBlackBg=b:false"), "{}", out);
+        let out = validate_backup(
+            "# Mora Launcher backup\nfrostedMonet=b:true\n");
+        assert!(out.contains("frostedMonet=b:true"), "{}", out);
+        let out = validate_backup(
+            "# Mora Launcher backup\nfrostedMonet=i:1\n");
+        assert!(out.starts_with("ERR:"), "{}", out);
+        let out = validate_backup(
+            "# Mora Launcher backup\nstatsBlackBg=b:false\n");
+        assert!(out.contains("statsBlackBg=b:false"), "{}", out);
         assert!(validate_backup(
             "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }

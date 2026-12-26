@@ -371,6 +371,9 @@ public class MainActivity extends Activity
     // toggle glanceMedia menyala; mati = null, tanpa listener/
     // alokasi tambahan, beranda identik sebelumnya.
     private GlanceMediaCard glanceMediaCard = null;
+    // v1.98: palet frosted Monet, hanya dibuat saat toggle
+    // frostedMonet menyala; null = mati, kartu persis v1.97.
+    private FrostedMonet.Palette frostedPalette = null;
     private TextView clearCacheButton, clearCacheStatus;
     private FrameLayout introOverlay;
     private boolean introOpen = false;
@@ -1380,10 +1383,58 @@ public class MainActivity extends Activity
     }
 
     private GradientDrawable glassInternal(int alpha, float radiusDp) {
+        // v1.98: semua permukaan glass lewat sini (kartu
+        // cuaca/media/search/dock/widget/dll). Toggle
+        // frostedMonet nyala = frosted Monet konsisten;
+        // mati = persis warna lama.
+        if (prefInternal("frostedMonet", false)) {
+            if (frostedPalette == null) {
+                frostedPalette = FrostedMonet.from(this);
+            }
+            return FrostedMonet.drawable(frostedPalette,
+                    dpInternal(radiusDp), dpInternal(1),
+                    Math.max(0.55f, Math.min(1.5f,
+                            alpha / 110f)));
+        }
         GradientDrawable g = new GradientDrawable();
         g.setColor(Color.argb(alpha, 18, 16, 28));
         g.setCornerRadius(dpInternal(radiusDp));
         g.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
+        return g;
+    }
+
+    /**
+     * Latar permukaan glass yang dulu bikin drawable sendiri
+     * (menu, popup folder, kartu Settings/Statistik, bar
+     * Fennec, sel folder): frosted Monet lebih pekat saat
+     * toggle nyala, warna persis lama saat mati.
+     */
+    public GradientDrawable surfaceBg(int color, float radiusDp) {
+        return surfaceBg(color, radiusDp,
+                Color.argb(70, 255, 255, 255));
+    }
+
+    public GradientDrawable surfaceBg(int color, float radiusDp,
+            int strokeColor) {
+        return surfaceBgPx(color, dpInternal(radiusDp),
+                strokeColor);
+    }
+
+    private GradientDrawable surfaceBgPx(int color,
+            float radiusPx, int strokeColor) {
+        if (prefInternal("frostedMonet", false)) {
+            if (frostedPalette == null) {
+                frostedPalette = FrostedMonet.from(this);
+            }
+            return FrostedMonet.drawable(frostedPalette,
+                    radiusPx, dpInternal(1), 1.35f);
+        }
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusPx);
+        if (strokeColor != 0) {
+            g.setStroke(dpInternal(1), strokeColor);
+        }
         return g;
     }
 
@@ -1477,6 +1528,7 @@ public class MainActivity extends Activity
         sp.topMargin = dpInternal(14);
         home.addView(searchPill, sp);
         searchPill.setOnClickListener(v -> drawerController.openDrawer(true));
+        applyFrostedMonetCards();
 
         // Canvas posisi bebas: ikon beranda bisa di-drag ke mana pun
         // (tekan lama lalu geser), posisi tersimpan per aplikasi.
@@ -1514,10 +1566,8 @@ public class MainActivity extends Activity
         webSearchBar = new LinearLayout(this);
         webSearchBar.setOrientation(LinearLayout.HORIZONTAL);
         webSearchBar.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable webBg = new GradientDrawable();
-        webBg.setColor(Color.argb(238, 26, 31, 33));
-        webBg.setCornerRadius(dpInternal(999));
-        webSearchBar.setBackground(webBg);
+        webSearchBar.setBackground(surfaceBg(
+                Color.argb(238, 26, 31, 33), 999, 0));
         webSearchBar.setPadding(dpInternal(18), dpInternal(12), dpInternal(18), dpInternal(12));
         webSearchBar.setContentDescription("Cari di Fennec");
         webSearchIcon = new ImageView(this);
@@ -1579,16 +1629,14 @@ public class MainActivity extends Activity
     // v1.97: alat ukur frame, dibuat hanya bila toggle menyala.
     private FramePerfMeter perfMeter = null;
     private boolean perfMeterBuilt = false;
+    private boolean statsFrostedBuilt = false;
     private TextView perfMeterText = null;
 
     private StatCard makeStatCard(LinearLayout parent, String title) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dpInternal(24));
-        bg.setStroke(dpInternal(1), Color.argb(45, 255, 255, 255));
-        card.setBackground(bg);
+        card.setBackground(surfaceBg(Color.rgb(22, 52, 58), 24,
+                Color.argb(45, 255, 255, 255)));
         card.setPadding(dpInternal(18), dpInternal(16), dpInternal(18), dpInternal(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1669,11 +1717,13 @@ public class MainActivity extends Activity
     }
 
     private void buildStatsPage(FrameLayout root) {
+        statsFrostedBuilt = prefInternal("frostedMonet", false);
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable statsBg = new GradientDrawable();
         statsBgRef = statsBg;
-        statsBg.setColor(Color.rgb(19, 47, 53));
+        statsBg.setColor(prefInternal("statsBlackBg", true)
+                ? Color.BLACK : Color.rgb(19, 47, 53));
         float r = dpInternal(28);
         statsBg.setCornerRadii(new float[]{r, r, 0, 0, 0, 0, r, r});
         statsPage.setBackground(statsBg);
@@ -1778,7 +1828,9 @@ public class MainActivity extends Activity
         if (statsAdvancedBuilt
                 == prefInternal("statsAdvanced", false)
                 && perfMeterBuilt
-                == prefInternal("perfMeter", false)) return;
+                == prefInternal("perfMeter", false)
+                && statsFrostedBuilt
+                == prefInternal("frostedMonet", false)) return;
         handler.removeCallbacks(statsRunnable);
         statsAnimGen++;
         statsOpen = false;
@@ -2047,11 +2099,8 @@ public class MainActivity extends Activity
     private void buildPerfMeterCard(LinearLayout parent) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dpInternal(24));
-        bg.setStroke(dpInternal(1), Color.argb(45, 255, 255, 255));
-        card.setBackground(bg);
+        card.setBackground(surfaceBg(Color.rgb(22, 52, 58), 24,
+                Color.argb(45, 255, 255, 255)));
         card.setPadding(dpInternal(18), dpInternal(16),
                 dpInternal(18), dpInternal(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -2134,6 +2183,99 @@ public class MainActivity extends Activity
         updateWallpaperBlur();
     }
 
+    @Override public void onStatsBlackBgToggled() {
+        updateSurfaceTranslucency();
+        appliedBlurRadius = -1;
+        updateWallpaperBlur();
+    }
+
+    @Override public void onFrostedMonetToggled() {
+        applyFrostedMonetCards(true);
+    }
+
+    /**
+     * v1.98: frosted Monet hanya untuk kartu cuaca/status,
+     * kartu media, dan bar Cari aplikasi. Dipanggil saat
+     * toggle berubah, resume (wallpaper/tema sistem bisa
+     * berubah), dan restore. Mati = latar/warna/teks persis
+     * v1.97, tanpa kerja tambahan di jalur lain.
+     */
+    private void applyFrostedMonetCards() {
+        applyFrostedMonetCards(false);
+    }
+
+    private void applyFrostedMonetCards(boolean rebuild) {
+        boolean on = prefInternal("frostedMonet", false);
+        frostedPalette = on ? FrostedMonet.from(this) : null;
+        if (glanceView != null) {
+            if (on) {
+                FrostedMonet.applyCard(glanceView, frostedPalette,
+                        dpInternal(20), dpInternal(1));
+                glanceView.setTextColor(frostedPalette.text);
+            } else {
+                glanceView.setBackground(glassInternal(90, 20));
+                glanceView.setElevation(0f);
+                glanceView.setTextColor(
+                        Color.argb(220, 255, 255, 255));
+            }
+        }
+        if (homeSearchPill != null) {
+            if (on) {
+                FrostedMonet.applyCard(homeSearchPill,
+                        frostedPalette, dpInternal(28),
+                        dpInternal(1));
+                homeSearchPill.setTextColor(
+                        frostedPalette.subText);
+                homeSearchPill.setText("\u2315  Cari aplikasi\u2026");
+            } else {
+                homeSearchPill.setBackground(
+                        glassInternal(110, 28));
+                homeSearchPill.setElevation(0f);
+                homeSearchPill.setTextColor(
+                        Color.argb(210, 255, 255, 255));
+                homeSearchPill.setText("  Cari aplikasi\u2026");
+            }
+        }
+        if (glanceMediaCard != null) {
+            glanceMediaCard.refreshStyle();
+        }
+        // Dock + bar Fennec: permukaan glass beranda lain.
+        if (dockRow != null) {
+            dockRow.setBackground(glassInternal(120, 30));
+            dockRow.setElevation(on ? dpInternal(5) : 0f);
+        }
+        if (webSearchBar != null) {
+            webSearchBar.setBackground(surfaceBg(
+                    Color.argb(238, 26, 31, 33), 999, 0));
+            webSearchBar.setElevation(on ? dpInternal(5) : 0f);
+        }
+        if (drawerController != null) {
+            drawerController.refreshFrosted();
+        }
+        if (rebuild) {
+            // Sel folder/chip kategori/kartu Statistik yang
+            // sudah terbuat dibangun ulang sesuai toggle;
+            // hanya saat toggle/restore, bukan tiap resume.
+            invalidateStatsPageIfToggleChanged();
+            if (home != null) {
+                drawerController.buildCategoryBubbles();
+                rebuildHomeCanvasInternal();
+                refreshDockViews();
+            }
+        }
+    }
+
+    // GlanceMediaCard.Host v1.98: null = frosted mati.
+    @Override public FrostedMonet.Palette frostedPalette() {
+        return prefInternal("frostedMonet", false)
+                ? frostedPalette : null;
+    }
+
+    @Override public int mediaAccentColor() {
+        FrostedMonet.Palette p = frostedPalette();
+        return p != null ? p.accent : currentAccentColor();
+    }
+
     private void syncPerfMeter() {
         if (!prefInternal("perfMeter", false)) {
             if (perfMeter != null) perfMeter.stop();
@@ -2146,11 +2288,8 @@ public class MainActivity extends Activity
     private void buildClearCacheCard(LinearLayout parent) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dpInternal(24));
-        bg.setStroke(dpInternal(1), Color.argb(45, 255, 255, 255));
-        card.setBackground(bg);
+        card.setBackground(surfaceBg(Color.rgb(22, 52, 58), 24,
+                Color.argb(45, 255, 255, 255)));
         card.setPadding(dpInternal(18), dpInternal(16), dpInternal(18), dpInternal(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3323,7 +3462,11 @@ public class MainActivity extends Activity
                     .setColor(drawerColor);
         }
         if (statsBgRef != null) {
-            statsBgRef.setColor(Color.argb(alpha, 19, 47, 53));
+            // v1.98: latar Statistik hitam pekat default;
+            // kartu di atasnya tetap/frosted Monet.
+            statsBgRef.setColor(prefInternal("statsBlackBg",
+                    true) ? Color.BLACK
+                    : Color.argb(alpha, 19, 47, 53));
         }
         if (settingsScreens.page() != null) {
             settingsScreens.page().setBackgroundColor(
@@ -3343,8 +3486,10 @@ public class MainActivity extends Activity
                 && drawerController.isOpen()
                 && !drawerController.isDragging()
                 && !drawerController.isSettling();
-        boolean surfaceOpen = drawerSurface || statsOpen
-                || statsDragging || settingsScreens.isOpen() || homeMenuOpen
+        boolean statsSurface = (statsOpen || statsDragging)
+                && !prefInternal("statsBlackBg", true);
+        boolean surfaceOpen = drawerSurface || statsSurface
+                || settingsScreens.isOpen() || homeMenuOpen
                 || appMenuOpen || folderOpen;
         int radius = mode == 0 ? 0
                 : mode == 2 ? prefs.getInt("wallpaperBlurRadius", 40)
@@ -5155,11 +5300,7 @@ public class MainActivity extends Activity
         appMenuOverlay.setOnClickListener(v -> closeAppMenu());
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable menuBg = new GradientDrawable();
-        menuBg.setColor(Color.rgb(24, 42, 46));
-        menuBg.setCornerRadius(dpInternal(22));
-        menuBg.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
-        menu.setBackground(menuBg);
+        menu.setBackground(surfaceBg(Color.rgb(24, 42, 46), 22));
         menu.setClipToOutline(true);
         menu.setElevation(dpInternal(14));
         int menuW = dpInternal(252);
@@ -5908,14 +6049,13 @@ public class MainActivity extends Activity
         cell.setTag("folder:" + folder.id);
 
         FrameLayout wrap = new FrameLayout(this);
-        GradientDrawable bg = new GradientDrawable();
-        // Kaca teal gelap: mini ikon terbaca di wallpaper terang
-        // maupun gelap, sekeluarga panel folder.
-        bg.setColor(Color.argb(150, 24, 52, 58));
+        // Kaca teal gelap / frosted Monet: mini ikon terbaca
+        // di wallpaper terang maupun gelap.
         int box = dpInternal(homeIconDp());
-        bg.setCornerRadius(Math.max(dpInternal(14), box * 0.30f));
-        bg.setStroke(dpInternal(1), Color.argb(110, 255, 255, 255));
-        wrap.setBackground(bg);
+        wrap.setBackground(surfaceBgPx(
+                Color.argb(150, 24, 52, 58),
+                Math.max(dpInternal(14), box * 0.30f),
+                Color.argb(110, 255, 255, 255)));
         wrap.setClipToOutline(true);
         // Geometri eksak piksel: padding + 2 ikon + celah = box.
         // Dulu ikon 21dp+margin 4dp x2 + padding 14dp = 64dp di
@@ -6058,11 +6198,8 @@ public class MainActivity extends Activity
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.argb(242, 24, 42, 46));
-        cardBg.setCornerRadius(dpInternal(28));
-        cardBg.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
-        card.setBackground(cardBg);
+        card.setBackground(surfaceBg(
+                Color.argb(242, 24, 42, 46), 28));
         card.setPadding(dpInternal(20), dpInternal(18), dpInternal(20), dpInternal(16));
         card.setElevation(dpInternal(14));
         card.setOnClickListener(v -> { });
@@ -6625,11 +6762,8 @@ public class MainActivity extends Activity
         TextView t = makeText(label, 14, Color.WHITE, true);
         t.setShadowLayer(0, 0, 0, 0);
         t.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(225, 43, 47, 49));
-        bg.setCornerRadius(dpInternal(999));
-        bg.setStroke(dpInternal(1), Color.argb(90, 255, 255, 255));
-        t.setBackground(bg);
+        t.setBackground(surfaceBg(Color.argb(225, 43, 47, 49),
+                999, Color.argb(90, 255, 255, 255)));
         t.setPadding(dpInternal(14), dpInternal(12), dpInternal(14), dpInternal(12));
         return t;
     }
@@ -8153,11 +8287,8 @@ public class MainActivity extends Activity
                             String[] icons, SettingsScreens.MenuChoice cb) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(dpInternal(28));
-        bg.setStroke(dpInternal(1), Color.argb(60, 255, 255, 255));
-        card.setBackground(bg);
+        card.setBackground(surfaceBg(Color.rgb(22, 52, 58), 28,
+                Color.argb(60, 255, 255, 255)));
         card.setPadding(dpInternal(20), dpInternal(18), dpInternal(20), dpInternal(12));
 
         TextView t = makeText(title, 19, Color.WHITE, true);
@@ -8280,10 +8411,8 @@ public class MainActivity extends Activity
         menu.setOrientation(LinearLayout.VERTICAL);
         // Satu kartu utuh: celah antar baris tidak lagi tembus
         // memperlihatkan ikon di belakangnya.
-        GradientDrawable menuBg = new GradientDrawable();
-        menuBg.setColor(Color.rgb(43, 47, 49));
-        menuBg.setCornerRadius(dpInternal(20));
-        menu.setBackground(menuBg);
+        menu.setBackground(surfaceBg(
+                Color.rgb(43, 47, 49), 20, 0));
         menu.setClipToOutline(true);
         menu.setElevation(dpInternal(12));
         int menuW = dpInternal(238);
@@ -10505,11 +10634,8 @@ public class MainActivity extends Activity
 
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable menuBg = new GradientDrawable();
-        menuBg.setColor(Color.rgb(34, 40, 44));
-        menuBg.setCornerRadius(dpInternal(24));
-        menuBg.setStroke(dpInternal(1), Color.argb(36, 255, 255, 255));
-        menu.setBackground(menuBg);
+        menu.setBackground(surfaceBg(Color.rgb(34, 40, 44), 24,
+                Color.argb(36, 255, 255, 255)));
         menu.setClipToOutline(true);
         menu.setElevation(dpInternal(12));
         menu.setPadding(dpInternal(14), dpInternal(12), dpInternal(14), dpInternal(10));
@@ -11076,6 +11202,7 @@ public class MainActivity extends Activity
         invalidateStatsPageIfToggleChanged();
         // Restore bisa mengubah toggle kartu media At a Glance.
         syncGlanceMediaCard();
+        applyFrostedMonetCards(true);
         // Restore bisa mengubah kunci/daftar tersembunyi:
         // sesi autentikasi lama tidak berlaku lagi.
         hiddenAuthAtMs = 0L;
@@ -11786,6 +11913,11 @@ public class MainActivity extends Activity
         // background; sync membuat/menghancurkan sesuai pref,
         // lalu listener sesi hidup lagi hanya saat resumed.
         syncGlanceMediaCard();
+        // Wallpaper/tema sistem bisa berubah saat background:
+        // palet Monet dibaca ulang hanya bila toggle menyala.
+        if (prefInternal("frostedMonet", false)) {
+            applyFrostedMonetCards();
+        }
         // Drag yang UP-nya hilang (telepon masuk, power, gesture
         // sistem) jangan mengunci overlay/gesture selamanya.
         if (draggingIcon && dragCancelAction != null) {

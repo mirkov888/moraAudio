@@ -584,6 +584,12 @@ final class CoreLogic {
             // nyala sesuai permintaan user; mati = latar
             // tema hijau gelap/transparan blur lama.
             {"drawerBlackBg", "b", "true"},
+            // v1.98: kartu frosted Monet, default mati;
+            // backup lama tanpa kunci ini kembali ke mati.
+            {"frostedMonet", "b", "false"},
+            // v1.98: latar Statistik hitam pekat, default
+            // nyala sesuai permintaan user.
+            {"statsBlackBg", "b", "true"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

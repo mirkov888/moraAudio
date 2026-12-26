@@ -36,6 +36,8 @@ final class AdvancedStats {
         int dp(float v);
         TextView text(String s, float sp, int color, boolean bold);
         int accentColor();
+        GradientDrawable surfaceBg(int color, float radiusDp,
+                int strokeColor);
     }
 
     private final Host host;
@@ -69,11 +71,9 @@ final class AdvancedStats {
         Activity a = host.activity();
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(22, 52, 58));
-        bg.setCornerRadius(host.dp(24));
-        bg.setStroke(host.dp(1), Color.argb(45, 255, 255, 255));
-        card.setBackground(bg);
+        card.setBackground(host.surfaceBg(
+                Color.rgb(22, 52, 58), 24,
+                Color.argb(45, 255, 255, 255)));
         card.setPadding(host.dp(18), host.dp(16), host.dp(18), host.dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

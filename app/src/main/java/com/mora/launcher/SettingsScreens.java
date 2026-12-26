@@ -116,6 +116,10 @@ final class SettingsScreens {
         void onStatsAdvancedToggled();
         void onPerfMeterToggled();
         void onDrawerBlackBgToggled();
+        void onFrostedMonetToggled();
+        void onStatsBlackBgToggled();
+        GradientDrawable surfaceBg(int color, float radiusDp,
+                int strokeColor);
         // Kartu media At a Glance (N1, v1.84).
         void onGlanceMediaToggled();
     }
@@ -185,10 +189,8 @@ final class SettingsScreens {
     LinearLayout settingCard() {
         LinearLayout card = new LinearLayout(host.activity());
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(28, 33, 32));
-        bg.setCornerRadius(host.dp(18));
-        card.setBackground(bg);
+        card.setBackground(host.surfaceBg(
+                Color.rgb(28, 33, 32), 18, 0));
         card.setPadding(host.dp(18), host.dp(6), host.dp(18), host.dp(6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -525,6 +527,16 @@ final class SettingsScreens {
                 valueRow(card, "Style jam", host.clockStyleName()
                                 + " · Default tetap tampilan sekarang",
                         this::chooseClockStyle);
+                toggleRow(card, "Glass frosted Monet",
+                        "Semua permukaan glass (kartu cuaca, "
+                                + "media, search, dock, folder, "
+                                + "menu, Settings/Statistik) "
+                                + "frosted mengikuti warna Monet "
+                                + "sistem dari wallpaper "
+                                + "(Android 12+; di bawahnya "
+                                + "pastel Mora)",
+                        "frostedMonet", false,
+                        host::onFrostedMonetToggled);
                 valueRow(card, "Kolom grid", String.valueOf(host.cols()),
                         () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, host.cols(), v -> {
                             host.prefs().edit().putInt("cols", v).apply();
@@ -686,6 +698,11 @@ final class SettingsScreens {
                                 + "kecepatan jaringan",
                         "statsAdvanced", false,
                         host::onStatsAdvancedToggled);
+                toggleRow(card, "Latar Statistik hitam",
+                        "Hitam pekat; mati = latar tema hijau "
+                                + "gelap/transparan blur",
+                        "statsBlackBg", true,
+                        host::onStatsBlackBgToggled);
                 toggleRow(card, "Ukur performa frame",
                         "Frame, jank, p50/p95/p99 di Statistik; "
                                 + "hanya saat launcher terlihat",

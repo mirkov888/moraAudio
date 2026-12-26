@@ -74,6 +74,9 @@ final class GlanceMediaCard {
         TextView text(String s, float sp, int color, boolean bold);
         GradientDrawable glass(int alpha, float radiusDp);
         int accentColor();
+        // v1.98: null = frosted Monet mati (tampilan lama).
+        FrostedMonet.Palette frostedPalette();
+        int mediaAccentColor();
         void toast(String s);
         /** Beranda benar-benar terlihat (drawer/settings/
          *  statistik tertutup): progres hanya jalan saat ini. */
@@ -99,6 +102,7 @@ final class GlanceMediaCard {
     private ControlButton prevBtn, playBtn, nextBtn;
     private LinearLayout progressBar;
     private View progressFill, progressSpacer;
+    private GradientDrawable progressFillBg;
     // Ekspansi v1.86: kontrol tambahan, hanya tampil saat
     // kartu diketuk; ketuk lagi menciutkan.
     private LinearLayout extraRow;
@@ -303,10 +307,10 @@ final class GlanceMediaCard {
         barBg.setCornerRadius(host.dp(999));
         progressBar.setBackground(barBg);
         progressFill = new View(a);
-        GradientDrawable fillBg = new GradientDrawable();
-        fillBg.setColor(host.accentColor());
-        fillBg.setCornerRadius(host.dp(999));
-        progressFill.setBackground(fillBg);
+        progressFillBg = new GradientDrawable();
+        progressFillBg.setColor(host.mediaAccentColor());
+        progressFillBg.setCornerRadius(host.dp(999));
+        progressFill.setBackground(progressFillBg);
         progressBar.addView(progressFill, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
         progressSpacer = new View(a);
@@ -337,8 +341,8 @@ final class GlanceMediaCard {
         seekBar.setContentDescription("Geser posisi lagu");
         try {
             seekBar.getProgressDrawable().setTint(
-                    host.accentColor());
-            seekBar.getThumb().setTint(host.accentColor());
+                    host.mediaAccentColor());
+            seekBar.getThumb().setTint(host.mediaAccentColor());
         } catch (Exception ignored) { }
         seekBar.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
@@ -492,12 +496,13 @@ final class GlanceMediaCard {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
             float r = Math.min(cx, cy);
             float u = r / 22f; // satuan ikon relatif
-            int iconColor = activeIcon ? host.accentColor()
-                    : Color.WHITE;
+            FrostedMonet.Palette fp = host.frostedPalette();
+            int iconColor = activeIcon ? host.mediaAccentColor()
+                    : fp != null ? fp.text : Color.WHITE;
             if (kind == 1) {
                 // Putar/jeda: lingkaran aksen kecil saja.
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(host.accentColor());
+                paint.setColor(host.mediaAccentColor());
                 c.drawCircle(cx, cy, r - host.dp(2), paint);
                 paint.setColor(Color.WHITE);
                 if (playingIcon) {
@@ -669,7 +674,7 @@ final class GlanceMediaCard {
             }
             if (activeIcon && kind >= 3 && kind <= 5) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(host.accentColor());
+                paint.setColor(host.mediaAccentColor());
                 c.drawCircle(cx, getHeight() - host.dp(5),
                         host.dp(2), paint);
             }
@@ -684,6 +689,68 @@ final class GlanceMediaCard {
             path.close();
             c.drawPath(path, paint);
         }
+    }
+
+    /**
+     * v1.98: terapkan/lepas frosted Monet. Hanya dipanggil
+     * saat attach, toggle berubah, resume, restore; progres
+     * tick tidak menyentuh latar, jadi tidak ada re-blur/
+     * alokasi per frame. Mati = persis tampilan lama.
+     */
+    void refreshStyle() {
+        if (root == null) return;
+        FrostedMonet.Palette p = host.frostedPalette();
+        if (p != null) {
+            FrostedMonet.applyCard(root, p, host.dp(20),
+                    host.dp(1));
+            if (accessRow != null) accessRow.setTextColor(p.text);
+            if (titleView != null) titleView.setTextColor(p.text);
+            if (artistView != null) {
+                artistView.setTextColor(p.subText);
+            }
+            if (seekPosView != null) {
+                seekPosView.setTextColor(p.subText);
+            }
+            if (seekDurView != null) {
+                seekDurView.setTextColor(p.subText);
+            }
+        } else {
+            root.setBackground(host.glass(90, 20));
+            root.setElevation(0f);
+            if (accessRow != null) {
+                accessRow.setTextColor(
+                        Color.argb(220, 255, 255, 255));
+            }
+            if (titleView != null) {
+                titleView.setTextColor(Color.WHITE);
+            }
+            if (artistView != null) {
+                artistView.setTextColor(
+                        Color.argb(190, 255, 255, 255));
+            }
+            if (seekPosView != null) {
+                seekPosView.setTextColor(
+                        Color.argb(200, 255, 255, 255));
+            }
+            if (seekDurView != null) {
+                seekDurView.setTextColor(
+                        Color.argb(200, 255, 255, 255));
+            }
+        }
+        if (progressFillBg != null) {
+            progressFillBg.setColor(host.mediaAccentColor());
+        }
+        if (seekBar != null) {
+            try {
+                seekBar.getProgressDrawable().setTint(
+                        host.mediaAccentColor());
+                seekBar.getThumb().setTint(
+                        host.mediaAccentColor());
+            } catch (Exception ignored) { }
+        }
+        if (prevBtn != null) prevBtn.invalidate();
+        if (playBtn != null) playBtn.invalidate();
+        if (nextBtn != null) nextBtn.invalidate();
     }
 
     /** Toggle dimatikan / activity hancur: lepas semua listener,
@@ -704,6 +771,7 @@ final class GlanceMediaCard {
 
     void onResume() {
         resumed = true;
+        refreshStyle();
         startListening();
         refreshSessions();
     }

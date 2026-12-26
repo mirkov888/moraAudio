@@ -104,6 +104,8 @@ final class DrawerController {
         void bulkHide(Set<String> keys);
         void bulkAddToFolder(Set<String> keys);
         void bulkUninstall(Set<String> keys);
+        GradientDrawable surfaceBg(int color, float radiusDp,
+                int strokeColor);
     }
 
     private final Host host;
@@ -185,6 +187,15 @@ final class DrawerController {
     LinearLayout suggestionsRow() { return suggestionsRow; }
     GridView grid() { return drawerGrid; }
     GradientDrawable drawerBackground() { return drawerBgRef; }
+
+    /** v1.98: search pill drawer ikut frosted; latar drawer
+     *  sendiri tidak diubah (hitam pekat tetap hitam). */
+    void refreshFrosted() {
+        if (searchBox != null) {
+            searchBox.setBackground(host.surfaceBg(
+                    Color.rgb(43, 47, 49), 999, 0));
+        }
+    }
     GradientDrawable drawerHeaderBackground() { return drawerHeaderBgRef; }
     void markDirty() { drawerDirty = true; }
     void resetTab() { drawerTab = 0; }
@@ -385,10 +396,8 @@ final class DrawerController {
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setTextColor(Color.WHITE);
         searchBox.setHintTextColor(Color.argb(160, 255, 255, 255));
-        GradientDrawable searchBg = new GradientDrawable();
-        searchBg.setColor(Color.rgb(43, 47, 49));
-        searchBg.setCornerRadius(host.dp(999));
-        searchBox.setBackground(searchBg);
+        searchBox.setBackground(host.surfaceBg(
+                Color.rgb(43, 47, 49), 999, 0));
         searchBox.setPadding(host.dp(62), host.dp(14), host.dp(22), host.dp(14));
         searchBox.setSingleLine(true);
         searchBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT
@@ -1141,10 +1150,8 @@ final class DrawerController {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(14), host.dp(11), host.dp(14), host.dp(11));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(120, 10, 30, 36));
-        bg.setCornerRadius(host.dp(16));
-        row.setBackground(bg);
+        row.setBackground(host.surfaceBg(
+                Color.argb(120, 10, 30, 36), 16, 0));
         TextView icon = host.text(exact ? "⌕" : "↗", 17,
                 Color.rgb(143, 216, 232), true);
         icon.setShadowLayer(0, 0, 0, 0);
@@ -1240,10 +1247,8 @@ final class DrawerController {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(host.dp(14), host.dp(4),
                     host.dp(6), host.dp(4));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.argb(120, 10, 30, 36));
-            bg.setCornerRadius(host.dp(16));
-            row.setBackground(bg);
+            row.setBackground(host.surfaceBg(
+                    Color.argb(120, 10, 30, 36), 16, 0));
             TextView icon = host.text("\u21ba", 16,
                     Color.rgb(143, 216, 232), true);
             icon.setShadowLayer(0, 0, 0, 0);
@@ -1357,10 +1362,8 @@ final class DrawerController {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(120, 10, 30, 36));
-        bg.setCornerRadius(host.dp(16));
-        row.setBackground(bg);
+        row.setBackground(host.surfaceBg(
+                Color.argb(120, 10, 30, 36), 16, 0));
         TextView icon = host.text(glyph, 16, Color.rgb(143, 216, 232), true);
         icon.setShadowLayer(0, 0, 0, 0);
         icon.setGravity(Gravity.CENTER);
@@ -1954,9 +1957,8 @@ final class DrawerController {
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(host.dp(16), host.dp(9), host.dp(16), host.dp(9));
             chip.setMinHeight(host.dp(44));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(host.dp(999));
-            bg.setColor(Color.argb(90, 10, 30, 36));
+            GradientDrawable bg = host.surfaceBg(
+                    Color.argb(90, 10, 30, 36), 999, 0);
             bg.setStroke(host.dp(1), host.accentColor());
             chip.setBackground(bg);
             chip.setContentDescription("Kategori " + DRAWER_TABS[tab]);

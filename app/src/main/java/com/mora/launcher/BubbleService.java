@@ -220,6 +220,28 @@ public class BubbleService extends Service {
         return Math.round(v * densityF);
     }
 
+    /** v1.98: panel bubble ikut Glass frosted Monet bila
+     *  toggle menyala; mati = warna persis lama. Dibaca
+     *  hanya saat permukaan dibuat, bukan per frame. */
+    private GradientDrawable panelBg(int color, float radiusDp,
+            int strokeColor) {
+        try {
+            if (getSharedPreferences("mora_launcher",
+                    MODE_PRIVATE).getBoolean(
+                            "frostedMonet", false)) {
+                return FrostedMonet.drawable(
+                        FrostedMonet.from(this), dp(radiusDp),
+                        dp(1), 1.35f);
+            }
+        } catch (Exception ignored) { }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(radiusDp));
+        bg.setColor(color);
+        if (strokeColor != 0) bg.setStroke(dp(1), strokeColor);
+        return bg;
+    }
+
     private void refreshMetrics() {
         android.util.DisplayMetrics dm =
                 getResources().getDisplayMetrics();
@@ -1319,12 +1341,9 @@ public class BubbleService extends Service {
             h.setTextColor(Color.WHITE);
             h.setGravity(Gravity.CENTER);
             h.setSingleLine(true);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setShape(GradientDrawable.RECTANGLE);
-            bg.setCornerRadius(dp(15));
-            bg.setColor(Color.argb(225, 22, 52, 58));
-            bg.setStroke(dp(1), Color.rgb(255, 92, 138));
-            h.setBackground(bg);
+            h.setBackground(panelBg(
+                    Color.argb(225, 22, 52, 58), 15,
+                    Color.rgb(255, 92, 138)));
             h.setElevation(dp(8));
             h.setContentDescription("Handle geser panel "
                     + b.label);
@@ -1611,12 +1630,8 @@ public class BubbleService extends Service {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(8), dp(8), dp(8), dp(8));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(16));
-        bg.setColor(Color.argb(240, 22, 52, 58));
-        bg.setStroke(dp(1), Color.rgb(255, 92, 138));
-        col.setBackground(bg);
+        col.setBackground(panelBg(Color.argb(240, 22, 52, 58),
+                16, Color.rgb(255, 92, 138)));
         col.setElevation(dp(10));
         String[] labels = {"Kiri", "Kanan", "Atas", "Bawah",
                 "Penuh", "Sembunyikan panel"};
@@ -1690,12 +1705,8 @@ public class BubbleService extends Service {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(10), dp(6), dp(10), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(28));
-        bg.setColor(Color.argb(235, 24, 34, 40));
-        bg.setStroke(dp(1), Color.argb(90, 255, 255, 255));
-        bar.setBackground(bg);
+        bar.setBackground(panelBg(Color.argb(235, 24, 34, 40),
+                28, Color.argb(90, 255, 255, 255)));
         bar.setElevation(dp(10));
         // v1.74: 5 bubble + X + plus harus muat layar.
         // Sel menyusut merata bila perlu, plus tidak
