@@ -577,6 +577,13 @@ final class CoreLogic {
             // (predictData) lokal, tidak ikut backup.
             {"predictByHour", "b", "false"},
             {"usageInsight", "b", "false"},
+            // v1.97: alat ukur frame, default mati. Hanya
+            // toggle ikut backup; data ukur lokal di RAM.
+            {"perfMeter", "b", "false"},
+            // v1.97: latar app drawer hitam pekat, default
+            // nyala sesuai permintaan user; mati = latar
+            // tema hijau gelap/transparan blur lama.
+            {"drawerBlackBg", "b", "true"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */

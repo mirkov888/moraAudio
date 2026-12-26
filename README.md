@@ -1,3 +1,21 @@
+## v1.97
+- Audit regresi v1.96 + alat ukur performa frame: hitungan
+  buka aplikasi yang sama dua kali dalam jendela tunda 350ms
+  tidak lagi hilang, prefetch ikon drawer tidak mengantre
+  rentang yang sama berulang dan melewati ikon yang sudah
+  di cache. Toggle Settings > Statistik > "Ukur performa
+  frame" (default mati; mati = tanpa callback frame,
+  perilaku v1.96 identik): kartu PERFORMA FRAME di Statistik
+  menampilkan jumlah frame, jank >16ms/>32ms, p50/p95/p99
+  dari histogram tetap, tombol Reset/hapus data dan Salin
+  hasil. Data lokal di RAM, tidak dilog/tidak ikut backup
+  (hanya toggle ikut backup). Cara banding: nyalakan toggle,
+  reset, scroll drawer 20 detik, catat hasil, ulangi persis
+  sesudah perubahan berikutnya. Latar app drawer hitam
+  pekat #000000 default (area search + grid, blur drawer
+  tidak mengembalikan hijau gelap); Settings > App drawer >
+  "Latar drawer hitam" mati = latar tema lama.
+
 ## v1.96
 - Optimasi performa buka aplikasi + scroll UI (tanpa fitur/
   tampilan baru): indeks identitas/paket aplikasi (entriesFor

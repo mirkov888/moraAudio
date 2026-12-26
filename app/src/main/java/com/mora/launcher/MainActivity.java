@@ -1576,6 +1576,10 @@ public class MainActivity extends Activity
     }
 
     private StatCard cpuCard, gpuCard, tempCard, ramCard, storageCard;
+    // v1.97: alat ukur frame, dibuat hanya bila toggle menyala.
+    private FramePerfMeter perfMeter = null;
+    private boolean perfMeterBuilt = false;
+    private TextView perfMeterText = null;
 
     private StatCard makeStatCard(LinearLayout parent, String title) {
         LinearLayout card = new LinearLayout(this);
@@ -1705,6 +1709,8 @@ public class MainActivity extends Activity
             advancedStats = new AdvancedStats(this);
             advancedStats.attach(statsContent);
         }
+        perfMeterBuilt = prefInternal("perfMeter", false);
+        if (perfMeterBuilt) buildPerfMeterCard(statsContent);
         buildClearCacheCard(statsContent);
 
         TextView foot = makeText(Build.MODEL + " · Android " + Build.VERSION.RELEASE
@@ -1756,6 +1762,9 @@ public class MainActivity extends Activity
         updateStorageStat();
         // N2: ikut statsTick yang sama, tanpa timer baru.
         if (advancedStats != null) advancedStats.update();
+        if (perfMeterText != null && perfMeter != null) {
+            perfMeterText.setText(perfMeter.summary());
+        }
     }
 
     /**
@@ -1767,7 +1776,9 @@ public class MainActivity extends Activity
     private void invalidateStatsPageIfToggleChanged() {
         if (statsPage == null) return;
         if (statsAdvancedBuilt
-                == prefInternal("statsAdvanced", false)) return;
+                == prefInternal("statsAdvanced", false)
+                && perfMeterBuilt
+                == prefInternal("perfMeter", false)) return;
         handler.removeCallbacks(statsRunnable);
         statsAnimGen++;
         statsOpen = false;
@@ -1783,6 +1794,8 @@ public class MainActivity extends Activity
         clearCacheStatus = null;
         advancedStats = null;
         statsAdvancedBuilt = false;
+        perfMeterBuilt = false;
+        perfMeterText = null;
         if (home != null && !drawerController.isOpen()) {
             home.setScaleX(1f);
             home.setScaleY(1f);
@@ -2027,6 +2040,107 @@ public class MainActivity extends Activity
             storageCard.detail.setText("Data storage tidak tersedia");
             setStatBar(storageCard, 0f);
         }
+    }
+
+
+    /** Kartu alat ukur frame (v1.97), hanya bila toggle menyala. */
+    private void buildPerfMeterCard(LinearLayout parent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(22, 52, 58));
+        bg.setCornerRadius(dpInternal(24));
+        bg.setStroke(dpInternal(1), Color.argb(45, 255, 255, 255));
+        card.setBackground(bg);
+        card.setPadding(dpInternal(18), dpInternal(16),
+                dpInternal(18), dpInternal(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dpInternal(12);
+        parent.addView(card, lp);
+        TextView title = makeText("PERFORMA FRAME", 12,
+                Color.rgb(143, 216, 232), true);
+        title.setShadowLayer(0, 0, 0, 0);
+        title.setLetterSpacing(0.12f);
+        card.addView(title);
+        perfMeterText = makeText(perfMeter == null
+                ? "Belum ada frame terukur." : perfMeter.summary(),
+                14, Color.WHITE, false);
+        perfMeterText.setShadowLayer(0, 0, 0, 0);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dpInternal(8);
+        card.addView(perfMeterText, tlp);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dpInternal(48));
+        rlp.topMargin = dpInternal(12);
+        card.addView(row, rlp);
+        TextView reset = perfMeterButton("Reset / hapus data");
+        reset.setOnClickListener(v -> {
+            if (perfMeter != null) perfMeter.reset();
+            if (perfMeterText != null) {
+                perfMeterText.setText(perfMeter == null
+                        ? "Belum ada frame terukur."
+                        : perfMeter.summary());
+            }
+        });
+        row.addView(reset, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        TextView copy = perfMeterButton("Salin hasil");
+        copy.setOnClickListener(v -> {
+            String text = perfMeter == null
+                    ? "Belum ada frame terukur."
+                    : perfMeter.summary();
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData
+                        .newPlainText("Mora Launcher performa", text));
+                toast("Hasil performa disalin");
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        clp.leftMargin = dpInternal(10);
+        row.addView(copy, clp);
+    }
+
+    private TextView perfMeterButton(String label) {
+        TextView b = makeText(label, 14, Color.WHITE, true);
+        b.setShadowLayer(0, 0, 0, 0);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dpInternal(48));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(currentAccentColor());
+        bg.setCornerRadius(dpInternal(16));
+        b.setBackground(bg);
+        return b;
+    }
+
+    /** Toggle ukur frame: nyala+terlihat = callback jalan. */
+    @Override public void onPerfMeterToggled() {
+        syncPerfMeter();
+        invalidateStatsPageIfToggleChanged();
+    }
+
+    @Override public void onDrawerBlackBgToggled() {
+        updateSurfaceTranslucency();
+        appliedBlurRadius = -1;
+        updateWallpaperBlur();
+    }
+
+    private void syncPerfMeter() {
+        if (!prefInternal("perfMeter", false)) {
+            if (perfMeter != null) perfMeter.stop();
+            return;
+        }
+        if (perfMeter == null) perfMeter = new FramePerfMeter();
+        if (activityResumed) perfMeter.start();
     }
 
     private void buildClearCacheCard(LinearLayout parent) {
@@ -3196,12 +3310,17 @@ public class MainActivity extends Activity
     private void updateSurfaceTranslucency() {
         int alpha = wallpaperBlurMode() != 0 && isCrossBlurEnabled()
                 ? 232 : 255;
+        // v1.97: drawer hitam pekat selalu opaque, blur tidak
+        // mengembalikan hijau gelap di atas hitam.
+        boolean drawerBlack = prefInternal("drawerBlackBg", true);
+        int drawerColor = drawerBlack ? Color.BLACK
+                : Color.argb(alpha, 19, 47, 53);
         if (drawerController.drawerBackground() != null) {
-            drawerController.drawerBackground().setColor(Color.argb(alpha, 19, 47, 53));
+            drawerController.drawerBackground().setColor(drawerColor);
         }
         if (drawerController.drawerHeaderBackground() != null) {
             drawerController.drawerHeaderBackground()
-                    .setColor(Color.argb(alpha, 19, 47, 53));
+                    .setColor(drawerColor);
         }
         if (statsBgRef != null) {
             statsBgRef.setColor(Color.argb(alpha, 19, 47, 53));
@@ -3220,7 +3339,8 @@ public class MainActivity extends Activity
         // pertama animasi/drag: perubahan radius blur memaksa
         // compositor kerja besar tepat saat drawer layout+animasi
         // mulai = frame spike >33ms di Adreno 618.
-        boolean drawerSurface = drawerController.isOpen()
+        boolean drawerSurface = !prefInternal("drawerBlackBg", true)
+                && drawerController.isOpen()
                 && !drawerController.isDragging()
                 && !drawerController.isSettling();
         boolean surfaceOpen = drawerSurface || statsOpen
@@ -4145,6 +4265,9 @@ public class MainActivity extends Activity
     }
 
     /** v1.96: panaskan ikon dua baris di arah scroll drawer. */
+    private int lastPrefetchStart = -1;
+    private int lastPrefetchEnd = -1;
+
     @Override public void prefetchDrawerIcons(int first, int visible,
             int total, int direction) {
         if (filtered.isEmpty() || visible <= 0) return;
@@ -4154,7 +4277,17 @@ public class MainActivity extends Activity
         int end = direction >= 0 ? start + ahead : first;
         start = Math.max(0, Math.min(start, filtered.size()));
         end = Math.max(start, Math.min(end, filtered.size()));
-        for (int i = start; i < end; i++) iconFor(filtered.get(i));
+        // v1.97: onScroll bisa berulang untuk rentang sama
+        // (layout/header); jangan antre kerja ikon yang sama.
+        if (start == lastPrefetchStart && end == lastPrefetchEnd) {
+            return;
+        }
+        lastPrefetchStart = start;
+        lastPrefetchEnd = end;
+        for (int i = start; i < end; i++) {
+            AppEntry e = filtered.get(i);
+            if (iconCache.get(e.key) == null) iconFor(e);
+        }
     }
 
     /** Ikon Fennec asli di search bar beranda (bukan placeholder). */
@@ -4202,8 +4335,8 @@ public class MainActivity extends Activity
         }
         return map;
     }
-    private final Set<String> pendingLaunchRecords =
-            new LinkedHashSet<>();
+    private final java.util.Map<String, Integer>
+            pendingLaunchRecords = new java.util.LinkedHashMap<>();
     private boolean launchRecordScheduled = false;
 
     /**
@@ -4213,14 +4346,24 @@ public class MainActivity extends Activity
      * kerja ini jalan, hitungan tetap tercatat.
      */
     private void recordLaunch(String key) {
-        pendingLaunchRecords.add(key);
+        // v1.97: ketuk aplikasi sama dua kali dalam jendela
+        // tunda tetap tercatat dua kali, bukan digabung hilang.
+        Integer pending = pendingLaunchRecords.get(key);
+        pendingLaunchRecords.put(key,
+                pending == null ? 1 : pending + 1);
         if (launchRecordScheduled) return;
         launchRecordScheduled = true;
         handler.postDelayed(() -> {
             launchRecordScheduled = false;
-            List<String> keys = new ArrayList<>(pendingLaunchRecords);
+            java.util.Map<String, Integer> batch =
+                    new java.util.LinkedHashMap<>(pendingLaunchRecords);
             pendingLaunchRecords.clear();
-            for (String k : keys) recordLaunchNow(k);
+            for (java.util.Map.Entry<String, Integer> e
+                    : batch.entrySet()) {
+                for (int i = 0; i < e.getValue(); i++) {
+                    recordLaunchNow(e.getKey());
+                }
+            }
         }, 350);
     }
 
@@ -11613,6 +11756,7 @@ public class MainActivity extends Activity
         // v1.91: Statistik tidak membaca /proc+sysfs tiap detik
         // saat launcher background/layar mati.
         handler.removeCallbacks(statsRunnable);
+        if (perfMeter != null) perfMeter.stop();
         if (glanceMediaCard != null) glanceMediaCard.onPause();
         // Host widget berhenti mendengar update saat launcher tidak
         // terlihat; hidup lagi di onResume.
@@ -11637,6 +11781,7 @@ public class MainActivity extends Activity
             rebuildHomeCanvasInternal();
         }
         widgetController.startListening();
+        syncPerfMeter();
         // Kartu media: toggle bisa berubah lewat restore saat
         // background; sync membuat/menghancurkan sesuai pref,
         // lalu listener sesi hidup lagi hanya saat resumed.

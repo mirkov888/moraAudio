@@ -358,7 +358,10 @@ final class DrawerController {
         drawer.setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(36));
         GradientDrawable drawerBg = new GradientDrawable();
         drawerBgRef = drawerBg;
-        drawerBg.setColor(Color.rgb(19, 47, 53)); // dark teal seperti screenshot
+        // v1.97: latar drawer hitam pekat default (permintaan
+        // user); mati = dark teal tema lama.
+        drawerBg.setColor(host.pref("drawerBlackBg", true)
+                ? Color.BLACK : Color.rgb(19, 47, 53));
         drawerBg.setCornerRadii(new float[]{host.dp(28), host.dp(28), host.dp(28), host.dp(28), 0, 0, 0, 0});
         drawer.setBackground(drawerBg);
         drawer.setVisibility(View.GONE);
@@ -444,7 +447,8 @@ final class DrawerController {
         drawerContent.setOrientation(LinearLayout.VERTICAL);
         drawerContent.setPadding(0, host.dp(18), 0, host.dp(4));
         drawerHeaderBgRef = new GradientDrawable();
-        drawerHeaderBgRef.setColor(Color.rgb(19, 47, 53));
+        drawerHeaderBgRef.setColor(host.pref("drawerBlackBg", true)
+                ? Color.BLACK : Color.rgb(19, 47, 53));
         drawerContent.setBackground(drawerHeaderBgRef);
         drawerContent.addOnLayoutChangeListener(
                 (v, l, t, r, b, ol, ot, orr, ob) -> {

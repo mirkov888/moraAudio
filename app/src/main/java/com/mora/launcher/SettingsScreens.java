@@ -114,6 +114,8 @@ final class SettingsScreens {
         void onWallpaperAutoToggled();
         // Kartu sistem lanjutan Statistik (N2, v1.83).
         void onStatsAdvancedToggled();
+        void onPerfMeterToggled();
+        void onDrawerBlackBgToggled();
         // Kartu media At a Glance (N1, v1.84).
         void onGlanceMediaToggled();
     }
@@ -684,6 +686,11 @@ final class SettingsScreens {
                                 + "kecepatan jaringan",
                         "statsAdvanced", false,
                         host::onStatsAdvancedToggled);
+                toggleRow(card, "Ukur performa frame",
+                        "Frame, jank, p50/p95/p99 di Statistik; "
+                                + "hanya saat launcher terlihat",
+                        "perfMeter", false,
+                        host::onPerfMeterToggled);
                 TextView note = sText(
                         "Baca saja tanpa root dan tanpa izin baru. "
                                 + "Update hanya saat halaman Statistik "
@@ -744,6 +751,11 @@ final class SettingsScreens {
                                     host.applyDrawerLayout();
                                     showSettingsCategory("drawer");
                                 }));
+                toggleRow(card, "Latar drawer hitam",
+                        "Hitam pekat; mati = latar tema hijau "
+                                + "gelap/transparan blur",
+                        "drawerBlackBg", true,
+                        host::onDrawerBlackBgToggled);
                 toggleRow(card, "Baris saran", "4 ikon di atas All apps",
                         "suggestions", true, null);
                 toggleRow(card, "Saran sesuai jam",

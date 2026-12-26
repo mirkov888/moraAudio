@@ -597,6 +597,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     // Hanya toggle ikut backup; data blok tidak ikut backup.
     ("predictByHour", 'b'),
     ("usageInsight", 'b'),
+    ("perfMeter", 'b'),
+    ("drawerBlackBg", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -1758,6 +1760,21 @@ mod tests {
             "# Mora Launcher backup\nstatsAdvanced=i:1\n")
             .starts_with("ERR:"));
         // Backup lama tanpa kunci ini tetap diterima.
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
+    }
+
+    #[test]
+    fn perf_meter_backup() {
+        let out = validate_backup(
+            "# Mora Launcher backup\nperfMeter=b:true\n");
+        assert!(out.contains("perfMeter=b:true"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\nperfMeter=i:1\n")
+            .starts_with("ERR:"));
+        let out = validate_backup(
+            "# Mora Launcher backup\ndrawerBlackBg=b:false\n");
+        assert!(out.contains("drawerBlackBg=b:false"), "{}", out);
         assert!(validate_backup(
             "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }
