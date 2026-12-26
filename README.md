@@ -1,3 +1,30 @@
+## v1.99
+- Perbaikan frosted tidak terlihat (user: "mana gak
+  frosted"): v1.98 toggle default mati + tint neutral
+  gelap alpha 128-150 menutup wallpaper tanpa blur
+  latar di beranda. Sekarang Glass frosted Monet
+  default NYALA langsung terlihat sesudah update
+  (kunci pref hanya ditulis saat toggle disentuh,
+  jadi yang sengaja mematikan tetap dihormati;
+  matikan di Settings > Home screen untuk tampilan
+  persis v1.97). Tint Monet terang jauh lebih
+  transparan, highlight specular atas/kiri, border
+  terang, scrim bawah tipis untuk kontras teks, dan
+  backdrop blur nyata: wallpaper statis diburamkan
+  sekali (downscale + box blur + saturasi naik),
+  di-cache, digambar di dalam mask radius kartu
+  sejajar posisi kartu di layar; tidak dihitung ulang
+  per frame/scroll/tick media, cache dibuang hanya
+  bila warna wallpaper/ukuran layar berubah.
+  Wallpaper live/izin foto belum ada = fallback
+  translucency kuat + specular, tanpa minta izin
+  baru. Intensitas baru Settings > Home screen >
+  "Intensitas frosted" Ringan/Sedang/Kuat, default
+  Kuat; pref frostedIntensity ikut BACKUP_KEYS +
+  whitelist Java + Rust validate_backup + test,
+  backup lama restore. Cakupan permukaan glass sama
+  v1.98; Kartu Pastel solid dan drawer hitam tetap.
+
 ## v1.98
 - Glass frosted Monet (toggle Settings > Home screen >
   "Glass frosted Monet", default mati; mati = persis

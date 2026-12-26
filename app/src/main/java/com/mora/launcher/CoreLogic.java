@@ -584,9 +584,15 @@ final class CoreLogic {
             // nyala sesuai permintaan user; mati = latar
             // tema hijau gelap/transparan blur lama.
             {"drawerBlackBg", "b", "true"},
-            // v1.98: kartu frosted Monet, default mati;
-            // backup lama tanpa kunci ini kembali ke mati.
-            {"frostedMonet", "b", "false"},
+            // v1.99: glass frosted Monet default NYALA
+            // (permintaan eksplisit user; kunci hanya
+            // ditulis saat toggle disentuh, jadi yang
+            // sengaja mematikan tetap dihormati). Backup
+            // lama tanpa kunci ini = nyala.
+            {"frostedMonet", "b", "true"},
+            // v1.99: intensitas frosted 0 Ringan/1 Sedang/
+            // 2 Kuat, default Kuat supaya langsung terlihat.
+            {"frostedIntensity", "i", "2"},
             // v1.98: latar Statistik hitam pekat, default
             // nyala sesuai permintaan user.
             {"statsBlackBg", "b", "true"},
@@ -605,6 +611,7 @@ final class CoreLogic {
             case "wallpaperBlurMode": return new int[]{0, 2};
             case "wallpaperBlurRadius": return new int[]{0, 100};
             case "drawerScrubberSide": return new int[]{0, 1};
+            case "frostedIntensity": return new int[]{0, 2};
             case "homePages": return new int[]{2, 8};
             case "folderStyle": return new int[]{0, 1};
             case "edgeZoneDp": return new int[]{8, 32};

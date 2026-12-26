@@ -1387,12 +1387,11 @@ public class MainActivity extends Activity
         // cuaca/media/search/dock/widget/dll). Toggle
         // frostedMonet nyala = frosted Monet konsisten;
         // mati = persis warna lama.
-        if (prefInternal("frostedMonet", false)) {
+        if (prefInternal("frostedMonet", true)) {
             if (frostedPalette == null) {
                 frostedPalette = FrostedMonet.from(this);
             }
-            return FrostedMonet.drawable(frostedPalette,
-                    dpInternal(radiusDp), dpInternal(1),
+            return frostedBg(dpInternal(radiusDp),
                     Math.max(0.55f, Math.min(1.5f,
                             alpha / 110f)));
         }
@@ -1401,6 +1400,25 @@ public class MainActivity extends Activity
         g.setCornerRadius(dpInternal(radiusDp));
         g.setStroke(dpInternal(1), Color.argb(70, 255, 255, 255));
         return g;
+    }
+
+    /** v1.99: drawable frosted kuat + backdrop blur
+     *  wallpaper ter-cache. Intensitas dari pref
+     *  frostedIntensity (0 Ringan/1 Sedang/2 Kuat). */
+    private GradientDrawable frostedBg(float radiusPx,
+            float alphaScale) {
+        if (frostedPalette == null) {
+            frostedPalette = FrostedMonet.from(this);
+        }
+        android.util.DisplayMetrics dm = getResources()
+                .getDisplayMetrics();
+        return FrostedMonet.drawable(frostedPalette, radiusPx,
+                dpInternal(1), alphaScale,
+                FrostedMonet.clampIntensity(prefs.getInt(
+                        "frostedIntensity",
+                        FrostedMonet.INTENSITY_DEFAULT)),
+                FrostedMonet.backdrop(this),
+                dm.widthPixels, dm.heightPixels);
     }
 
     /**
@@ -1422,12 +1440,11 @@ public class MainActivity extends Activity
 
     private GradientDrawable surfaceBgPx(int color,
             float radiusPx, int strokeColor) {
-        if (prefInternal("frostedMonet", false)) {
+        if (prefInternal("frostedMonet", true)) {
             if (frostedPalette == null) {
                 frostedPalette = FrostedMonet.from(this);
             }
-            return FrostedMonet.drawable(frostedPalette,
-                    radiusPx, dpInternal(1), 1.35f);
+            return frostedBg(radiusPx, 1.35f);
         }
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
@@ -1717,7 +1734,7 @@ public class MainActivity extends Activity
     }
 
     private void buildStatsPage(FrameLayout root) {
-        statsFrostedBuilt = prefInternal("frostedMonet", false);
+        statsFrostedBuilt = prefInternal("frostedMonet", true);
         statsPage = new LinearLayout(this);
         statsPage.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable statsBg = new GradientDrawable();
@@ -1830,7 +1847,7 @@ public class MainActivity extends Activity
                 && perfMeterBuilt
                 == prefInternal("perfMeter", false)
                 && statsFrostedBuilt
-                == prefInternal("frostedMonet", false)) return;
+                == prefInternal("frostedMonet", true)) return;
         handler.removeCallbacks(statsRunnable);
         statsAnimGen++;
         statsOpen = false;
@@ -2205,12 +2222,13 @@ public class MainActivity extends Activity
     }
 
     private void applyFrostedMonetCards(boolean rebuild) {
-        boolean on = prefInternal("frostedMonet", false);
+        boolean on = prefInternal("frostedMonet", true);
         frostedPalette = on ? FrostedMonet.from(this) : null;
         if (glanceView != null) {
             if (on) {
-                FrostedMonet.applyCard(glanceView, frostedPalette,
-                        dpInternal(20), dpInternal(1));
+                glanceView.setBackground(
+                        frostedBg(dpInternal(20), 1f));
+                glanceView.setElevation(dpInternal(6));
                 glanceView.setTextColor(frostedPalette.text);
             } else {
                 glanceView.setBackground(glassInternal(90, 20));
@@ -2221,9 +2239,9 @@ public class MainActivity extends Activity
         }
         if (homeSearchPill != null) {
             if (on) {
-                FrostedMonet.applyCard(homeSearchPill,
-                        frostedPalette, dpInternal(28),
-                        dpInternal(1));
+                homeSearchPill.setBackground(
+                        frostedBg(dpInternal(28), 1f));
+                homeSearchPill.setElevation(dpInternal(6));
                 homeSearchPill.setTextColor(
                         frostedPalette.subText);
                 homeSearchPill.setText("\u2315  Cari aplikasi\u2026");
@@ -2267,7 +2285,7 @@ public class MainActivity extends Activity
 
     // GlanceMediaCard.Host v1.98: null = frosted mati.
     @Override public FrostedMonet.Palette frostedPalette() {
-        return prefInternal("frostedMonet", false)
+        return prefInternal("frostedMonet", true)
                 ? frostedPalette : null;
     }
 
@@ -11915,7 +11933,7 @@ public class MainActivity extends Activity
         syncGlanceMediaCard();
         // Wallpaper/tema sistem bisa berubah saat background:
         // palet Monet dibaca ulang hanya bila toggle menyala.
-        if (prefInternal("frostedMonet", false)) {
+        if (prefInternal("frostedMonet", true)) {
             applyFrostedMonetCards();
         }
         // Drag yang UP-nya hilang (telepon masuk, power, gesture

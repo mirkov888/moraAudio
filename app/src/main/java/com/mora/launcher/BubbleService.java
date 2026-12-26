@@ -228,10 +228,21 @@ public class BubbleService extends Service {
         try {
             if (getSharedPreferences("mora_launcher",
                     MODE_PRIVATE).getBoolean(
-                            "frostedMonet", false)) {
+                            "frostedMonet", true)) {
+                android.util.DisplayMetrics dm =
+                        getResources().getDisplayMetrics();
                 return FrostedMonet.drawable(
                         FrostedMonet.from(this), dp(radiusDp),
-                        dp(1), 1.35f);
+                        dp(1), 1.35f,
+                        FrostedMonet.clampIntensity(
+                                getSharedPreferences(
+                                        "mora_launcher",
+                                        MODE_PRIVATE).getInt(
+                                        "frostedIntensity",
+                                        FrostedMonet
+                                                .INTENSITY_DEFAULT)),
+                        FrostedMonet.backdrop(this),
+                        dm.widthPixels, dm.heightPixels);
             }
         } catch (Exception ignored) { }
         GradientDrawable bg = new GradientDrawable();

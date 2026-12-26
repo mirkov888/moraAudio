@@ -535,8 +535,13 @@ final class SettingsScreens {
                                 + "sistem dari wallpaper "
                                 + "(Android 12+; di bawahnya "
                                 + "pastel Mora)",
-                        "frostedMonet", false,
+                        "frostedMonet", true,
                         host::onFrostedMonetToggled);
+                valueRow(card, "Intensitas frosted",
+                        frostedIntensityLabel()
+                                + " · makin kuat makin tembus "
+                                + "wallpaper buram",
+                        this::chooseFrostedIntensity);
                 valueRow(card, "Kolom grid", String.valueOf(host.cols()),
                         () -> chooseInt("Kolom grid", new int[]{4, 5, 6}, host.cols(), v -> {
                             host.prefs().edit().putInt("cols", v).apply();
@@ -1610,6 +1615,39 @@ final class SettingsScreens {
                     if (settingsOpen && ("home".equals(settingsCategory)
                             || "glance".equals(settingsCategory))) {
                         showSettingsCategory(settingsCategory);
+                    }
+                });
+    }
+
+    String frostedIntensityLabel() {
+        switch (FrostedMonet.clampIntensity(host.prefs()
+                .getInt("frostedIntensity",
+                        FrostedMonet.INTENSITY_DEFAULT))) {
+            case 0: return "Ringan";
+            case 1: return "Sedang";
+            default: return "Kuat";
+        }
+    }
+
+    void chooseFrostedIntensity() {
+        String[] names = {"Ringan", "Sedang", "Kuat"};
+        int current = FrostedMonet.clampIntensity(host.prefs()
+                .getInt("frostedIntensity",
+                        FrostedMonet.INTENSITY_DEFAULT));
+        for (int i = 0; i < names.length; i++) {
+            if (i == current) names[i] += "  \u2713";
+        }
+        host.prettyMenu("Intensitas frosted",
+                "Kuat = wallpaper buram paling tembus "
+                        + "di permukaan glass",
+                names, new String[]{"\u25cb", "\u25d0",
+                        "\u25cf"}, which -> {
+                    host.prefs().edit().putInt(
+                            "frostedIntensity", which).apply();
+                    host.onFrostedMonetToggled();
+                    if (settingsOpen && "home".equals(
+                            settingsCategory)) {
+                        showSettingsCategory("home");
                     }
                 });
     }

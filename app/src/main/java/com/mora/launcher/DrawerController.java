@@ -982,7 +982,7 @@ final class DrawerController {
         @Override protected void onDraw(Canvas canvas) {
             FrostedMonet.Palette fp = host.frostedPalette();
             bgPaint.setColor(fp != null
-                    ? FrostedMonet.withAlpha(fp.surfaceBottom, 150)
+                    ? FrostedMonet.withAlpha(fp.tintBottom, 150)
                     : Color.argb(110, 10, 30, 36));
             int w = getWidth();
             int h = getHeight();
