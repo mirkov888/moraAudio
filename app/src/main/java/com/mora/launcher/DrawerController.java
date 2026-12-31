@@ -171,6 +171,7 @@ final class DrawerController {
     // T.3 hapus massal (v1.66): mode pilih banyak di drawer.
     // Pilihan per kunci identitas aplikasi, hanya selama drawer
     // terbuka; keluar mode/Back/tutup drawer membersihkannya.
+    private String suggestionsSignature = null;
     private boolean bulkMode = false;
     private final LinkedHashSet<String> bulkSelected =
             new LinkedHashSet<>();
@@ -669,9 +670,16 @@ final class DrawerController {
         int nativeScore = NativeCore.searchScore(label, e.pkg, q,
                 counts.getOrDefault(e.key, 0),
                 pinned.contains(e.key), dock.contains(e.key));
-        if (nativeScore != Integer.MIN_VALUE) return nativeScore;
+        boolean typo = host.pref("searchTypo", false);
+        if (nativeScore != Integer.MIN_VALUE) {
+            // v3.3: typo hanya jalur cadangan saat skor biasa
+            // tidak cocok; mati = perilaku lama persis.
+            if (nativeScore >= 0 || !typo) return nativeScore;
+            return CoreLogic.searchScoreFallback(label, e.pkg, e.key, q,
+                    counts, pinned, dock, true);
+        }
         return CoreLogic.searchScoreFallback(label, e.pkg, e.key, q,
-                counts, pinned, dock);
+                counts, pinned, dock, typo);
     }
 
     private static Set<String> hiddenPkgs(Set<String> hiddenKeys) {
@@ -686,7 +694,6 @@ final class DrawerController {
     /** Baris saran drawer: aplikasi tersering dulu, lalu pin/dock. */
     void refreshSuggestions() {
         if (suggestionsRow == null) return;
-        suggestionsRow.removeAllViews();
         Set<String> hidden = host.csvSet("hidden");
         List<MainActivity.AppEntry> picks = new ArrayList<>();
         Set<String> used = new HashSet<>();
@@ -716,6 +723,24 @@ final class DrawerController {
             picks.add(e);
             if (picks.size() >= 4) break;
         }
+        // v3.7: baris saran tidak dibuat ulang bila pilihan,
+        // badge, pilihan bulk, dan ukuran ikon sama. Ini jalur
+        // onResume/refreshHome yang dulu selalu removeAllViews.
+        StringBuilder sig = new StringBuilder();
+        for (MainActivity.AppEntry e : picks) {
+            sig.append(e.key).append(',');
+        }
+        sig.append('|').append(DotService.version())
+                .append('|').append(host.drawerIconDp())
+                .append('|').append(bulkMode)
+                .append('|').append(bulkSelected);
+        String nextSig = sig.toString();
+        if (nextSig.equals(suggestionsSignature)
+                && suggestionsRow.getChildCount() == picks.size()) {
+            return;
+        }
+        suggestionsSignature = nextSig;
+        suggestionsRow.removeAllViews();
         for (MainActivity.AppEntry e : picks) {
             suggestionsRow.addView(host.makeIconCell(e, host.drawerIconDp()),
                     new LinearLayout.LayoutParams(0,

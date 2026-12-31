@@ -100,35 +100,33 @@ final class GlanceMediaCard {
     private ImageView coverView;
     private TextView titleView, artistView;
     private ControlButton prevBtn, playBtn, nextBtn;
-    private WavyProgressView progressBar;
-    private View progressFill, progressSpacer;
-    private GradientDrawable progressFillBg;
+    private FlatProgressView progressBar;
 
-    /** Progress media Material 3 Expressive: garis
-     *  bergelombang tonal, bukan bar datar. Digambar
-     *  hanya saat fraksi berubah (tick 500ms), tanpa
-     *  alokasi per frame. */
-    private final class WavyProgressView extends View {
-        private final Paint wavePaint = new Paint(
+    /** Progress media lurus datar (v3.1): track rounded,
+     *  isian aksen, thumb lingkaran kecil. Tanpa gelombang,
+     *  tanpa alokasi per draw; hanya invalidate saat fraksi
+     *  berubah pada tick progres yang sudah ada. */
+    private final class FlatProgressView extends View {
+        private final Paint trackPaint = new Paint(
                 Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path wavePath =
-                new android.graphics.Path();
+        private final Paint fillPaint = new Paint(
+                Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF trackRect =
+                new android.graphics.RectF();
+        private final android.graphics.RectF fillRect =
+                new android.graphics.RectF();
         private float fraction = 0f;
-        // v3.0: metrik dp di-cache di onSizeChanged, onDraw
-        // tidak lagi host.dp()/sinus rapat 2px tiap tick.
-        private float ampPx, wavelengthPx, strokePx, dotPx;
+        private float trackHeightPx, thumbRadiusPx;
         @Override protected void onSizeChanged(int w, int h,
                 int ow, int oh) {
             super.onSizeChanged(w, h, ow, oh);
-            ampPx = Math.min(host.dp(3), h * 0.32f);
-            wavelengthPx = host.dp(18);
-            strokePx = host.dp(3);
-            dotPx = host.dp(3);
+            trackHeightPx = Math.min(host.dp(4), h);
+            thumbRadiusPx = Math.min(host.dp(6), h / 2f);
         }
-        WavyProgressView(android.content.Context c) {
+        FlatProgressView(android.content.Context c) {
             super(c);
-            wavePaint.setStyle(Paint.Style.STROKE);
-            wavePaint.setStrokeCap(Paint.Cap.ROUND);
+            trackPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setStyle(Paint.Style.FILL);
         }
         void setFraction(float f) {
             float next = Math.max(0f, Math.min(1f, f));
@@ -142,31 +140,24 @@ final class GlanceMediaCard {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
             float cy = h / 2f;
-            float amp = ampPx;
-            float wavelength = wavelengthPx;
+            float radius = trackHeightPx / 2f;
             FrostedMonet.Palette p = host.frostedPalette();
-            wavePaint.setStrokeWidth(strokePx);
-            wavePaint.setColor(p != null
+            trackPaint.setColor(p != null
                     ? FrostedMonet.withAlpha(p.text, 70)
                     : Color.argb(70, 255, 255, 255));
-            c.drawLine(0, cy, w, cy, wavePaint);
-            float end = w * fraction;
-            if (end <= 0) return;
-            wavePath.reset();
-            float step = Math.max(2f, wavelength / 12f);
-            for (float x = 0; x <= end; x += step) {
-                float y = cy + (float) Math.sin(
-                        x / wavelength * Math.PI * 2.0) * amp;
-                if (x == 0) wavePath.moveTo(x, y);
-                else wavePath.lineTo(x, y);
-            }
-            wavePath.lineTo(end, cy + (float) Math.sin(
-                    end / wavelength * Math.PI * 2.0) * amp);
-            wavePaint.setColor(host.mediaAccentColor());
-            c.drawPath(wavePath, wavePaint);
-            wavePaint.setStyle(Paint.Style.FILL);
-            c.drawCircle(end, cy, dotPx, wavePaint);
-            wavePaint.setStyle(Paint.Style.STROKE);
+            trackRect.set(0, cy - radius, w, cy + radius);
+            c.drawRoundRect(trackRect, radius, radius,
+                    trackPaint);
+            float thumbX = Math.max(thumbRadiusPx,
+                    Math.min(w - thumbRadiusPx,
+                            w * fraction));
+            fillPaint.setColor(host.mediaAccentColor());
+            fillRect.set(0, cy - radius, thumbX,
+                    cy + radius);
+            c.drawRoundRect(fillRect, radius, radius,
+                    fillPaint);
+            c.drawCircle(thumbX, cy, thumbRadiusPx,
+                    fillPaint);
         }
     }
     // Ekspansi v1.86: kontrol tambahan, hanya tampil saat
@@ -198,6 +189,8 @@ final class GlanceMediaCard {
     private boolean resumed = false;
     private boolean destroyed = false;
     private boolean progressScheduled = false;
+    private long lastProgressSecond = -1L;
+    private long lastDurationSecond = -1L;
 
     private MediaController controller;
     private boolean callbackRegistered = false;
@@ -368,10 +361,7 @@ final class GlanceMediaCard {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        progressBar = new WavyProgressView(a);
-        progressFill = null;
-        progressSpacer = null;
-        progressFillBg = null;
+        progressBar = new FlatProgressView(a);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, host.dp(12));
         barLp.topMargin = host.dp(10);
@@ -814,9 +804,7 @@ final class GlanceMediaCard {
                         Color.argb(200, 255, 255, 255));
             }
         }
-        if (progressFillBg != null) {
-            progressFillBg.setColor(host.mediaAccentColor());
-        }
+        if (progressBar != null) progressBar.invalidate();
         if (seekBar != null) {
             try {
                 seekBar.getProgressDrawable().setTint(
@@ -1433,8 +1421,18 @@ final class GlanceMediaCard {
         progressBar.setFraction(frac);
         if (expanded && seekBar != null && !seekDragging) {
             seekBar.setProgress(Math.round(frac * 1000f));
-            seekPosView.setText(formatTime(Math.max(0L, pos)));
-            seekDurView.setText(formatTime(durationMs));
+            // v3.7: ticker 500ms tidak lagi format+setText
+            // dua kali untuk detik yang sama.
+            long posSec = Math.max(0L, pos) / 1000L;
+            if (posSec != lastProgressSecond) {
+                lastProgressSecond = posSec;
+                seekPosView.setText(formatTime(Math.max(0L, pos)));
+            }
+            long durSec = durationMs / 1000L;
+            if (durSec != lastDurationSecond) {
+                lastDurationSecond = durSec;
+                seekDurView.setText(formatTime(durationMs));
+            }
         }
     }
 

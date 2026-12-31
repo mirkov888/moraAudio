@@ -1,3 +1,105 @@
+## v3.7
+- Performa saja, tampilan/fitur persis v3.6.
+  Frame pertama sesudah Home lebih ringan:
+  warm ikon drawer ditunda 250ms dan digabung,
+  badge/dock/saran hanya dibuat ulang bila
+  signature-nya berubah, DotService hanya
+  memberi tahu bila hitungan notifikasi berubah.
+- Bind sel lebih hemat: gaya font di-cache,
+  launchCounts tidak disalin tiap panggilan,
+  gaya badge dibaca sekali per bind, init font
+  tanpa monitor synchronized di jalur panas.
+- Progress media 500ms tidak format/setText
+  ulang untuk detik yang sama.
+- Tanpa pref/toggle baru, backup lama tetap
+  restore. Belum diuji di HP, 120fps tidak
+  diklaim tanpa frame meter.
+
+## v3.6
+- UI drag Remove/Uninstall (dan Cancel/Uninstall
+  drawer) dikembalikan seperti sebelum v3.4:
+  dua pill solid terpisah gap 10dp, teks 14sp,
+  padding 14x12dp, radius penuh, stroke putih
+  tipis, hover Remove teal/Uninstall merah
+  membesar 1.08x. Segmented bar, gradasi, dan
+  elevasi v3.4/v3.5 dihapus.
+- Bug potongan hitam pinggir kanan/kiri
+  diperbaiki: tanpa elevasi (shadow tidak lagi
+  terpotong parent), pembungkus zona diberi inset
+  hover 8dp + clip mati, margin disesuaikan
+  supaya posisi pill persis UI lama.
+- Folder tanpa +n tetap. Tanpa pref baru.
+  Belum diuji di HP.
+
+## v3.5
+- Bug potongan hitam di pinggir kanan/kiri bar
+  Remove/Uninstall (dan Cancel/Uninstall drawer)
+  diperbaiki: latar bar luar dihapus, tiap zona pill
+  berdiri sendiri radius pas 24dp, elevasi per zona,
+  hover membesar tidak terpotong. Perilaku drag,
+  warna hover, dan folder tanpa +n tetap.
+- Tanpa pref baru. Belum diuji di HP.
+
+## v3.4
+- Tombol drag Remove/Uninstall (dan Cancel/Uninstall
+  dari drawer) diperbagus: segmented bar frosted
+  gelap bergradasi + stroke + elevasi, zona tinggi
+  tetap 48dp, Remove netral gelap, Uninstall merah
+  gelap dengan teks merah muda, ikon monokrom tanpa
+  emoji berwarna. Hover tetap membesar ringan,
+  Remove hijau teal, Uninstall merah terang.
+- Angka +n sisa isi folder di preview folder
+  dihapus; badge notifikasi folder tetap.
+- Tanpa pref baru. Belum diuji di HP.
+
+## v3.3
+- Pencarian drawer pintar: toggle Pencarian typo
+  default mati di Settings > Search; nyala membuat
+  salah ketik 1-2 huruf tetap menemukan aplikasi
+  (whatxapp, whtasapp, telegarm) di bawah skor cocok
+  biasa. Kontak/file tetap hanya meminta izin saat
+  toggle sumbernya dinyalakan atau baris izin
+  diketuk. Smart Search konversi ditambah volume
+  liter/ml/galon, waktu detik/menit/jam/hari/minggu,
+  daya watt/kw/hp; beda jenis tetap ditolak.
+- Ikon adaptif/badge rapi: bentuk ikon ditambah
+  Squircle lembut dan Oval, semua bentuk digambar
+  dalam kotak sama dengan tepi halus seragam.
+  Badge angka lebih ringkas, gaya baru Angka kecil,
+  posisi drawer/beranda/dock/folder tidak menutupi
+  ikon dan dijepit ke sel. Preview folder mengikuti
+  radius bentuk ikon, slot kosong membulat bertepi,
+  isi lebih dari 4 diberi label +n di kanan bawah.
+- Cuaca tidak diketuk, ketuk jam membuka aplikasi
+  jam, progress media lurus, Dark biasa/Kaca Gelap,
+  drawer hitam, Kartu Pastel, smooth tetap.
+  Pref baru searchTypo ikut backup Java+Rust,
+  rentang iconShape 0..7 badgeStyle 0..3, backup
+  lama tetap restore. Belum diuji di HP.
+
+## v3.2
+- Ketuk widget jam (termasuk Kartu Pastel) membuka
+  aplikasi jam default sistem lewat intent standar
+  SHOW_ALARMS, dengan haptic ringan. Bila belum ada
+  default atau intent gagal, fallback mencari
+  aplikasi jam terpasang: satu langsung dibuka,
+  banyak ditawarkan pilihan, tidak ada diberi tahu
+  toast. Tekan lama widget jam tetap membuka
+  pengaturan launcher. Tampilan, progress media
+  lurus v3.1, Dark biasa/Kaca Gelap, drawer hitam,
+  dan smooth 120fps tidak berubah. Tanpa pref baru,
+  tanpa kerja latar. Belum diuji di HP.
+
+## v3.1
+- Progress bar kartu media dibuat lurus datar:
+  track rounded tipis, isian warna aksen, thumb
+  lingkaran kecil. Mode lengkung/bergelombang
+  dihapus langsung terlihat tanpa toggle baru.
+  Seek lagu, Dark biasa/Kaca Gelap v1.97, drawer
+  hitam, Kartu Pastel, menu simple, dan smooth
+  120fps v3.0 tidak berubah. Tanpa pref baru.
+  Belum diuji di HP.
+
 ## v3.0
 - Poles smooth 120fps tanpa merubah tampilan:
   Dark biasa/Kaca Gelap v1.97/Kartu Pastel/drawer

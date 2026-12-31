@@ -937,6 +937,13 @@ final class SettingsScreens {
                         "smartSearch", true, () -> {
                             host.markFilterDirty(); host.applyFilter();
                         });
+                toggleRow(card, "Pencarian typo",
+                        "Salah ketik 1-2 huruf tetap menemukan "
+                                + "aplikasi, misalnya whatxapp; "
+                                + "default mati",
+                        "searchTypo", false, () -> {
+                            host.markFilterDirty(); host.applyFilter();
+                        });
                 toggleRow(card, "Web suggestions",
                         "Saran pencarian web di drawer (DuckDuckGo)",
                         "webSuggestions", true, null);
@@ -967,7 +974,7 @@ final class SettingsScreens {
                             }
                         });
                 toggleRow(card, "Cari kontak",
-                        "Kontak ikut muncul saat mencari di drawer",
+                        "Kontak ikut muncul; izin diminta hanya saat toggle ini dinyalakan",
                         "searchContacts", true, () -> {
                             if (host.pref("searchContacts", true)
                                     && !host.hasPerm(
@@ -976,7 +983,7 @@ final class SettingsScreens {
                             }
                         });
                 toggleRow(card, "Cari file",
-                        "Foto, video, audio & unduhan ikut dicari",
+                        "Foto, video, audio & unduhan ikut dicari; izin hanya saat toggle ini dinyalakan",
                         "searchFiles", true, () -> {
                             if (host.pref("searchFiles", true)
                                     && !host.hasPerm(Manifest.permission
@@ -2043,7 +2050,7 @@ final class SettingsScreens {
     }
 
     void chooseBadgeStyle() {
-        String[] names = {"Angka", "Titik saja", "Mati"};
+        String[] names = {"Angka", "Titik saja", "Mati", "Angka kecil"};
         String[] labels = new String[names.length];
         for (int i = 0; i < names.length; i++) {
             labels[i] = names[i] + (i == host.badgeStyle() ? "  ✓" : "");
@@ -2114,7 +2121,8 @@ final class SettingsScreens {
 
     void chooseIconShape() {
         String[] names = {"Bulat", "Squircle", "Kotak membulat",
-                "Tetes", "Segi enam", "Kotak"};
+                "Tetes", "Segi enam", "Kotak", "Squircle lembut",
+                "Oval"};
         String[] labels = new String[names.length];
         for (int i = 0; i < names.length; i++) {
             labels[i] = names[i] + (i == host.iconShape() ? "  ✓" : "");

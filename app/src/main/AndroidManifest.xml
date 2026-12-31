@@ -40,6 +40,14 @@
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
+        <!-- Ketuk widget jam membuka aplikasi jam default sistem
+             (v3.2); fallback mencari aplikasi jam terpasang. -->
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
         <!-- Pintasan halaman Settings sistem di pencarian drawer
              (Fase 3.1) + buka event kalender. -->
         <intent>

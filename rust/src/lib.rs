@@ -611,6 +611,8 @@ const BACKUP_KEYS: &[(&str, char)] = &[
     ("glassStyleV28", 'b'),
     ("glassStyleV29", 'b'),
     ("materialTheme", 'i'),
+    // v3.3 pencarian typo drawer, default mati.
+    ("searchTypo", 'b'),
 ];
 
 fn clamp_backup_int(key: &str, v: i64) -> i64 {
@@ -620,8 +622,8 @@ fn clamp_backup_int(key: &str, v: i64) -> i64 {
         "dockMax" => Some((1, 8)),
         "longPressMs" => Some((200, 2000)),
         "clockStyle" => Some((0, 8)),
-        "iconShape" => Some((0, 5)),
-        "badgeStyle" => Some((0, 2)),
+        "iconShape" => Some((0, 7)),
+        "badgeStyle" => Some((0, 3)),
         "wallpaperBlurMode" => Some((0, 2)),
         "wallpaperBlurRadius" => Some((0, 100)),
         "drawerScrubberSide" => Some((0, 1)),
@@ -1350,8 +1352,8 @@ mod tests {
         let v135 = "# Mora Launcher backup\niconShape=i:99\nbadgeStyle=i:9\nlockDesktop=b:true\ndrawerTabs=b:true\ndrawerLabels=b:true\ngesturePinchInAction=s:settings\ngestureTwoDownAction=s:notifications\nambientAccent=b:true\nsmartBubbles=b:true\nsmartCalc=b:false\n";
         let out135 = validate_backup(v135);
         assert!(out135.starts_with("OK\n"), "{}", out135);
-        assert!(out135.contains("iconShape=i:5"), "{}", out135);
-        assert!(out135.contains("badgeStyle=i:2"), "{}", out135);
+        assert!(out135.contains("iconShape=i:7"), "{}", out135);
+        assert!(out135.contains("badgeStyle=i:3"), "{}", out135);
         assert!(validate_backup(
             "# Mora Launcher backup\ngesturePinchInAction=s:evil\n")
             .starts_with("ERR:"));
@@ -1724,6 +1726,21 @@ mod tests {
             "# Mora Launcher backup\nglanceMedia=i:1\n")
             .starts_with("ERR:"));
         // Backup lama tanpa kunci ini tetap diterima.
+        assert!(validate_backup(
+            "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
+    }
+
+    #[test]
+    fn search_typo_backup_v33() {
+        let out = validate_backup(
+            "# Mora Launcher backup\nsearchTypo=b:true\niconShape=i:7\nbadgeStyle=i:3\n");
+        assert!(out.contains("searchTypo=b:true"), "{}", out);
+        assert!(out.contains("iconShape=i:7"), "{}", out);
+        assert!(out.contains("badgeStyle=i:3"), "{}", out);
+        assert!(validate_backup(
+            "# Mora Launcher backup\nsearchTypo=i:1\n")
+            .starts_with("ERR:"));
+        // Backup lama tanpa kunci v3.3 tetap diterima.
         assert!(validate_backup(
             "# Mora Launcher backup\ncols=i:5\n").starts_with("OK\n"));
     }

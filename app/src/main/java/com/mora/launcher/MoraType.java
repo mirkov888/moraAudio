@@ -35,7 +35,16 @@ final class MoraType {
     }
 
     /** Muat SF Pro sekali dari asset; gagal = null. */
-    static synchronized void init(Context ctx) {
+    static void init(Context ctx) {
+        // v3.7: jalur panas bind sel tidak masuk monitor
+        // synchronized tiap panggilan sesudah font dicoba.
+        if (sfTried || ctx == null) return;
+        synchronized (MoraType.class) {
+            initLocked(ctx);
+        }
+    }
+
+    private static void initLocked(Context ctx) {
         if (sfTried || ctx == null) return;
         sfTried = true;
         try {

@@ -366,6 +366,23 @@ public class MainActivity extends Activity
             new java.util.HashMap<>();
     private String launchCountsRaw = null;
     private java.util.Map<String, Integer> launchCountsVal = null;
+    // v3.7: signature permukaan yang sudah terpasang. Resume
+    // berulang (Home dari aplikasi lain) tidak lagi membuat
+    // ulang sel dock/saran/badge bila tidak ada yang berubah.
+    private String dockSignature = null;
+    private int badgeSignature = Integer.MIN_VALUE;
+    private int cachedFontStyle = -1;
+    private boolean iconWarmScheduled = false;
+    private final Runnable iconWarmRunnable = () -> {
+        iconWarmScheduled = false;
+        if (!activityResumed || allApps.isEmpty()
+                || drawerController.isOpen()) return;
+        int warm = Math.min(40, allApps.size());
+        for (int i = 0; i < warm; i++) {
+            AppEntry e = allApps.get(i);
+            if (iconCache.get(e.key) == null) iconFor(e);
+        }
+    };
     private final int[] touchLoc = new int[2];
     private long topCellEventTime = -1L;
     private float topCellX, topCellY;
@@ -1575,8 +1592,15 @@ public class MainActivity extends Activity
     /** v2.2 gaya font: 0 SF Pro user (default),
      *  1 Sistem Bersih, 2 Lama. Pref ikut backup. */
     int fontStyle() {
-        MoraType.init(this);
-        return MoraType.clampStyle(prefs.getInt("fontStyle", 0));
+        // v3.7: bind sel drawer/beranda memanggil ini berulang;
+        // nilai hanya berubah lewat Settings/restore, keduanya
+        // mengosongkan cache ini.
+        if (cachedFontStyle < 0) {
+            MoraType.init(this);
+            cachedFontStyle = MoraType.clampStyle(
+                    prefs.getInt("fontStyle", 0));
+        }
+        return cachedFontStyle;
     }
 
     private TextView makeText(String s, float sp, int color, boolean bold) {
@@ -1628,7 +1652,23 @@ public class MainActivity extends Activity
         // lama; style lain hanya mengganti isi container ini.
         clockContainer = new LinearLayout(this);
         clockContainer.setOrientation(LinearLayout.VERTICAL);
-        clockContainer.setContentDescription("Jam dan tanggal");
+        clockContainer.setContentDescription("Jam dan tanggal. "
+                + "Ketuk untuk membuka aplikasi jam. "
+                + "Tekan lama untuk pengaturan launcher.");
+        // v3.2: seluruh area widget jam (termasuk Kartu Pastel)
+        // diketuk membuka aplikasi jam default sistem; tekan lama
+        // tetap pengaturan launcher. Listener di container bertahan
+        // saat style jam dibangun ulang, tampilan tidak berubah.
+        clockContainer.setClickable(true);
+        clockContainer.setFocusable(true);
+        clockContainer.setOnClickListener(v ->
+                ClockAppLauncher.open(this, v));
+        clockContainer.setOnLongClickListener(v -> {
+            v.performHapticFeedback(
+                    android.view.HapticFeedbackConstants.LONG_PRESS);
+            settingsScreens.openSettings();
+            return true;
+        });
         home.addView(clockContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2365,6 +2405,8 @@ public class MainActivity extends Activity
      *  dock, canvas, Statistik supaya tipografi baru
      *  langsung terlihat tanpa restart launcher. */
     @Override public void onFontStyleChanged() {
+        cachedFontStyle = -1;
+        dockSignature = null;
         appliedClockStyle = -1;
         applyClockStyle();
         applyFrostedMonetCards(true);
@@ -4754,7 +4796,10 @@ public class MainActivity extends Activity
         if (raw == null) raw = "";
         synchronized (csvCacheVal) {
             if (raw.equals(launchCountsRaw) && launchCountsVal != null) {
-                return new java.util.HashMap<>(launchCountsVal);
+                // v3.7: pemanggil hanya membaca; salinan HashMap
+                // per panggilan di jalur filter/dock dibuang.
+                // recordLaunchNow menyalin sendiri sebelum mutasi.
+                return launchCountsVal;
             }
         }
         java.util.Map<String, Integer> map = new java.util.HashMap<>();
@@ -4770,9 +4815,10 @@ public class MainActivity extends Activity
         }
         synchronized (csvCacheVal) {
             launchCountsRaw = raw;
-            launchCountsVal = new java.util.HashMap<>(map);
+            launchCountsVal = java.util.Collections
+                    .unmodifiableMap(map);
         }
-        return map;
+        return launchCountsVal;
     }
     private final java.util.Map<String, Integer>
             pendingLaunchRecords = new java.util.LinkedHashMap<>();
@@ -4831,7 +4877,8 @@ public class MainActivity extends Activity
                     System.currentTimeMillis());
         }
         drawerController.markDirty();
-        java.util.Map<String, Integer> map = launchCounts();
+        java.util.Map<String, Integer> map =
+                new java.util.HashMap<>(launchCounts());
         Integer cur = map.get(key);
         map.put(key, (cur == null ? 0 : cur) + 1);
         StringBuilder sb = new StringBuilder();
@@ -6452,7 +6499,9 @@ public class MainActivity extends Activity
         int box = dpInternal(homeIconDp());
         wrap.setBackground(surfaceBgPx(
                 Color.argb(150, 24, 52, 58),
-                Math.max(dpInternal(14), box * 0.30f),
+                Math.max(dpInternal(10), box
+                        * SmartDrawerV33.folderCornerFraction(
+                                currentIconShape())),
                 Color.argb(110, 255, 255, 255)));
         wrap.setClipToOutline(true);
         // Geometri eksak piksel: padding + 2 ikon + celah = box.
@@ -6486,8 +6535,12 @@ public class MainActivity extends Activity
                     iv.setImageBitmap(iconFor(inside.get(idx)));
                 } else {
                     GradientDrawable empty = new GradientDrawable();
-                    empty.setShape(GradientDrawable.OVAL);
-                    empty.setColor(Color.argb(55, 255, 255, 255));
+                    empty.setCornerRadius(miniIcon
+                            * SmartDrawerV33.folderCornerFraction(
+                                    currentIconShape()));
+                    empty.setColor(Color.argb(45, 255, 255, 255));
+                    empty.setStroke(Math.max(1, dpInternal(1)),
+                            Color.argb(70, 255, 255, 255));
                     iv.setBackground(empty);
                 }
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
@@ -6511,10 +6564,12 @@ public class MainActivity extends Activity
             }
         }
         if (badge > 0) {
-            TextView dot = makeText(currentBadgeStyle() == 1 ? ""
-                            : badge > 99 ? "99+" : String.valueOf(badge),
-                    10, Color.rgb(30, 41, 59), true);
-            dot.setMinWidth(dpInternal(currentBadgeStyle() == 1 ? 14 : 19));
+            TextView dot = makeText(SmartDrawerV33.badgeLabel(
+                            badge, currentBadgeStyle()),
+                    currentBadgeStyle() == 3 ? 9 : 10,
+                    Color.rgb(30, 41, 59), true);
+            dot.setMinWidth(dpInternal(SmartDrawerV33
+                    .badgeMinWidthDp(currentBadgeStyle())));
             dot.setShadowLayer(0, 0, 0, 0);
             dot.setGravity(Gravity.CENTER);
             dot.setPadding(dpInternal(4), 0, dpInternal(4), 0);
@@ -6524,8 +6579,12 @@ public class MainActivity extends Activity
             dg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
             dot.setBackground(dg);
             FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(19));
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dpInternal(SmartDrawerV33.badgeHeightDp(
+                            currentBadgeStyle())));
             dlp.gravity = Gravity.TOP | Gravity.END;
+            dlp.topMargin = dpInternal(1);
+            dlp.rightMargin = dpInternal(1);
             wrap.addView(dot, dlp);
         }
         if (prefInternal("iconGestureDot", true)
@@ -7202,11 +7261,30 @@ public class MainActivity extends Activity
         t.setGravity(Gravity.CENTER);
         t.setBackground(surfaceBg(Color.argb(225, 43, 47, 49),
                 999, Color.argb(90, 255, 255, 255)));
-        t.setPadding(dpInternal(14), dpInternal(12), dpInternal(14), dpInternal(12));
+        t.setPadding(dpInternal(14), dpInternal(12),
+                dpInternal(14), dpInternal(12));
+        // UI lama tanpa elevasi: shadow elevasi v3.4/v3.5
+        // terpotong batas parent dan terlihat sebagai
+        // potongan hitam di pinggir kanan/kiri pill.
+        t.setElevation(0);
         return t;
     }
 
-    private void styleDragZone(TextView zone, boolean hot, boolean danger) {
+    /** Pembungkus zona transparan dengan inset hover.
+     *  Padding memberi ruang pill membesar 1.08x tanpa
+     *  terpotong; margin layout dikurangi sebesar padding
+     *  supaya posisi pill persis UI lama. */
+    private void styleDragZonesBar(LinearLayout zones) {
+        int inset = dpInternal(8);
+        zones.setPadding(inset, inset, inset, inset);
+        zones.setBackground(null);
+        zones.setElevation(0);
+        zones.setClipChildren(false);
+        zones.setClipToPadding(false);
+    }
+
+    private void styleDragZone(TextView zone, boolean hot,
+            boolean danger) {
         GradientDrawable bg = new GradientDrawable();
         FrostedMonet.Palette mp = materialPalette();
         bg.setColor(hot ? (danger ? Color.rgb(198, 40, 40)
@@ -7217,9 +7295,12 @@ public class MainActivity extends Activity
                 : mp != null ? mp.onPrimaryContainer
                 : frostedText());
         bg.setCornerRadius(dpInternal(999));
-        bg.setStroke(dpInternal(1), Color.argb(hot ? 200 : 90, 255, 255, 255));
+        bg.setStroke(dpInternal(1), Color.argb(
+                hot ? 200 : 90, 255, 255, 255));
         zone.setBackground(bg);
-        zone.animate().scaleX(hot ? 1.08f : 1f).scaleY(hot ? 1.08f : 1f)
+        zone.setElevation(0);
+        zone.animate().scaleX(hot ? 1.08f : 1f)
+                .scaleY(hot ? 1.08f : 1f)
                 .setDuration(130)
                 .setInterpolator(INTERP_STD)
                 .start();
@@ -7235,6 +7316,8 @@ public class MainActivity extends Activity
         if (rootView == null || dragOverlay != null) return;
         dragHoverZone = 0;
         dragOverlay = new FrameLayout(this);
+        dragOverlay.setClipChildren(false);
+        dragOverlay.setClipToPadding(false);
         dragOverlay.setAlpha(0f);
         if (homeCanvas != null) {
             int[] loc = new int[2];
@@ -7254,6 +7337,7 @@ public class MainActivity extends Activity
         LinearLayout zones = new LinearLayout(this);
         zones.setOrientation(LinearLayout.HORIZONTAL);
         zones.setGravity(Gravity.CENTER);
+        styleDragZonesBar(zones);
         dragRemoveZone = dragZone("✕  Remove");
         LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -7270,9 +7354,9 @@ public class MainActivity extends Activity
         FrameLayout.LayoutParams zonesLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        zonesLp.leftMargin = dpInternal(18);
-        zonesLp.rightMargin = dpInternal(18);
-        zonesLp.topMargin = statusInset + dpInternal(14);
+        zonesLp.leftMargin = dpInternal(10);
+        zonesLp.rightMargin = dpInternal(10);
+        zonesLp.topMargin = statusInset + dpInternal(6);
         dragOverlay.addView(zones, zonesLp);
         zones.setTranslationY(-dpInternal(18));
         zones.animate().translationY(0f).setDuration(220)
@@ -7634,11 +7718,35 @@ public class MainActivity extends Activity
                 installed);
     }
 
+    private String dockSignatureNow(List<String> tokens) {
+        StringBuilder sb = new StringBuilder();
+        for (String t : tokens) sb.append(t).append(',');
+        sb.append('|').append(iconGen)
+                .append('|').append(homeIconDp())
+                .append('|').append(showLabelsInternal())
+                .append('|').append(fontStyle())
+                .append('|').append(prefInternal("dockRing", true));
+        return sb.toString();
+    }
+
+    /** v3.7: resume tanpa perubahan dock tidak membuat ulang sel. */
+    private void refreshDockViewsIfChanged() {
+        if (dockRow == null) return;
+        List<String> tokens = effectiveDockPkgs();
+        if (dockSignatureNow(tokens).equals(dockSignature)
+                && dockRow.getChildCount() > 0) return;
+        refreshDockViews(tokens);
+    }
+
     private void refreshDockViews() {
         if (dockRow == null) return;
+        refreshDockViews(effectiveDockPkgs());
+    }
+
+    private void refreshDockViews(List<String> tokens) {
+        dockSignature = dockSignatureNow(tokens);
         dockRow.removeAllViews();
         // Urutan campuran aplikasi + folder dipertahankan (Fase 2.3).
-        List<String> tokens = effectiveDockPkgs();
         java.util.Map<String, AppEntry> byKey = new java.util.HashMap<>();
         for (AppEntry e : entriesFor(new LinkedHashSet<>(tokens))) {
             byKey.put(e.key, e);
@@ -7683,8 +7791,18 @@ public class MainActivity extends Activity
         refreshHomeViews();
     }
 
+    private int badgeSignatureNow() {
+        int sig = DotService.version();
+        sig = sig * 31 + currentBadgeStyle();
+        sig = sig * 31 + (prefInternal("dots", true) ? 1 : 0);
+        sig = sig * 31 + (hiddenLockEnabled() ? 1 : 0);
+        sig = sig * 31 + iconGen;
+        return sig;
+    }
+
     /** Update badge/ring saja, tanpa rebuild dock/saran (120fps). */
     private void refreshBadgeViews() {
+        badgeSignature = badgeSignatureNow();
         if (drawerController.isOpen()) {
             // Invalidate sel terlihat saja: notifyDataSetChanged saat
             // scroll drawer = rebind semua sel = jank.
@@ -7696,9 +7814,8 @@ public class MainActivity extends Activity
                         if (ic.entry != null) {
                             ic.badgeCount = badgeCountFor(ic.entry.pkg);
                             ic.badgeStyle = currentBadgeStyle();
-                            ic.badgeLabel = ic.badgeStyle == 1 ? ""
-                                    : ic.badgeCount > 99 ? "99+"
-                                    : String.valueOf(ic.badgeCount);
+                            ic.badgeLabel = SmartDrawerV33.badgeLabel(
+                                    ic.badgeCount, ic.badgeStyle);
                             ic.computeDrawMetrics();
                         }
                     }
@@ -7873,7 +7990,7 @@ public class MainActivity extends Activity
 
     /** 0 angka, 1 titik saja, 2 mati (toggle dots tetap master). */
     private int currentBadgeStyle() {
-        return Math.max(0, Math.min(2, prefs.getInt("badgeStyle", 0)));
+        return Math.max(0, Math.min(3, prefs.getInt("badgeStyle", 0)));
     }
 
     private int badgeCountFor(String pkg) {
@@ -7921,12 +8038,13 @@ public class MainActivity extends Activity
 
     private String currentBadgeStyleName() {
         return currentBadgeStyle() == 1 ? "Titik saja"
-                : currentBadgeStyle() == 2 ? "Mati" : "Angka";
+                : currentBadgeStyle() == 2 ? "Mati"
+                : currentBadgeStyle() == 3 ? "Angka kecil" : "Angka";
     }
 
 
     private int currentIconShape() {
-        return Math.max(0, Math.min(5, prefs.getInt("iconShape", 0)));
+        return Math.max(0, Math.min(7, prefs.getInt("iconShape", 0)));
     }
 
     private String currentIconShapeName() {
@@ -7936,6 +8054,8 @@ public class MainActivity extends Activity
             case 3: return "Tetes";
             case 4: return "Segi enam";
             case 5: return "Kotak";
+            case 6: return "Squircle lembut";
+            case 7: return "Oval";
             default: return "Bulat";
         }
     }
@@ -7983,6 +8103,23 @@ public class MainActivity extends Activity
                 path.addRoundRect(new RectF(0, 0, size, size),
                         size * 0.07f, size * 0.07f, Path.Direction.CW);
                 break;
+            case 6: { // squircle lembut: superellipse lebih bulat
+                for (int i = 0; i <= 72; i++) {
+                    double a = Math.PI * 2.0 * i / 72.0;
+                    double c = Math.cos(a), sn = Math.sin(a);
+                    float x = r + (float) (r * Math.signum(c)
+                            * Math.pow(Math.abs(c), 0.72));
+                    float y = r + (float) (r * Math.signum(sn)
+                            * Math.pow(Math.abs(sn), 0.72));
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+                break;
+            }
+            case 7: // oval vertikal lembut, tetap dalam kotak ikon
+                path.addOval(new RectF(size * 0.06f, 0,
+                        size * 0.94f, size), Path.Direction.CW);
+                break;
             default:
                 path.addCircle(r, r, r, Path.Direction.CW);
                 break;
@@ -7994,19 +8131,28 @@ public class MainActivity extends Activity
      *  Sumber dibesarkan sedikit supaya sudut bentuk terisi penuh. */
     private Bitmap shapedIcon(Bitmap src) {
         int shape = currentIconShape();
-        if (src == null || shape == 0) return src;
+        if (src == null) return src;
         int size = 168;
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(out);
-        canvas.clipPath(iconShapePath(shape, size));
+        Path clip = iconShapePath(shape, size);
+        canvas.clipPath(clip);
         Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
         bg.setColor(Color.rgb(40, 56, 60));
         canvas.drawRect(0, 0, size, size, bg);
-        float inset = -size * 0.09f;
+        // v3.3 ikon adaptif seragam: semua bentuk, termasuk
+        // bulat, digambar dalam kotak sama dengan tepi halus
+        // sama; sumber tidak lagi dibesarkan berlebihan.
+        float inset = shape == 0 ? 0f : -size * 0.06f;
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
                 | Paint.FILTER_BITMAP_FLAG);
         canvas.drawBitmap(src, null,
                 new RectF(inset, inset, size - inset, size - inset), paint);
+        Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        edge.setStyle(Paint.Style.STROKE);
+        edge.setStrokeWidth(2f);
+        edge.setColor(Color.argb(70, 255, 255, 255));
+        canvas.drawPath(clip, edge);
         return out;
     }
 
@@ -8347,18 +8493,21 @@ public class MainActivity extends Activity
         }
 
         private void computeDrawMetrics() {
+            int style = fontStyle();
             if (badgeCount > 0) {
-                dotPaint.setTypeface(MoraType.labelTypeface(fontStyle(), true));
-                dotPaint.setFakeBoldText(fontStyle() == MoraType.SF);
+                dotPaint.setTextSize(dpInternal(
+                        badgeStyle == 3 ? 9 : 11));
+                dotPaint.setTypeface(MoraType.labelTypeface(style, true));
+                dotPaint.setFakeBoldText(style == MoraType.SF);
                 badgeTextW = dotPaint.measureText(badgeLabel);
-                badgeH = dpInternal(badgeStyle == 1 ? 14 : 20);
+                badgeH = dpInternal(SmartDrawerV33.badgeHeightDp(badgeStyle));
                 badgeW = Math.max(badgeH, badgeTextW + dp10);
                 dotPaint.getFontMetrics(fm);
                 badgeBaselineOff2 = -(fm.ascent + fm.descent) / 2f;
             }
             if (showDrawerLabel && entry != null
                     && entry.label != null && getWidth() > 0) {
-                dotPaint.setTypeface(MoraType.labelTypeface(fontStyle(), false));
+                dotPaint.setTypeface(MoraType.labelTypeface(style, false));
                 dotPaint.setFakeBoldText(false);
                 drawLabelWidth = getWidth();
                 float maxW = Math.max(dpInternal(40),
@@ -8389,9 +8538,8 @@ public class MainActivity extends Activity
             iconSizeDp = sizeDp;
             badgeCount = badgeCountFor(e.pkg);
             badgeStyle = currentBadgeStyle();
-            badgeLabel = badgeStyle == 1 ? ""
-                    : badgeCount > 99 ? "99+"
-                    : String.valueOf(badgeCount);
+            badgeLabel = SmartDrawerV33.badgeLabel(
+                    badgeCount, badgeStyle);
             drawLabel = null;
             drawLabelWidth = -1;
             badgeColor = pastelFor(e.pkg);
@@ -8506,8 +8654,9 @@ public class MainActivity extends Activity
                 // Badge angka seperti Lawnchair, di semua aplikasi.
                 dotPaint.setColor(Color.rgb(30, 41, 59));
                 dotPaint.setTypeface(Typeface.DEFAULT_BOLD);
-                float right = left + size + dp4;
-                float badgeTop = top - dp2;
+                float right = Math.min(getWidth() - dp2,
+                        left + size + dp6);
+                float badgeTop = Math.max(dp2, top - dp4);
                 badgeRect.set(right - badgeW, badgeTop,
                         right, badgeTop + badgeH);
                 dotStroke.setColor(Color.rgb(19, 47, 53));
@@ -8575,6 +8724,7 @@ public class MainActivity extends Activity
         h.dot = new TextView(this);
         h.dot.setTextColor(Color.rgb(30, 41, 59));
         h.dot.setTextSize(10);
+        h.dot.setIncludeFontPadding(false);
         h.dot.setTypeface(Typeface.DEFAULT_BOLD);
         h.dot.setGravity(Gravity.CENTER);
         h.dot.setPadding(dpInternal(4), 0, dpInternal(4), 0);
@@ -8584,8 +8734,10 @@ public class MainActivity extends Activity
         dg.setStroke(dpInternal(2), Color.rgb(19, 47, 53));
         h.dot.setBackground(dg);
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(19));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dpInternal(18));
         dlp.gravity = Gravity.TOP | Gravity.END;
+        dlp.topMargin = dpInternal(1);
+        dlp.rightMargin = dpInternal(1);
         iconWrap.addView(h.dot, dlp);
         // Titik halus penanda gestur per ikon (Fase 2.4), hanya
         // sel beranda/dock; bisa dimatikan di Settings > Gestures.
@@ -8670,9 +8822,20 @@ public class MainActivity extends Activity
                 ? View.VISIBLE : View.GONE);
         int count = badgeCountFor(e.pkg);
         if (count > 0) {
-            h.dot.setText(currentBadgeStyle() == 1 ? ""
-                    : count > 99 ? "99+" : String.valueOf(count));
-            h.dot.setMinWidth(dpInternal(currentBadgeStyle() == 1 ? 14 : 19));
+            // v3.7: satu baca gaya badge per bind, bukan lima.
+            int badgeStyle = currentBadgeStyle();
+            h.dot.setText(SmartDrawerV33.badgeLabel(
+                    count, badgeStyle));
+            h.dot.setTextSize(badgeStyle == 3 ? 9 : 10);
+            h.dot.setMinWidth(dpInternal(SmartDrawerV33
+                    .badgeMinWidthDp(badgeStyle)));
+            ViewGroup.LayoutParams dotLp = h.dot.getLayoutParams();
+            int dotH = dpInternal(SmartDrawerV33.badgeHeightDp(
+                    badgeStyle));
+            if (dotLp.height != dotH) {
+                dotLp.height = dotH;
+                h.dot.setLayoutParams(dotLp);
+            }
             h.dot.setVisibility(View.VISIBLE);
         } else {
             h.dot.setVisibility(View.GONE);
@@ -10924,6 +11087,8 @@ public class MainActivity extends Activity
         drawerController.hideKeyboard();
 
         externalDragOverlay = new FrameLayout(this);
+        externalDragOverlay.setClipChildren(false);
+        externalDragOverlay.setClipToPadding(false);
         externalDragOverlay.setAlpha(0f);
         // Outline workspace preview ala video.
         View workspace = new View(this);
@@ -10955,6 +11120,7 @@ public class MainActivity extends Activity
         LinearLayout zones = new LinearLayout(this);
         zones.setOrientation(LinearLayout.HORIZONTAL);
         zones.setGravity(Gravity.CENTER);
+        styleDragZonesBar(zones);
         externalCancelZone = dragZone("✕  Cancel");
         externalUninstallZone = dragZone("🗑  Uninstall");
         LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
@@ -10966,9 +11132,9 @@ public class MainActivity extends Activity
         FrameLayout.LayoutParams zonesLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        zonesLp.leftMargin = dpInternal(18);
-        zonesLp.rightMargin = dpInternal(18);
-        zonesLp.topMargin = statusInset + dpInternal(14);
+        zonesLp.leftMargin = dpInternal(10);
+        zonesLp.rightMargin = dpInternal(10);
+        zonesLp.topMargin = statusInset + dpInternal(6);
         externalDragOverlay.addView(zones, zonesLp);
         zones.setTranslationY(-dpInternal(18));
         zones.animate().translationY(0f).setDuration(210)
@@ -11750,6 +11916,9 @@ public class MainActivity extends Activity
     }
 
     private void onBackupRestoredInternal(boolean showSettings) {
+        cachedFontStyle = -1;
+        dockSignature = null;
+        badgeSignature = Integer.MIN_VALUE;
         // Restore bisa mengubah toggle kartu lanjutan Statistik.
         invalidateStatsPageIfToggleChanged();
         // Restore bisa mengubah toggle kartu media At a Glance.
@@ -12251,12 +12420,14 @@ public class MainActivity extends Activity
     }
     @Override public LinearLayout webSearchBar() { return webSearchBar; }
     @Override public boolean hitsHomeChrome(MotionEvent ev) {
-        // Glance/search pill/titik halaman punya klik sendiri:
-        // tekan lama di atasnya jangan juga membuka menu beranda.
+        // Widget jam/glance/search pill/titik halaman punya klik
+        // sendiri: tekan lama di atasnya jangan juga membuka menu
+        // beranda (widget jam tekan lama = pengaturan launcher).
         int[] loc = touchLoc;
-        for (int ci = 0; ci < 3; ci++) {
-            View v = ci == 0 ? glanceView
-                    : ci == 1 ? homeSearchPill : pageDots;
+        for (int ci = 0; ci < 4; ci++) {
+            View v = ci == 0 ? clockContainer
+                    : ci == 1 ? glanceView
+                    : ci == 2 ? homeSearchPill : pageDots;
             if (v == null || v.getVisibility() != View.VISIBLE) {
                 continue;
             }
@@ -12434,6 +12605,8 @@ public class MainActivity extends Activity
             gestureController.cancelLongPress();
         }
         handler.removeCallbacks(tickRunnable);
+        handler.removeCallbacks(iconWarmRunnable);
+        iconWarmScheduled = false;
         // v1.91: Statistik tidak membaca /proc+sysfs tiap detik
         // saat launcher background/layar mati.
         handler.removeCallbacks(statsRunnable);
@@ -12497,15 +12670,19 @@ public class MainActivity extends Activity
             handler.postDelayed(statsRunnable, 1000);
         }
         if (!allApps.isEmpty() && !drawerController.isOpen()) {
-            // v1.92: hangatkan ikon drawer pertama di background
-            // segera sesudah kembali dari aplikasi lain, sebelum
-            // user membuka drawer. iconFor dedupe pending dan
-            // langsung kembali bila ikon masih di cache.
-            int warm = Math.min(40, allApps.size());
-            for (int i = 0; i < warm; i++) iconFor(allApps.get(i));
-            refreshBadgeViews();
+            // v3.7: frame pertama sesudah Home tidak berebut
+            // dengan warm ikon/badge/dock/saran. Warm ikon
+            // ditunda 250ms dan digabung; badge/dock/saran
+            // hanya disentuh bila signature-nya berubah.
+            if (!iconWarmScheduled) {
+                iconWarmScheduled = true;
+                handler.postDelayed(iconWarmRunnable, 250L);
+            }
+            if (badgeSignatureNow() != badgeSignature) {
+                refreshBadgeViews();
+            }
             if (prefInternal("dockAuto", true)) {
-                refreshDockViews();
+                refreshDockViewsIfChanged();
                 drawerController.refreshSuggestions();
             }
         }

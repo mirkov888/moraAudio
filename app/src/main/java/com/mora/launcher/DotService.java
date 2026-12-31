@@ -17,6 +17,12 @@ import java.util.Map;
 public class DotService extends NotificationListenerService {
     static final Map<String, Integer> COUNTS = new HashMap<>();
     static volatile Runnable listener;
+    // v3.7: versi naik hanya bila hitungan benar-benar berubah.
+    // Listener/resume tidak lagi rebind badge untuk notifikasi
+    // yang hasil hitungannya sama (update ongoing/group).
+    private static volatile int version = 0;
+
+    static int version() { return version; }
 
     private void refresh() {
         try {
@@ -37,10 +43,13 @@ public class DotService extends NotificationListenerService {
                 }
             }
             synchronized (COUNTS) {
+                if (COUNTS.equals(now)) return;
                 COUNTS.clear();
                 COUNTS.putAll(now);
+                version++;
             }
         } catch (Exception ignored) {
+            return;
         }
         Runnable r = listener;
         if (r != null) r.run();

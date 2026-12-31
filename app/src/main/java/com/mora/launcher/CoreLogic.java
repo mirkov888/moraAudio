@@ -622,6 +622,8 @@ final class CoreLogic {
             // v2.7 tema Material 3: 0 Sistem/1 Terang/
             // 2 Gelap (default). Backup lama = Gelap.
             {"materialTheme", "i", "1"},
+            // v3.3 pencarian typo drawer, default mati.
+            {"searchTypo", "b", "false"},
     };
 
     /** Rentang wajar nilai int backup; null = bebas (warna aksen). */
@@ -632,8 +634,8 @@ final class CoreLogic {
             case "dockMax": return new int[]{1, 8};
             case "longPressMs": return new int[]{200, 2000};
             case "clockStyle": return new int[]{0, 8};
-            case "iconShape": return new int[]{0, 5};
-            case "badgeStyle": return new int[]{0, 2};
+            case "iconShape": return new int[]{0, 7};
+            case "badgeStyle": return new int[]{0, 3};
             case "wallpaperBlurMode": return new int[]{0, 2};
             case "wallpaperBlurRadius": return new int[]{0, 100};
             case "drawerScrubberSide": return new int[]{0, 1};
@@ -1751,6 +1753,13 @@ final class CoreLogic {
     static int searchScoreFallback(String labelText, String pkgText,
             String key, String q, Map<String, Integer> counts,
             Set<String> pinned, Set<String> dock) {
+        return searchScoreFallback(labelText, pkgText, key, q,
+                counts, pinned, dock, false);
+    }
+
+    static int searchScoreFallback(String labelText, String pkgText,
+            String key, String q, Map<String, Integer> counts,
+            Set<String> pinned, Set<String> dock, boolean typo) {
         String label = normalizeSearchFallback(labelText);
         String pkg = normalizeSearchFallback(pkgText);
         String compact = label.replaceAll("[^a-z0-9]", "");
@@ -1785,6 +1794,9 @@ final class CoreLogic {
             if (q.equals(a[0]) && (label.contains(a[1]) || pkg.contains(a[1]))) {
                 score = Math.max(score, 850);
             }
+        }
+        if (score < 0 && typo) {
+            score = SmartDrawerV33.typoScore(label, pkg, q);
         }
         if (score < 0) return -1;
         score += Math.min(60, counts.getOrDefault(key, 0) * 4);
@@ -2034,6 +2046,14 @@ final class CoreLogic {
         units.put("mb", 1024.0 * 1024); units.put("gb", 1024.0 * 1024 * 1024);
         units.put("tb", 1024.0 * 1024 * 1024 * 1024);
         units.put("kmh", 1.0); units.put("mph", 1.609344);
+        // v3.3: volume, waktu, daya, luas sederhana.
+        units.put("ml", 0.001); units.put("l", 1.0);
+        units.put("liter", 1.0); units.put("galon", 3.785412);
+        units.put("detik", 1.0); units.put("menit", 60.0);
+        units.put("jam", 3600.0); units.put("hari", 86400.0);
+        units.put("minggu", 604800.0);
+        units.put("w", 1.0); units.put("watt", 1.0);
+        units.put("kw", 1000.0); units.put("hp", 745.7);
         Double f = units.get(from), t = units.get(to);
         if (f == null || t == null) return null;
         // Hanya konversi dalam jenis yang sama (panjang/berat/
@@ -2055,6 +2075,13 @@ final class CoreLogic {
                 return "data";
             case "kmh": case "mph":
                 return "kecepatan";
+            case "ml": case "l": case "liter": case "galon":
+                return "volume";
+            case "detik": case "menit": case "jam": case "hari":
+            case "minggu":
+                return "waktu";
+            case "w": case "watt": case "kw": case "hp":
+                return "daya";
             default:
                 return "?";
         }
